@@ -79,6 +79,7 @@ public final class ServerRuntime implements AutoCloseable {
         this.permissions = new PermissionService(LuckPermsProvider.get(), config::get);
         this.chat = new ChatRouter(server, config::get, permissions, this::hasClient,
                 this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups);
+        this.chat.setChannelListener(this::onChannelMessage);
     }
 
     public static ServerRuntime start(MinecraftServer server, Path directory) {
@@ -187,6 +188,19 @@ public final class ServerRuntime implements AutoCloseable {
             }
             case "DELETE" -> groups.deleteGroup(groupId, player.getUuid())
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
+            case "ADMIN_DELETE" -> {
+                if (!permissions.allowed(player, "dmmessenger.group.admin.delete")) {
+                    sendGroupsSnapshot(player, "", "Нет прав (dmmessenger.group.admin.delete).", true);
+                    return;
+                }
+                groups.adminDeleteGroup(groupId).whenComplete((res, err) -> {
+                    if (err == null && res != null && res.ok() && res.details() != null) {
+                        SoTChat.LOGGER.info("[Admin] {} deleted group {} ({})",
+                                player.getName().getString(), groupId, res.details().name());
+                    }
+                    finishGroupMutation(player, res, err, arg1, false);
+                });
+            }
             default -> { }
         }
     }
@@ -226,9 +240,10 @@ public final class ServerRuntime implements AutoCloseable {
                     .map(ServerRuntime::toGroupEntry).toList();
             List<GroupsSnapshotPayload.GroupEntry> found = searchFuture.join().stream()
                     .map(ServerRuntime::toGroupEntry).toList();
+            boolean canAdminDelete = permissions.allowed(player, "dmmessenger.group.admin.delete");
             ServerPlayNetworking.send(player, new GroupsSnapshotPayload(
                     config.get().maxGroupsPerPlayer(), my, found,
-                    statusMessage != null ? statusMessage : "", isError));
+                    statusMessage != null ? statusMessage : "", isError, canAdminDelete));
         }));
     }
 
@@ -643,37 +658,171 @@ public final class ServerRuntime implements AutoCloseable {
         switch (action) {
             case "LOAD_DIALOGS" -> sendMessengerDialogs(player, text);
             case "LOAD_HISTORY" -> {
-                UUID peerUuid = parseUuidSafe(target);
-                if (peerUuid == null) return;
-                String peerName = resolveNameByUuid(peerUuid);
-                sendMessengerHistory(player, peerUuid, peerName, payload.beforeId());
-                markDialogReadAndNotify(player, peerUuid);
+                if (MessengerStore.isChannelDialog(target)) {
+                    sendChannelHistory(player, target, payload.beforeId());
+                    messenger.markChannelRead(player.getUuid(), target);
+                } else {
+                    UUID peerUuid = parseUuidSafe(target);
+                    if (peerUuid == null) return;
+                    String peerName = resolveNameByUuid(peerUuid);
+                    sendMessengerHistory(player, peerUuid, peerName, payload.beforeId());
+                    markDialogReadAndNotify(player, peerUuid);
+                }
             }
             case "MARK_READ" -> {
-                UUID peerUuid = parseUuidSafe(target);
-                if (peerUuid != null) markDialogReadAndNotify(player, peerUuid);
+                if (MessengerStore.isChannelDialog(target)) {
+                    messenger.markChannelRead(player.getUuid(), target);
+                } else {
+                    UUID peerUuid = parseUuidSafe(target);
+                    if (peerUuid != null) markDialogReadAndNotify(player, peerUuid);
+                }
             }
             case "SEND_TEXT" -> {
-                UUID peerUuid = parseUuidSafe(target);
-                if (peerUuid == null) return;
-                deliverPrivateAndPersist(player, peerUuid, resolveNameByUuid(peerUuid), text, true);
+                if (MessengerStore.isChannelDialog(target)) {
+                    if ("general".equals(target)) {
+                        chat.handleChatMessage(player, text);
+                    } else if ("admin".equals(target)) {
+                        chat.handleTabChat(player, "admin", text);
+                    } else if (target.startsWith("group:")) {
+                        chat.handleTabChat(player, target, text);
+                    }
+                } else {
+                    UUID peerUuid = parseUuidSafe(target);
+                    if (peerUuid == null) return;
+                    deliverPrivateAndPersist(player, peerUuid, resolveNameByUuid(peerUuid), text, true);
+                }
             }
             case "OPEN_BY_NAME" -> openMessenger(player.getCommandSource(), text);
+            case "DELETE_MSG_ME" -> {
+                if (target.isEmpty() || payload.beforeId() <= 0) return;
+                messenger.hideMessageForMe(player.getUuid(), target, payload.beforeId());
+            }
+            case "DELETE_MSG_ALL" -> {
+                if (MessengerStore.isChannelDialog(target) || payload.beforeId() <= 0) return;
+                messenger.deletePrivateMessageForAll(player.getUuid(), payload.beforeId())
+                        .whenComplete((peerUuid, err) -> server.execute(() -> {
+                            if (closed.get() || err != null || peerUuid == null) return;
+                            ServerPlayerEntity peer = server.getPlayerManager().getPlayer(peerUuid);
+                            if (peer != null && hasClient(peer.getUuid())
+                                    && ServerPlayNetworking.canSend(peer, MessengerEventPayload.ID)) {
+                                ServerPlayNetworking.send(peer, new MessengerEventPayload(
+                                        player.getUuid().toString(), player.getName().getString(), "", true,
+                                        new MessengerHistoryPayload.MessageEntry(
+                                                -2L, false, String.valueOf(payload.beforeId()), 0, 0, 0, true)));
+                            }
+                        }));
+            }
+            case "CLEAR_HISTORY" -> {
+                if (target.isEmpty()) return;
+                messenger.clearOrDeleteDialog(player.getUuid(), target, false);
+            }
+            case "DELETE_DIALOG" -> {
+                if (target.isEmpty()) return;
+                messenger.clearOrDeleteDialog(player.getUuid(), target, true);
+            }
             default -> { }
         }
+    }
+
+    private void onChannelMessage(
+            String dialogId, String subType, UUID senderUuid, String senderName, String body, List<UUID> recipients) {
+        if (closed.get()) return;
+        String cType = "general".equals(dialogId) ? "general" : ("admin".equals(dialogId) ? "admin" : "group");
+        String cKey = dialogId.startsWith("group:") ? dialogId.substring("group:".length()) : dialogId;
+        List<UUID> localViewers = "local".equals(subType) ? recipients : null;
+        messenger.saveChannelMessage(cType, cKey, subType, senderUuid, senderName, body, localViewers)
+                .whenComplete((saved, err) -> server.execute(() -> {
+                    if (closed.get() || err != null || saved == null) return;
+                    String prefix = "local".equals(subType) ? "[Л] " : ("global".equals(subType) ? "[Г] " : "");
+                    String formattedBody = prefix + senderName + ": " + body;
+                    for (UUID rUuid : recipients) {
+                        ServerPlayerEntity target = server.getPlayerManager().getPlayer(rUuid);
+                        if (target == null || !hasClient(rUuid)
+                                || !ServerPlayNetworking.canSend(target, MessengerEventPayload.ID)) {
+                            continue;
+                        }
+                        boolean outgoing = rUuid.equals(senderUuid);
+                        ServerPlayNetworking.send(target, new MessengerEventPayload(
+                                dialogId, dialogTitle(dialogId), "", true,
+                                new MessengerHistoryPayload.MessageEntry(
+                                        saved.id(), outgoing, formattedBody, 0L, 0, saved.createdAt(), outgoing)));
+                    }
+                }));
+    }
+
+    private String dialogTitle(String dialogId) {
+        if ("general".equals(dialogId)) return "Общий чат";
+        if ("admin".equals(dialogId)) return "Админ-чат";
+        return "Группа";
+    }
+
+    private void sendChannelHistory(ServerPlayerEntity player, String dialogId, long beforeId) {
+        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerHistoryPayload.ID)) return;
+        if ("admin".equals(dialogId)) {
+            var adminDef = config.get().channels().get("admin");
+            if (adminDef == null || !permissions.allowed(player, adminDef.readPermission())) return;
+        }
+        int pageSize = 30;
+        messenger.loadChannelHistory(player.getUuid(), dialogId, beforeId, pageSize + 1)
+                .whenComplete((list, err) -> server.execute(() -> {
+                    if (closed.get() || player.isDisconnected() || err != null || list == null) return;
+                    boolean hasMore = list.size() > pageSize;
+                    List<MessengerStore.ChannelMessage> page = hasMore ? list.subList(1, list.size()) : list;
+                    List<MessengerHistoryPayload.MessageEntry> entries = page.stream()
+                            .map(m -> {
+                                String prefix = "local".equals(m.subType()) ? "[Л] "
+                                        : ("global".equals(m.subType()) ? "[Г] " : "");
+                                String body = prefix + m.senderName() + ": " + m.body();
+                                boolean out = m.senderUuid().equals(player.getUuid());
+                                return new MessengerHistoryPayload.MessageEntry(
+                                        m.id(), out, body, 0L, 0, m.createdAt(), true);
+                            })
+                            .toList();
+                    ServerPlayNetworking.send(player, new MessengerHistoryPayload(
+                            dialogId, dialogTitle(dialogId), "", true, hasMore, entries));
+                }));
     }
 
     private void sendMessengerDialogs(ServerPlayerEntity player, String query) {
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerDialogsPayload.ID)) return;
         String q = query == null ? "" : query.trim();
         var dialogsFuture = messenger.loadDialogs(player.getUuid(), 50);
+        var myGroupsFuture = groups.listPlayerGroups(player.getUuid());
+        var generalFuture = messenger.loadChannelDialogSummary(player.getUuid(), "general");
+        var adminDef = config.get().channels().get("admin");
+        boolean canAdmin = adminDef != null && permissions.allowed(player, adminDef.readPermission());
+        var adminFuture = canAdmin
+                ? messenger.loadChannelDialogSummary(player.getUuid(), "admin")
+                : CompletableFuture.completedFuture((MessengerStore.ChannelDialogSummary) null);
         var searchFuture = q.isEmpty()
                 ? CompletableFuture.completedFuture(List.<MessengerStore.KnownPlayer>of())
                 : messenger.searchKnownPlayers(q, player.getUuid(), 20);
 
-        CompletableFuture.allOf(dialogsFuture, searchFuture).whenComplete((v, err) -> server.execute(() -> {
+        CompletableFuture.allOf(dialogsFuture, myGroupsFuture, generalFuture, adminFuture, searchFuture)
+                .whenComplete((v, err) -> server.execute(() -> {
             if (closed.get() || player.isDisconnected() || err != null) return;
             List<MessengerDialogsPayload.DialogEntry> dialogEntries = new ArrayList<>();
+            var gen = generalFuture.join();
+            if (gen != null && !gen.hidden()) {
+                dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
+                        "general", "Общий чат", "", true,
+                        gen.lastPreview(), gen.lastMessageAt(), gen.unreadCount()));
+            }
+            var adm = adminFuture.join();
+            if (adm != null && !adm.hidden()) {
+                dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
+                        "admin", "Админ-чат", "", true,
+                        adm.lastPreview(), adm.lastMessageAt(), adm.unreadCount()));
+            }
+            for (var g : myGroupsFuture.join()) {
+                String gId = "group:" + g.id();
+                var gs = messenger.loadChannelDialogSummary(player.getUuid(), gId).join();
+                if (gs != null && !gs.hidden()) {
+                    dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
+                            gId, g.name(), "", true,
+                            gs.lastPreview(), gs.lastMessageAt(), gs.unreadCount()));
+                }
+            }
             for (var d : dialogsFuture.join()) {
                 ServerPlayerEntity onlinePeer = server.getPlayerManager().getPlayer(d.peerUuid());
                 String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";

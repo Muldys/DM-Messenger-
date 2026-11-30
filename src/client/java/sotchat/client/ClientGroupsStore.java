@@ -19,6 +19,7 @@ public final class ClientGroupsStore {
     private GroupDetailsPayload currentDetails;
     private String statusMessage = "";
     private boolean statusError;
+    private boolean canAdminDelete;
 
     private ClientGroupsStore() {
     }
@@ -34,6 +35,7 @@ public final class ClientGroupsStore {
         currentDetails = null;
         statusMessage = "";
         statusError = false;
+        canAdminDelete = false;
     }
 
     public synchronized void onSnapshot(GroupsSnapshotPayload payload) {
@@ -42,6 +44,7 @@ public final class ClientGroupsStore {
         this.searchResults = payload.searchResults();
         this.statusMessage = payload.statusMessage();
         this.statusError = payload.isError();
+        this.canAdminDelete = payload.canAdminDelete();
         if (MinecraftClient.getInstance().currentScreen instanceof GroupsScreen screen) {
             screen.onServerUpdated();
         }
@@ -65,4 +68,5 @@ public final class ClientGroupsStore {
     public synchronized GroupDetailsPayload currentDetails() { return currentDetails; }
     public synchronized String statusMessage() { return statusMessage; }
     public synchronized boolean statusError() { return statusError; }
+    public synchronized boolean canAdminDelete() { return canAdminDelete; }
 }
