@@ -108,7 +108,7 @@ public final class MessengerScreen extends Screen {
     }
 
     public MessengerScreen() {
-        super(Text.literal("SoT Messenger"));
+        super(Text.literal("DM Messenger"));
     }
 
     public void scrollToBottom() {
@@ -203,7 +203,7 @@ public final class MessengerScreen extends Screen {
         ctx.fill(px + 1, py + 1, px + lw, py + 50, t.panelBar());
         ctx.fill(px + lw, py + 1, px + lw + 1, py + ph - 1, t.divider());
         ctx.fill(px + 1, py + 50, px + lw, py + 51, t.divider());
-        ctx.drawText(this.textRenderer, "SoT Messenger", px + 10, py + 10, t.text(), t.shadowText());
+        ctx.drawText(this.textRenderer, "DM Messenger", px + 10, py + 10, t.text(), t.shadowText());
 
         // Settings gear button
         int gearX = px + lw - 22;
