@@ -17,7 +17,8 @@ public record GroupsSnapshotPayload(
         List<GroupEntry> myGroups,
         List<GroupEntry> searchResults,
         String statusMessage,
-        boolean isError
+        boolean isError,
+        boolean canAdminDelete
 ) implements CustomPayload {
     public static final Id<GroupsSnapshotPayload> ID = new Id<>(Identifier.of(SoTChat.MOD_ID, "groups_snapshot"));
 
@@ -61,6 +62,7 @@ public record GroupsSnapshotPayload(
             GroupEntry.CODEC.collect(PacketCodecs.toList()), GroupsSnapshotPayload::searchResults,
             PacketCodecs.STRING, GroupsSnapshotPayload::statusMessage,
             PacketCodecs.BOOL, GroupsSnapshotPayload::isError,
+            PacketCodecs.BOOL, GroupsSnapshotPayload::canAdminDelete,
             GroupsSnapshotPayload::new
     );
 

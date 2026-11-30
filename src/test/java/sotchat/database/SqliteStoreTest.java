@@ -21,7 +21,7 @@ class SqliteStoreTest {
     @Test void migratesAndLoadsActualJniEngine() {
         try (var store = open()) {
             assertEquals("3.54.1", store.engineVersion());
-            assertEquals(4, store.submit(c -> {
+            assertEquals(5, store.submit(c -> {
                 try (var s = c.createStatement(); var r = s.executeQuery("SELECT COUNT(*) FROM schema_migrations")) {
                     r.next(); return r.getInt(1);
                 }

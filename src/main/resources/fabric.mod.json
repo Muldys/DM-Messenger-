@@ -5,6 +5,7 @@
   "name": "DM Messenger",
   "description": "In-game chat, channels, groups, and voice messenger",
   "authors": ["Sands of Time, itsDisa, Muldys"],
+  "icon": "assets/sotchat/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": ["sotchat.SoTChat"],
