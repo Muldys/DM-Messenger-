@@ -35,6 +35,16 @@ public final class ChatRouter {
     private final Predicate<UUID> isGlobalDefault;
     private final GroupStore groupStore;
     private final ChatFormatter formatter = new ChatFormatter();
+    private ChannelMessageListener channelListener;
+
+    @FunctionalInterface
+    public interface ChannelMessageListener {
+        void onChannelMessage(String dialogId, String subType, UUID senderUuid, String senderName, String body, List<UUID> recipients);
+    }
+
+    public void setChannelListener(ChannelMessageListener channelListener) {
+        this.channelListener = channelListener;
+    }
 
     public ChatRouter(
             MinecraftServer server,
@@ -100,6 +110,10 @@ public final class ChatRouter {
                 }
             }
             SoTChat.LOGGER.info("[Group:{}] {}: {}", details.name(), sender.getName().getString(), message);
+            if (channelListener != null) {
+                List<UUID> recips = details.members().stream().map(GroupStore.GroupMember::playerUuid).toList();
+                channelListener.onChannelMessage(tabId, "group", sender.getUuid(), sender.getName().getString(), message, recips);
+            }
         }));
     }
 
@@ -162,6 +176,18 @@ public final class ChatRouter {
             deliver(player, "admin", formatted);
         }
         SoTChat.LOGGER.info("[AdminChat] {}: {}", sender != null ? sender.getName().getString() : "Console", message);
+        if (channelListener != null) {
+            List<UUID> recips = new ArrayList<>();
+            for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
+                if (permissions.allowed(p, admin.readPermission())) {
+                    recips.add(p.getUuid());
+                }
+            }
+            channelListener.onChannelMessage("admin", "admin",
+                    sender != null ? sender.getUuid() : new UUID(0, 0),
+                    sender != null ? sender.getName().getString() : "Console",
+                    message, recips);
+        }
         return 1;
     }
 
@@ -208,6 +234,12 @@ public final class ChatRouter {
             deliver(sender, "general", Text.literal(snap.message("local.no_receivers")));
         }
         SoTChat.LOGGER.info("[Local] {}: {}", sender.getName().getString(), message);
+        if (channelListener != null) {
+            List<UUID> recips = new ArrayList<>();
+            recips.add(sender.getUuid());
+            for (ServerPlayerEntity r : receivers) recips.add(r.getUuid());
+            channelListener.onChannelMessage("general", "local", sender.getUuid(), sender.getName().getString(), message, recips);
+        }
     }
 
     private void sendGlobal(ServerPlayerEntity sender, ConfigSnapshot snap, ChannelDefinition global, String message) {
@@ -229,6 +261,21 @@ public final class ChatRouter {
             deliver(candidate, "general", formatted);
         }
         SoTChat.LOGGER.info("[Global] {}: {}", sender.getName().getString(), message);
+        if (channelListener != null) {
+            List<UUID> recips = new ArrayList<>();
+            for (ServerPlayerEntity candidate : server.getPlayerManager().getPlayerList()) {
+                if (!global.allDimensions()
+                        && !candidate.getServerWorld().getRegistryKey().equals(sender.getServerWorld().getRegistryKey())) {
+                    continue;
+                }
+                if (!candidate.getUuid().equals(sender.getUuid())
+                        && !permissions.allowed(candidate, global.readPermission())) {
+                    continue;
+                }
+                recips.add(candidate.getUuid());
+            }
+            channelListener.onChannelMessage("general", "global", sender.getUuid(), sender.getName().getString(), message, recips);
+        }
     }
 
     public void sendMuteNotice(ServerPlayerEntity sender, SqliteStore.ActiveMute mute) {

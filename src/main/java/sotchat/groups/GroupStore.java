@@ -289,6 +289,19 @@ public final class GroupStore {
         });
     }
 
+    public CompletableFuture<ActionResult> adminDeleteGroup(long groupId) {
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null) return ActionResult.fail("Группа не найдена.");
+            List<UUID> members = loadMemberUuids(c, groupId);
+            try (var del = c.prepareStatement("DELETE FROM chat_groups WHERE id = ?")) {
+                del.setLong(1, groupId);
+                del.executeUpdate();
+            }
+            return ActionResult.success("Группа «" + details.name() + "» удалена администратором.", details, members);
+        });
+    }
+
     private List<GroupInfo> queryGroups(Connection c, UUID viewerUuid, String query, boolean onlyMember, int limit) throws SQLException {
         StringBuilder sql = new StringBuilder(
                 "SELECT g.id, g.name, g.owner_uuid, g.owner_name, (g.password_hash IS NOT NULL) AS has_pw, "

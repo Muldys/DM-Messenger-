@@ -46,6 +46,10 @@ public final class GroupsScreen extends Screen {
     private String pendingJoinGroupName = "";
     private long activeManageGroupId;
     private boolean confirmDelete;
+    private enum BrowseFilter { ALL, OPEN, CLOSED }
+    private BrowseFilter browseFilter = BrowseFilter.ALL;
+    private long pendingAdminDeleteId = -1;
+    private String pendingAdminDeleteName = "";
     private int listScroll;
 
     private TextFieldWidget primaryInput;
@@ -92,6 +96,8 @@ public final class GroupsScreen extends Screen {
         this.view = next;
         this.listScroll = 0;
         this.confirmDelete = false;
+        this.pendingAdminDeleteId = -1;
+        this.pendingAdminDeleteName = "";
         rebuildWidgetsForView();
     }
 
@@ -284,12 +290,34 @@ public final class GroupsScreen extends Screen {
             sendAction("SEARCH", 0, q, "");
         });
 
-        List<GroupsSnapshotPayload.GroupEntry> results = ClientGroupsStore.get().searchResults();
-        int listTop = py + 64;
-        int listH = 144;
+        int fx = px + 14;
+        int fy = py + 60;
+        addBtn(fx, fy, 56, 16, "Все", browseFilter == BrowseFilter.ALL ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+            browseFilter = BrowseFilter.ALL;
+            listScroll = 0;
+        });
+        addBtn(fx + 60, fy, 74, 16, "Открытые", browseFilter == BrowseFilter.OPEN ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+            browseFilter = BrowseFilter.OPEN;
+            listScroll = 0;
+        });
+        addBtn(fx + 138, fy, 74, 16, "Закрытые", browseFilter == BrowseFilter.CLOSED ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+            browseFilter = BrowseFilter.CLOSED;
+            listScroll = 0;
+        });
+
+        List<GroupsSnapshotPayload.GroupEntry> results = ClientGroupsStore.get().searchResults().stream()
+                .filter(g -> switch (browseFilter) {
+                    case ALL -> true;
+                    case OPEN -> !g.hasPassword();
+                    case CLOSED -> g.hasPassword();
+                })
+                .toList();
+        boolean canAdminDel = ClientGroupsStore.get().canAdminDelete();
+        int listTop = py + 82;
+        int listH = 112;
         if (results.isEmpty()) {
             ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    "Группы не найдены", px + PANEL_W / 2, listTop + 56, 0xFF8C92A3);
+                    "Группы не найдены", px + PANEL_W / 2, listTop + 44, 0xFF8C92A3);
         } else {
             int rowH = 28;
             int visible = listH / rowH;
@@ -299,11 +327,19 @@ public final class GroupsScreen extends Screen {
                 var g = results.get(i + listScroll);
                 int ry = listTop + i * rowH;
                 renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4, g, mouseX, mouseY);
+                int actionRight = px + PANEL_W - 20;
+                if (canAdminDel) {
+                    addBtn(actionRight - 54, ry + 3, 54, 18, "Удалить", STYLE_DANGER, true, () -> {
+                        pendingAdminDeleteId = g.id();
+                        pendingAdminDeleteName = g.name();
+                    });
+                    actionRight -= 58;
+                }
                 if (g.isMember()) {
-                    ctx.drawTextWithShadow(this.textRenderer, "Участник", px + PANEL_W - 76, ry + 8, 0xFF6FCF97);
+                    ctx.drawTextWithShadow(this.textRenderer, "Участник", actionRight - 54, ry + 8, 0xFF6FCF97);
                 } else {
                     boolean canJoin = ClientGroupsStore.get().myGroups().size() < ClientGroupsStore.get().maxGroups();
-                    addBtn(px + PANEL_W - 82, ry + 3, 62, 18, "Вступить", STYLE_PRIMARY, canJoin, () -> {
+                    addBtn(actionRight - 62, ry + 3, 62, 18, "Вступить", STYLE_PRIMARY, canJoin, () -> {
                         ClientGroupsStore.get().clearStatus();
                         if (g.hasPassword()) {
                             pendingJoinGroupId = g.id();
@@ -315,6 +351,27 @@ public final class GroupsScreen extends Screen {
                     });
                 }
             }
+        }
+
+        if (pendingAdminDeleteId > 0) {
+            int mw = 240;
+            int mh = 84;
+            int mx = px + (PANEL_W - mw) / 2;
+            int my = py + (PANEL_H - mh) / 2;
+            ctx.fill(mx - 2, my - 2, mx + mw + 2, my + mh + 2, 0xFFE05252);
+            ctx.fill(mx, my, mx + mw, my + mh, 0xFF1A1D24);
+            ctx.drawCenteredTextWithShadow(this.textRenderer, "Удалить группу?", mx + mw / 2, my + 12, 0xFFFFFFFF);
+            ctx.drawCenteredTextWithShadow(this.textRenderer, "«" + pendingAdminDeleteName + "»", mx + mw / 2, my + 26, 0xFF5FA3FF);
+            addBtn(mx + 20, my + 50, 92, 20, "Подтвердить", STYLE_DANGER, true, () -> {
+                String q = primaryInput != null ? primaryInput.getText().trim() : "";
+                sendAction("ADMIN_DELETE", pendingAdminDeleteId, q, "");
+                pendingAdminDeleteId = -1;
+                pendingAdminDeleteName = "";
+            });
+            addBtn(mx + mw - 112, my + 50, 92, 20, "Отмена", STYLE_SECONDARY, true, () -> {
+                pendingAdminDeleteId = -1;
+                pendingAdminDeleteName = "";
+            });
         }
 
         addBtn(px + 16, py + PANEL_H - 30, 120, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));

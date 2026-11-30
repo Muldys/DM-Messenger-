@@ -88,6 +88,16 @@ public final class ClientMessengerStore {
 
     public synchronized void onEvent(MessengerEventPayload payload) {
         var msg = payload.message();
+        if (msg.id() == -2L) {
+            try {
+                long deletedId = Long.parseLong(msg.body());
+                if (payload.peerUuid().equals(this.activePeerUuid)) {
+                    this.messages.removeIf(m -> m.id() == deletedId);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+            return;
+        }
         if (msg.id() == -1L) {
             // Read receipt update for outgoing messages to this peer.
             if (payload.peerUuid().equals(this.activePeerUuid)) {
@@ -133,6 +143,25 @@ public final class ClientMessengerStore {
                 payload.peerUuid(), payload.peerName(), payload.peerPrefix(), payload.online(),
                 preview, msg.createdAt(), newUnread));
         this.dialogs = List.copyOf(updated);
+    }
+
+    public synchronized void removeMessageLocally(long messageId) {
+        this.messages.removeIf(m -> m.id() == messageId);
+    }
+
+    public synchronized void clearActiveMessagesLocally() {
+        this.messages.clear();
+        this.hasMoreHistory = false;
+    }
+
+    public synchronized void removeDialogLocally(String peerUuid) {
+        this.dialogs = this.dialogs.stream().filter(d -> !d.peerUuid().equals(peerUuid)).toList();
+        if (peerUuid.equals(this.activePeerUuid)) {
+            this.activePeerUuid = "";
+            this.activePeerName = "";
+            this.messages.clear();
+            this.hasMoreHistory = false;
+        }
     }
 
     public synchronized List<MessengerDialogsPayload.DialogEntry> dialogs() { return dialogs; }
