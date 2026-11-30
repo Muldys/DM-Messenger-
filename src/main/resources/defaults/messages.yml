@@ -1,0 +1,16 @@
+# ==============================================================================
+# SoTChat — Системные сообщения и тексты команд (config/sotchat/messages.yml)
+# ==============================================================================
+schema_version: 1
+
+messages:
+  system.ready: "SoTChat: фундамент запущен."
+  command.status: "SoTChat: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."
+  command.reload.ok: "SoTChat: конфигурация перезагружена."
+  command.reload.failed: "SoTChat: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."
+  command.reload.restart: "SoTChat: изменение параметров SQLite требует перезапуска. Конфигурация не применена."
+  command.no_permission: "SoTChat: недостаточно прав."
+  local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"
+  private.disabled: "У данного игрока выключен ЛС"
+  private.ignored: "Вы в чёрном списке у игрока {player}"
+  report.admin_notification: "[SoT] Создан новый репорт"
