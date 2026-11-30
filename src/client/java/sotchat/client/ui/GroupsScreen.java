@@ -53,7 +53,7 @@ public final class GroupsScreen extends Screen {
     private final List<UiButton> buttons = new ArrayList<>();
 
     public GroupsScreen() {
-        super(Text.literal("Группы SoTChat"));
+        super(Text.literal("Группы DM Messenger"));
     }
 
     public void onServerUpdated() {

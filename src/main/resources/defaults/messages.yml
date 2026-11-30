@@ -4,12 +4,12 @@
 schema_version: 1
 
 messages:
-  system.ready: "SoTChat: фундамент запущен."
-  command.status: "SoTChat: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."
-  command.reload.ok: "SoTChat: конфигурация перезагружена."
-  command.reload.failed: "SoTChat: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."
-  command.reload.restart: "SoTChat: изменение параметров SQLite требует перезапуска. Конфигурация не применена."
-  command.no_permission: "SoTChat: недостаточно прав."
+  system.ready: "DM Messenger: фундамент запущен."
+  command.status: "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."
+  command.reload.ok: "DM Messenger: конфигурация перезагружена."
+  command.reload.failed: "DM Messenger: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."
+  command.reload.restart: "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена."
+  command.no_permission: "DM Messenger: недостаточно прав."
   local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"
   private.disabled: "У данного игрока выключен ЛС"
   private.ignored: "Вы в чёрном списке у игрока {player}"
