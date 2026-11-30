@@ -1,0 +1,78 @@
+# ==============================================================================
+# SoTChat — Настройка каналов чата (config/sotchat/channels.yml)
+# Доступные плейсхолдеры:
+#   {player}   — ник отправителя (кликабельный для ЛС / контекстного меню)
+#   {prefix}   — префикс из LuckPerms
+#   {suffix}   — суффикс из LuckPerms
+#   {message}  — текст сообщения игрока
+#   {world}    — ID измерения (напр. minecraft:overworld)
+#   {channel}  — ID канала
+#   {time}     — время отправки (ЧЧ:ММ)
+#   {uuid}     — UUID игрока
+#   {receiver} — ник получателя (для ЛС)
+# Цвета в шаблоне: &0-&f, &l/&o/&n/&m/&k/&r, &#RRGGBB, <gradient:#A:#B>...</gradient>
+# ==============================================================================
+schema_version: 1
+
+# Локальный чат (обычные сообщения во вкладке «Общий» без префикса)
+local:
+  enabled: true
+  routing: local_xz
+  # Радиус слышимости по X и Z (Y не учитывается, только в том же измерении)
+  radius: 100
+  # Уведомлять отправителя, если рядом никого нет
+  notify_no_receivers: true
+  read_permission: sotchat.general
+  send_permission: sotchat.local.send
+  exposure: vanilla_allowed
+  format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"
+
+# Глобальный чат (сообщения с префиксом symbol_ch в начале, по умолчанию «!»)
+global:
+  enabled: true
+  routing: global
+  # Символ переключения в глобальный чат
+  symbol_ch: "!"
+  # "on" — видно во всех измерениях; "off" — только в измерении отправителя
+  all_chat: "on"
+  read_permission: sotchat.general
+  send_permission: sotchat.global.send
+  exposure: vanilla_allowed
+  format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"
+
+# Личные сообщения (/msg, /m, /tell, /w)
+private:
+  enabled: true
+  routing: direct
+  read_permission: sotchat.general
+  send_permission: sotchat.private.send
+  exposure: vanilla_allowed
+  format: "&d{player} → {receiver}&7 » &f{message}"
+
+# Обычные системные сообщения
+system:
+  enabled: true
+  routing: system
+  read_permission: sotchat.general
+  send_permission: sotchat.system.send
+  exposure: vanilla_allowed
+  format: "{message}"
+
+# Административный чат (/ac <сообщение> или отправка из вкладки «Админский»)
+admin:
+  enabled: true
+  routing: authorized_broadcast
+  read_permission: sotchat.admin.read
+  send_permission: sotchat.admin.send
+  # ВАЖНО: modded_only гарантирует, что сообщения видят только игроки с клиентским модом SoTChat
+  exposure: modded_only
+  format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"
+
+# Административные системные уведомления (например, о новых репортах)
+admin_system:
+  enabled: true
+  routing: system
+  read_permission: sotchat.admin.read
+  send_permission: sotchat.admin.system.send
+  exposure: modded_only
+  format: "{message}"

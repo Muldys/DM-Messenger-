@@ -1,0 +1,58 @@
+# ==============================================================================
+# SoTChat — Значения прав по умолчанию (config/sotchat/permissions.yml)
+# Используется, когда право в LuckPerms не задано (UNDEFINED).
+# Явное TRUE или FALSE в LuckPerms всегда имеет приоритет.
+# Административные права по умолчанию отключены (false) даже для OP.
+# ==============================================================================
+schema_version: 1
+
+defaults:
+  # --- Базовые права игроков ---
+  sotchat.general: true
+  sotchat.local.send: true
+  sotchat.global.send: true
+  sotchat.private.send: true
+  sotchat.private.toggle: true
+  sotchat.ignore.use: true
+  sotchat.report.create: true
+  sotchat.report.view.own: true
+  sotchat.groups.use: true
+
+  # --- Обход ограничений ЛС ---
+  sotchat.private.bypass.toggle: false
+  sotchat.private.bypass.ignore: false
+
+  # --- Админ-чат и Spy ---
+  sotchat.admin: false
+  sotchat.admin.read: false
+  sotchat.admin.send: false
+  sotchat.admin.history: false
+  sotchat.spy.local: false
+  sotchat.spy.private: false
+
+  # --- Управление репортами (/reports) ---
+  sotchat.report.view.all: false
+  sotchat.report.status: false
+  sotchat.report.reply: false
+  sotchat.report.teleport: false
+
+  # --- Модерация и муты (/mute, /unmute) ---
+  sotchat.mute: false
+  sotchat.unmute: false
+  sotchat.mute.bypass: false
+
+  # --- Форматирование в сообщениях игроков ---
+  sotchat.format.color: false      # &0-&f
+  sotchat.format.hex: false        # &#RRGGBB
+  sotchat.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
+  sotchat.format.style: false      # &l, &o, &n, &m, &k, &r
+
+  # --- Кнопки в контекстном меню по клику на ник ---
+  sotchat.context.mute: false
+  sotchat.context.kick: false
+  sotchat.context.ban: false
+
+  # --- Администрирование мода (/sotchat status | reload) ---
+  sotchat.reload: false
+  sotchat.customnickname: false
+  sotchat.murestart: false

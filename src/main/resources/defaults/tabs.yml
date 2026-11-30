@@ -1,0 +1,21 @@
+# ==============================================================================
+# SoTChat — Вкладки чата (config/sotchat/tabs.yml)
+# Отображаются над полем ввода чата у игроков с клиентским модом SoTChat.
+# Вкладки пользовательских групп добавляются автоматически после системных.
+# ==============================================================================
+schema_version: 1
+
+tabs:
+  general:
+    display_name: Общий
+    permission: sotchat.general
+    default_channel: local
+    unread_counter: true
+    channels: [local, global, private, system]
+
+  admin:
+    display_name: Админский
+    permission: sotchat.admin
+    default_channel: admin
+    unread_counter: true
+    channels: [admin, admin_system]
