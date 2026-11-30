@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "sotchat",
   "version": "${version}",
-  "name": "SoTChat",
-  "description": "Sands of Time Chat",
+  "name": "DM Messenger",
+  "description": "In-game chat, channels, groups, and voice messenger",
   "authors": ["Sands of Time, itsDisa, Muldys"],
   "environment": "*",
   "entrypoints": {
