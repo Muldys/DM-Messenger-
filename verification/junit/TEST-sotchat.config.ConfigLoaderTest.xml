@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sotchat.config.ConfigLoaderTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-11-29T16:44:34" hostname="eff1bb45eb16" time="0.191">
+  <properties/>
+  <testcase name="cannotExposeAdminToUnmodifiedClients()" classname="sotchat.config.ConfigLoaderTest" time="0.097"/>
+  <testcase name="createsAllDefaultsAndKeepsRefreshAt49()" classname="sotchat.config.ConfigLoaderTest" time="0.014"/>
+  <testcase name="unknownDefaultChannelIsRejected()" classname="sotchat.config.ConfigLoaderTest" time="0.014"/>
+  <testcase name="rejectsDatabasePathTraversal()" classname="sotchat.config.ConfigLoaderTest" time="0.01"/>
+  <testcase name="explicitAdministrativeDefaultsCannotBeEnabled()" classname="sotchat.config.ConfigLoaderTest" time="0.013"/>
+  <testcase name="cannotMoveRefreshButton()" classname="sotchat.config.ConfigLoaderTest" time="0.019"/>
+  <testcase name="rejectsYamlJavaConstruction()" classname="sotchat.config.ConfigLoaderTest" time="0.006"/>
+  <testcase name="acceptsBothYamlOnOffRepresentations()" classname="sotchat.config.ConfigLoaderTest" time="0.001"/>
+  <testcase name="snapshotCollectionsAreImmutable()" classname="sotchat.config.ConfigLoaderTest" time="0.005"/>
+  <testcase name="rejectsDuplicateKeysAndLeavesEarlierSnapshotIntact()" classname="sotchat.config.ConfigLoaderTest" time="0.005"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

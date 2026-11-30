@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "sotchat",
+  "version": "${version}",
+  "name": "SoTChat",
+  "description": "Sands of Time Chat",
+  "authors": ["Sands of Time, itsDisa, Muldys"],
+  "environment": "*",
+  "entrypoints": {
+    "main": ["sotchat.SoTChat"],
+    "server": ["sotchat.server.SoTChatServer"],
+    "client": ["sotchat.client.SoTChatClient"]
+  },
+  "mixins": [
+    {
+      "config": "sotchat.client.mixins.json",
+
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": { "luckperms": ">=5.4" }
+}
