@@ -1,0 +1,40 @@
+package dmmessenger.config;
+
+import java.util.List;
+import java.util.Map;
+
+public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
+        List<TabDefinition> tabs, Map<String, String> messages,
+        Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons,
+        int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat,
+        MessengerOptions messenger) {
+    public ConfigSnapshot {
+        channels = Map.copyOf(channels);
+        tabs = List.copyOf(tabs);
+        messages = Map.copyOf(messages);
+        permissionDefaults = Map.copyOf(permissionDefaults);
+        reportButtons = Map.copyOf(reportButtons);
+        if (messenger == null) messenger = MessengerOptions.DEFAULTS;
+    }
+
+    public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
+            List<TabDefinition> tabs, Map<String, String> messages,
+            Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons,
+            int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat) {
+        this(database, channels, tabs, messages, permissionDefaults, reportButtons,
+                maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, MessengerOptions.DEFAULTS);
+    }
+
+    public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
+            List<TabDefinition> tabs, Map<String, String> messages,
+            Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons) {
+        this(database, channels, tabs, messages, permissionDefaults, reportButtons,
+                5, 16, "&7[&b{channel}&7] {prefix}{player}{suffix}&7 » &f{message}", MessengerOptions.DEFAULTS);
+    }
+
+    public String message(String key) {
+        String value = messages.get(key);
+        if (value == null) throw new IllegalArgumentException("Неизвестный текст: " + key);
+        return value;
+    }
+}

@@ -8,13 +8,13 @@
   "icon": "assets/dm_messenger/icon.png",
   "environment": "*",
   "entrypoints": {
-    "main": ["sotchat.SoTChat"],
-    "server": ["sotchat.server.SoTChatServer"],
-    "client": ["sotchat.client.SoTChatClient"]
+    "main": ["dmmessenger.DMMessenger"],
+    "server": ["dmmessenger.server.DMMessengerServer"],
+    "client": ["dmmessenger.client.DMMessengerClient"]
   },
   "mixins": [
     {
-      "config": "dm_messenger.client.mixins.json",
+      "config": "dmmessenger.client.mixins.json",
 
       "environment": "client"
     }
