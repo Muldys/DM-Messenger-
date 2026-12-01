@@ -18,6 +18,11 @@ notice_on_join: true
 # Настройки голосовых сообщений
 voice:
   enabled: true
+  # Allow voice messages in each chat. Group owners can also disable voice per group.
+  local_chat: true
+  global_chat: true
+  admin_chat: true
+  groups_chats: true
   # Максимальная длительность одного голосового сообщения в секундах
   max_duration_seconds: 60
   # Задержка между отправками голосовых сообщений в секундах (защита от спама)
