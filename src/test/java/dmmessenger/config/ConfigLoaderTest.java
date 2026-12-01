@@ -59,14 +59,14 @@ class ConfigLoaderTest {
     @Test void rejectsOldPermissionNamespace() throws Exception {
         var loader = new ConfigLoader(directory);
         loader.load();
-        replace("permissions.yml", "dmmessenger.general: true", "dm_messenger.general: true");
+        replace("permissions.yml", "dmmessenger.general: true", "previous_chat_mod.general: true");
         assertThrows(ConfigException.class, loader::load);
     }
 
     @Test void rejectsOldPermissionInChannel() throws Exception {
         var loader = new ConfigLoader(directory);
         loader.load();
-        replace("channels.yml", "read_permission: dmmessenger.general", "read_permission: dm_messenger.general");
+        replace("channels.yml", "read_permission: dmmessenger.general", "read_permission: previous_chat_mod.general");
         assertThrows(ConfigException.class, loader::load);
     }
 
