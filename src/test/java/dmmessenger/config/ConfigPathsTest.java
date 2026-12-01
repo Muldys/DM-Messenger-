@@ -14,7 +14,7 @@ class ConfigPathsTest {
     @TempDir Path root;
 
     @Test void startsFreshWithoutImportingEarlierServerFiles() throws Exception {
-        Path legacy = root.resolve("sotchat");
+        Path legacy = root.resolve("previous_chat_mod");
         Files.createDirectories(legacy.resolve("data"));
         Files.writeString(legacy.resolve("data/previous.db"), "legacy messages");
         Path prior = root.resolve("dm_messenger");
