@@ -1,0 +1,265 @@
+package dmmessenger.config;
+
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+public final class ConfigLoader {
+    private static final List<String> FILES = List.of(
+            "config.yml", "channels.yml", "tabs.yml", "messages.yml", "reports.yml", "permissions.yml", "messenger.yml");
+    private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
+    private static final Set<String> ROUTES = Set.of("local_xz", "global", "authorized_broadcast", "direct", "system");
+    private static final Set<String> PLACEHOLDERS = Set.of("player", "uuid", "prefix", "suffix", "message",
+            "world", "channel", "time", "receiver");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{([a-z_]+)}");
+    private static final Set<String> REQUIRED_CHANNELS = Set.of("local", "global", "private", "system", "admin", "admin_system");
+    private static final Set<String> RESERVED_PRIVATE = Set.of("admin", "admin_system", "spy_local", "spy_private");
+    private static final Map<Integer, String> BUTTONS = Map.of(
+            45, "previous", 46, "decoration", 47, "open", 48, "in_progress", 49, "refresh",
+            50, "resolved", 51, "sort", 52, "decoration", 53, "next");
+
+    private final Path directory;
+
+    public ConfigLoader(Path directory) { this.directory = directory.toAbsolutePath().normalize(); }
+
+    public ConfigSnapshot load() {
+        try {
+            Files.createDirectories(directory);
+            for (String file : FILES) {
+                Path target = directory.resolve(file);
+                if (!Files.exists(target)) {
+                    try (InputStream in = ConfigLoader.class.getResourceAsStream("/defaults/" + file)) {
+                        if (in == null) throw new ConfigException("Нет встроенного шаблона: " + file);
+                        Files.copy(in, target);
+                    }
+                }
+            }
+            Map<String, Object> settings = read("config.yml");
+            ZoneId.of(string(settings, "timezone"));
+            Map<String, Object> database = map(settings.get("database"), "database");
+            String dbFile = string(database, "file");
+            Path relative = Path.of(dbFile);
+            if (relative.isAbsolute() || !directory.resolve(relative).normalize().startsWith(directory)
+                    || dbFile.isBlank() || relative.getNameCount() == 0) {
+                throw new ConfigException("database.file должен находиться внутри config/dmmessenger");
+            }
+            DatabaseOptions db = new DatabaseOptions(dbFile,
+                    integer(database, "busy_timeout_ms", 100, 60_000),
+                    integer(database, "queue_capacity", 16, 65_536));
+
+            int maxGroupsPerPlayer = 5;
+            int maxGroupNameLength = 16;
+            String groupChatFormat = "&7[&b{channel}&7] {prefix}{player}{suffix}&7 » &f{message}";
+            if (settings.get("groups") != null) {
+                Map<String, Object> grp = map(settings.get("groups"), "groups");
+                if (grp.containsKey("max_per_player")) {
+                    maxGroupsPerPlayer = integer(grp, "max_per_player", 1, 20);
+                }
+                if (grp.containsKey("max_name_length")) {
+                    maxGroupNameLength = integer(grp, "max_name_length", 4, 32);
+                }
+                if (grp.containsKey("format")) {
+                    groupChatFormat = string(grp, "format");
+                    var gm = PLACEHOLDER.matcher(groupChatFormat);
+                    while (gm.find()) if (!PLACEHOLDERS.contains(gm.group(1)))
+                        throw new ConfigException("Неизвестный placeholder в groups.format: " + gm.group());
+                }
+            }
+
+            Map<String, Object> rawChannels = read("channels.yml");
+            Map<String, ChannelDefinition> channels = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> item : rawChannels.entrySet()) {
+                if (item.getKey().equals("schema_version")) continue;
+                String id = requireId(item.getKey());
+                Map<String, Object> c = map(item.getValue(), "channel " + id);
+                String routing = string(c, "routing");
+                if (!ROUTES.contains(routing)) throw new ConfigException("Неизвестная маршрутизация: " + routing);
+                String exposure = string(c, "exposure");
+                if (!Set.of("vanilla_allowed", "modded_only").contains(exposure))
+                    throw new ConfigException("Некорректная exposure: " + id);
+                if (RESERVED_PRIVATE.contains(id) && !exposure.equals("modded_only"))
+                    throw new ConfigException("Закрытый канал требует клиентский DM Messenger: " + id);
+                String format = string(c, "format");
+                var matcher = PLACEHOLDER.matcher(format);
+                while (matcher.find()) if (!PLACEHOLDERS.contains(matcher.group(1)))
+                    throw new ConfigException("Неизвестный placeholder: " + matcher.group());
+                double radius = 0;
+                if (routing.equals("local_xz")) {
+                    Object value = c.get("radius");
+                    if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0)
+                        throw new ConfigException("Радиус должен быть конечным неотрицательным числом: " + id);
+                    radius = ((Number) value).doubleValue();
+                    bool(c, "notify_no_receivers");
+                }
+                String symbol = routing.equals("global") ? string(c, "symbol_ch") : "!";
+                if (symbol.isBlank() || symbol.length() > 8) throw new ConfigException("Некорректный symbol_ch");
+                boolean all = routing.equals("global") && onOff(c.get("all_chat"));
+                channels.put(id, new ChannelDefinition(id, bool(c, "enabled"), routing,
+                        permission(c, "read_permission"), permission(c, "send_permission"), exposure,
+                        format, radius, symbol, all));
+            }
+            if (channels.size() > 64 || !channels.keySet().containsAll(REQUIRED_CHANNELS))
+                throw new ConfigException("Требуются базовые каналы; всего не более 64");
+            List<TabDefinition> tabs = new ArrayList<>();
+            Map<String, Object> rawTabs = map(read("tabs.yml").get("tabs"), "tabs");
+            for (var item : rawTabs.entrySet()) {
+                String id = requireId(item.getKey());
+                Map<String, Object> t = map(item.getValue(), "tab " + id);
+                List<String> ids = strings(t.get("channels"), "channels");
+                String defaultChannel = string(t, "default_channel");
+                if (ids.isEmpty() || !ids.contains(defaultChannel) || !channels.keySet().containsAll(ids))
+                    throw new ConfigException("Некорректные ссылки вкладки: " + id);
+                if (new HashSet<>(ids).size() != ids.size()) throw new ConfigException("Повтор канала во вкладке: " + id);
+                tabs.add(new TabDefinition(id, string(t, "display_name"), permission(t, "permission"),
+                        defaultChannel, bool(t, "unread_counter"), ids));
+            }
+            if (tabs.isEmpty() || tabs.size() > 64 || !rawTabs.keySet().containsAll(Set.of("general", "admin")))
+                throw new ConfigException("Требуются вкладки general/admin; всего не более 64");
+            Map<String, String> messages = new HashMap<>();
+            for (var item : map(read("messages.yml").get("messages"), "messages").entrySet()) {
+                if (!(item.getValue() instanceof String value) || value.isBlank())
+                    throw new ConfigException("Сообщение должно быть строкой: " + item.getKey());
+                messages.put(item.getKey(), value);
+            }
+            for (String key : List.of("command.status", "command.reload.ok", "command.reload.failed", "command.reload.restart", "command.no_permission", "system.ready"))
+                if (!messages.containsKey(key)) throw new ConfigException("Отсутствует текст: " + key);
+
+            Map<String, Boolean> defaults = new HashMap<>();
+            for (var item : map(read("permissions.yml").get("defaults"), "defaults").entrySet()) {
+                if (!(item.getValue() instanceof Boolean value)) throw new ConfigException("Default permission не boolean");
+                String canonicalKey = requirePermission(item.getKey());
+                boolean ordinary = Set.of("dmmessenger.general", "dmmessenger.local.send", "dmmessenger.global.send",
+                        "dmmessenger.private.send", "dmmessenger.private.toggle", "dmmessenger.ignore.use",
+                        "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use").contains(canonicalKey);
+                if (value && !ordinary) throw new ConfigException("Административные права требуют явного разрешения LP: " + item.getKey());
+                defaults.put(item.getKey(), value);
+            }
+            Map<String, Object> report = read("reports.yml");
+            integer(report, "page_size", 45, 45);
+            Map<Integer, String> buttons = new HashMap<>();
+            Map<String, Object> navigation = map(report.get("navigation"), "navigation");
+            for (var entry : navigation.entrySet()) {
+                Map<String, Object> button = map(entry.getValue(), "button");
+                int slot = integer(button, "slot", 45, 53);
+                String action = string(button, "action");
+                if (!action.equals(BUTTONS.get(slot)) || buttons.put(slot, action) != null)
+                    throw new ConfigException("Нарушена согласованная схема кнопок репортов");
+                string(button, "material");
+                string(button, "name");
+            }
+            // The two decorative slots share an action, but have separate YAML entries.
+            if (buttons.size() != 9) throw new ConfigException("Навигация требует все слоты 45–53");
+            MessengerOptions messengerOptions = loadMessengerOptions();
+            return new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
+                    maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions);
+        } catch (ConfigException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ConfigException("Ошибка чтения конфигурации: " + e.getMessage(), e);
+        }
+    }
+
+    private MessengerOptions loadMessengerOptions() throws IOException {
+        Path path = directory.resolve("messenger.yml");
+        if (!Files.exists(path)) return MessengerOptions.DEFAULTS;
+        Map<String, Object> raw = read("messenger.yml");
+        boolean enabled = bool(raw, "enabled");
+        int maxMsgLen = integer(raw, "max_message_length", 32, 2000);
+        int pageSize = integer(raw, "history_page_size", 10, 100);
+        boolean notice = bool(raw, "notice_on_join");
+        Map<String, Object> voice = map(raw.get("voice"), "voice");
+        boolean voiceEnabled = bool(voice, "enabled");
+        int maxVoiceSec = integer(voice, "max_duration_seconds", 5, 300);
+        int cooldownSec = integer(voice, "cooldown_seconds", 0, 120);
+        String storageDir = string(voice, "storage_dir");
+        Path rel = Path.of(storageDir);
+        if (rel.isAbsolute() || !directory.resolve(rel).normalize().startsWith(directory) || storageDir.isBlank()) {
+            throw new ConfigException("messenger.voice.storage_dir должен находиться внутри config/dmmessenger");
+        }
+        int maxMb = integer(voice, "max_storage_mb", 16, 10240);
+        return new MessengerOptions(enabled, maxMsgLen, pageSize, notice,
+                voiceEnabled, maxVoiceSec, cooldownSec, storageDir, maxMb);
+    }
+
+    private Map<String, Object> read(String filename) throws IOException {
+        LoaderOptions options = new LoaderOptions();
+        options.setAllowDuplicateKeys(false);
+        options.setMaxAliasesForCollections(30);
+        options.setNestingDepthLimit(30);
+        options.setCodePointLimit(1_048_576);
+        try (Reader reader = Files.newBufferedReader(directory.resolve(filename), StandardCharsets.UTF_8)) {
+            Map<String, Object> result = map(new Yaml(new SafeConstructor(options)).load(reader), filename);
+            integer(result, "schema_version", 1, 1);
+            return result;
+        }
+    }
+
+    static boolean onOff(Object value) {
+        if (value instanceof Boolean b) return b;
+        if (value instanceof String s) {
+            if (s.equalsIgnoreCase("on")) return true;
+            if (s.equalsIgnoreCase("off")) return false;
+        }
+        throw new ConfigException("all_chat принимает только on/off");
+    }
+
+    private static Map<String, Object> map(Object value, String label) {
+        if (!(value instanceof Map<?, ?> raw)) throw new ConfigException("Ожидается YAML map: " + label);
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (var entry : raw.entrySet()) {
+            if (!(entry.getKey() instanceof String key)) throw new ConfigException("Ключ должен быть строкой: " + label);
+            result.put(key, entry.getValue());
+        }
+        return result;
+    }
+    private static String string(Map<String, Object> map, String key) {
+        if (!(map.get(key) instanceof String s) || s.isBlank()) throw new ConfigException("Ожидается строка: " + key);
+        return s;
+    }
+    private static String permission(Map<String, Object> map, String key) {
+        return requirePermission(string(map, key));
+    }
+    private static String requirePermission(String node) {
+        if (!node.matches("dmmessenger\\.[a-z][a-z0-9_.-]*"))
+            throw new ConfigException("Permission должен начинаться с dmmessenger.: " + node);
+        return node;
+    }
+    private static boolean bool(Map<String, Object> map, String key) {
+        if (!(map.get(key) instanceof Boolean b)) throw new ConfigException("Ожидается boolean: " + key);
+        return b;
+    }
+    private static int integer(Map<String, Object> map, String key, int min, int max) {
+        if (!(map.get(key) instanceof Number n) || n.doubleValue() != n.intValue()
+                || n.intValue() < min || n.intValue() > max) throw new ConfigException("Некорректное число: " + key);
+        return ((Number) map.get(key)).intValue();
+    }
+    private static List<String> strings(Object value, String label) {
+        if (!(value instanceof List<?> raw)) throw new ConfigException("Ожидается список: " + label);
+        List<String> result = new ArrayList<>();
+        for (Object element : raw) {
+            if (!(element instanceof String s)) throw new ConfigException("Ожидается строка в " + label);
+            result.add(s);
+        }
+        return result;
+    }
+    private static String requireId(String value) {
+        if (!ID.matcher(value).matches()) throw new ConfigException("Недопустимый ID: " + value);
+        return value;
+    }
+}
