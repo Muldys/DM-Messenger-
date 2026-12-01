@@ -1,5 +1,5 @@
 # ==============================================================================
-# DM Messenger — Значения прав по умолчанию (config/dm_messenger/permissions.yml)
+# DM Messenger — Значения прав по умолчанию (config/dmmessenger/permissions.yml)
 # Используется, когда право в LuckPerms не задано (UNDEFINED).
 # Явное TRUE или FALSE в LuckPerms всегда имеет приоритет.
 # Административные права по умолчанию отключены (false) даже для OP.
@@ -8,51 +8,51 @@ schema_version: 1
 
 defaults:
   # --- Базовые права игроков ---
-  dm_messenger.general: true
-  dm_messenger.local.send: true
-  dm_messenger.global.send: true
-  dm_messenger.private.send: true
-  dm_messenger.private.toggle: true
-  dm_messenger.ignore.use: true
-  dm_messenger.report.create: true
-  dm_messenger.report.view.own: true
-  dm_messenger.groups.use: true
+  dmmessenger.general: true
+  dmmessenger.local.send: true
+  dmmessenger.global.send: true
+  dmmessenger.private.send: true
+  dmmessenger.private.toggle: true
+  dmmessenger.ignore.use: true
+  dmmessenger.report.create: true
+  dmmessenger.report.view.own: true
+  dmmessenger.groups.use: true
 
   # --- Обход ограничений ЛС ---
-  dm_messenger.private.bypass.toggle: false
-  dm_messenger.private.bypass.ignore: false
+  dmmessenger.private.bypass.toggle: false
+  dmmessenger.private.bypass.ignore: false
 
   # --- Админ-чат и Spy ---
-  dm_messenger.admin: false
-  dm_messenger.admin.read: false
-  dm_messenger.admin.send: false
-  dm_messenger.admin.history: false
-  dm_messenger.spy.local: false
-  dm_messenger.spy.private: false
+  dmmessenger.admin: false
+  dmmessenger.admin.read: false
+  dmmessenger.admin.send: false
+  dmmessenger.admin.history: false
+  dmmessenger.spy.local: false
+  dmmessenger.spy.private: false
 
   # --- Управление репортами (/reports) ---
-  dm_messenger.report.view.all: false
-  dm_messenger.report.status: false
-  dm_messenger.report.reply: false
-  dm_messenger.report.teleport: false
+  dmmessenger.report.view.all: false
+  dmmessenger.report.status: false
+  dmmessenger.report.reply: false
+  dmmessenger.report.teleport: false
 
   # --- Модерация и муты (/mute, /unmute) ---
-  dm_messenger.mute: false
-  dm_messenger.unmute: false
-  dm_messenger.mute.bypass: false
+  dmmessenger.mute: false
+  dmmessenger.unmute: false
+  dmmessenger.mute.bypass: false
 
   # --- Форматирование в сообщениях игроков ---
-  dm_messenger.format.color: false      # &0-&f
-  dm_messenger.format.hex: false        # &#RRGGBB
-  dm_messenger.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
-  dm_messenger.format.style: false      # &l, &o, &n, &m, &k, &r
+  dmmessenger.format.color: false      # &0-&f
+  dmmessenger.format.hex: false        # &#RRGGBB
+  dmmessenger.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
+  dmmessenger.format.style: false      # &l, &o, &n, &m, &k, &r
 
   # --- Кнопки в контекстном меню по клику на ник ---
-  dm_messenger.context.mute: false
-  dm_messenger.context.kick: false
-  dm_messenger.context.ban: false
+  dmmessenger.context.mute: false
+  dmmessenger.context.kick: false
+  dmmessenger.context.ban: false
 
   # --- Администрирование мода (/dmmessenger status | reload) ---
-  dm_messenger.reload: false
-  dm_messenger.customnickname: false
-  dm_messenger.murestart: false
+  dmmessenger.reload: false
+  dmmessenger.customnickname: false
+  dmmessenger.murestart: false
