@@ -1,5 +1,5 @@
 # ==============================================================================
-# DM Messenger — Вкладки чата (config/dm_messenger/tabs.yml)
+# DM Messenger — Вкладки чата (config/dmmessenger/tabs.yml)
 # Отображаются над полем ввода чата у игроков с клиентским модом DM Messenger.
 # Вкладки пользовательских групп добавляются автоматически после системных.
 # ==============================================================================
@@ -8,14 +8,14 @@ schema_version: 1
 tabs:
   general:
     display_name: Общий
-    permission: dm_messenger.general
+    permission: dmmessenger.general
     default_channel: local
     unread_counter: true
     channels: [local, global, private, system]
 
   admin:
     display_name: Админский
-    permission: dm_messenger.admin
+    permission: dmmessenger.admin
     default_channel: admin
     unread_counter: true
     channels: [admin, admin_system]
