@@ -22,7 +22,7 @@ loom {
         client {
             runDir 'run/client'
             def localProps = new Properties()
-            def localPropsFile = rootProject.file('local.properties')
+            def localPropsFile = project.file('local.properties')
             if (localPropsFile.exists()) {
                 localPropsFile.withInputStream { localProps.load(it) }
             }
