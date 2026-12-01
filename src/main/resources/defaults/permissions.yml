@@ -1,5 +1,5 @@
 # ==============================================================================
-# SoTChat — Значения прав по умолчанию (config/sotchat/permissions.yml)
+# DM Messenger — Значения прав по умолчанию (config/dm_messenger/permissions.yml)
 # Используется, когда право в LuckPerms не задано (UNDEFINED).
 # Явное TRUE или FALSE в LuckPerms всегда имеет приоритет.
 # Административные права по умолчанию отключены (false) даже для OP.
@@ -8,51 +8,51 @@ schema_version: 1
 
 defaults:
   # --- Базовые права игроков ---
-  sotchat.general: true
-  sotchat.local.send: true
-  sotchat.global.send: true
-  sotchat.private.send: true
-  sotchat.private.toggle: true
-  sotchat.ignore.use: true
-  sotchat.report.create: true
-  sotchat.report.view.own: true
-  sotchat.groups.use: true
+  dm_messenger.general: true
+  dm_messenger.local.send: true
+  dm_messenger.global.send: true
+  dm_messenger.private.send: true
+  dm_messenger.private.toggle: true
+  dm_messenger.ignore.use: true
+  dm_messenger.report.create: true
+  dm_messenger.report.view.own: true
+  dm_messenger.groups.use: true
 
   # --- Обход ограничений ЛС ---
-  sotchat.private.bypass.toggle: false
-  sotchat.private.bypass.ignore: false
+  dm_messenger.private.bypass.toggle: false
+  dm_messenger.private.bypass.ignore: false
 
   # --- Админ-чат и Spy ---
-  sotchat.admin: false
-  sotchat.admin.read: false
-  sotchat.admin.send: false
-  sotchat.admin.history: false
-  sotchat.spy.local: false
-  sotchat.spy.private: false
+  dm_messenger.admin: false
+  dm_messenger.admin.read: false
+  dm_messenger.admin.send: false
+  dm_messenger.admin.history: false
+  dm_messenger.spy.local: false
+  dm_messenger.spy.private: false
 
   # --- Управление репортами (/reports) ---
-  sotchat.report.view.all: false
-  sotchat.report.status: false
-  sotchat.report.reply: false
-  sotchat.report.teleport: false
+  dm_messenger.report.view.all: false
+  dm_messenger.report.status: false
+  dm_messenger.report.reply: false
+  dm_messenger.report.teleport: false
 
   # --- Модерация и муты (/mute, /unmute) ---
-  sotchat.mute: false
-  sotchat.unmute: false
-  sotchat.mute.bypass: false
+  dm_messenger.mute: false
+  dm_messenger.unmute: false
+  dm_messenger.mute.bypass: false
 
   # --- Форматирование в сообщениях игроков ---
-  sotchat.format.color: false      # &0-&f
-  sotchat.format.hex: false        # &#RRGGBB
-  sotchat.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
-  sotchat.format.style: false      # &l, &o, &n, &m, &k, &r
+  dm_messenger.format.color: false      # &0-&f
+  dm_messenger.format.hex: false        # &#RRGGBB
+  dm_messenger.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
+  dm_messenger.format.style: false      # &l, &o, &n, &m, &k, &r
 
   # --- Кнопки в контекстном меню по клику на ник ---
-  sotchat.context.mute: false
-  sotchat.context.kick: false
-  sotchat.context.ban: false
+  dm_messenger.context.mute: false
+  dm_messenger.context.kick: false
+  dm_messenger.context.ban: false
 
-  # --- Администрирование мода (/sotchat status | reload) ---
-  sotchat.reload: false
-  sotchat.customnickname: false
-  sotchat.murestart: false
+  # --- Администрирование мода (/dmmessenger status | reload) ---
+  dm_messenger.reload: false
+  dm_messenger.customnickname: false
+  dm_messenger.murestart: false

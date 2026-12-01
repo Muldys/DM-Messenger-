@@ -51,7 +51,7 @@ class VoiceSystemTest {
         UUID bob = UUID.randomUUID();
         UUID eve = UUID.randomUUID();
 
-        SqliteStore db = new SqliteStore(directory.resolve("sotchat.db"), 5000, 64);
+        SqliteStore db = new SqliteStore(directory.resolve("dm_messenger.db"), 5000, 64);
         db.initialize().join();
         try (db) {
             MessengerStore ms = new MessengerStore(db);

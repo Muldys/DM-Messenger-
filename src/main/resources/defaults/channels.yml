@@ -1,5 +1,5 @@
 # ==============================================================================
-# SoTChat — Настройка каналов чата (config/sotchat/channels.yml)
+# DM Messenger — Настройка каналов чата (config/dm_messenger/channels.yml)
 # Доступные плейсхолдеры:
 #   {player}   — ник отправителя (кликабельный для ЛС / контекстного меню)
 #   {prefix}   — префикс из LuckPerms
@@ -22,8 +22,8 @@ local:
   radius: 100
   # Уведомлять отправителя, если рядом никого нет
   notify_no_receivers: true
-  read_permission: sotchat.general
-  send_permission: sotchat.local.send
+  read_permission: dm_messenger.general
+  send_permission: dm_messenger.local.send
   exposure: vanilla_allowed
   format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"
 
@@ -35,8 +35,8 @@ global:
   symbol_ch: "!"
   # "on" — видно во всех измерениях; "off" — только в измерении отправителя
   all_chat: "on"
-  read_permission: sotchat.general
-  send_permission: sotchat.global.send
+  read_permission: dm_messenger.general
+  send_permission: dm_messenger.global.send
   exposure: vanilla_allowed
   format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"
 
@@ -44,8 +44,8 @@ global:
 private:
   enabled: true
   routing: direct
-  read_permission: sotchat.general
-  send_permission: sotchat.private.send
+  read_permission: dm_messenger.general
+  send_permission: dm_messenger.private.send
   exposure: vanilla_allowed
   format: "&d{player} → {receiver}&7 » &f{message}"
 
@@ -53,8 +53,8 @@ private:
 system:
   enabled: true
   routing: system
-  read_permission: sotchat.general
-  send_permission: sotchat.system.send
+  read_permission: dm_messenger.general
+  send_permission: dm_messenger.system.send
   exposure: vanilla_allowed
   format: "{message}"
 
@@ -62,9 +62,9 @@ system:
 admin:
   enabled: true
   routing: authorized_broadcast
-  read_permission: sotchat.admin.read
-  send_permission: sotchat.admin.send
-  # ВАЖНО: modded_only гарантирует, что сообщения видят только игроки с клиентским модом SoTChat
+  read_permission: dm_messenger.admin.read
+  send_permission: dm_messenger.admin.send
+  # ВАЖНО: modded_only гарантирует, что сообщения видят только игроки с клиентским модом DM Messenger
   exposure: modded_only
   format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"
 
@@ -72,7 +72,7 @@ admin:
 admin_system:
   enabled: true
   routing: system
-  read_permission: sotchat.admin.read
-  send_permission: sotchat.admin.system.send
+  read_permission: dm_messenger.admin.read
+  send_permission: dm_messenger.admin.system.send
   exposure: modded_only
   format: "{message}"

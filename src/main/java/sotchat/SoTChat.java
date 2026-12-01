@@ -23,7 +23,7 @@ import sotchat.network.VoiceSendPayload;
 import sotchat.network.WelcomePayload;
 
 public final class SoTChat implements ModInitializer {
-    public static final String ID = "sotchat";
+    public static final String ID = "dm_messenger";
     public static final String MOD_ID = ID;
     public static final Logger LOGGER = LoggerFactory.getLogger(ID);
 

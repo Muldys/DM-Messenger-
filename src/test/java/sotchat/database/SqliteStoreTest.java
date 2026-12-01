@@ -13,7 +13,7 @@ class SqliteStoreTest {
     @TempDir Path directory;
 
     private SqliteStore open() {
-        var store = new SqliteStore(directory.resolve("sotchat.db"), 5000, 64);
+        var store = new SqliteStore(directory.resolve("dm_messenger.db"), 5000, 64);
         store.initialize().join();
         return store;
     }
@@ -79,7 +79,7 @@ class SqliteStoreTest {
                 return null;
             }).join();
         }
-        var store = new SqliteStore(directory.resolve("sotchat.db"), 5000, 64);
+        var store = new SqliteStore(directory.resolve("dm_messenger.db"), 5000, 64);
         try { assertThrows(CompletionException.class, () -> store.initialize().join()); }
         finally { store.close(); }
     }

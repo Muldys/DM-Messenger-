@@ -18,7 +18,7 @@ class MessengerStoreTest {
     Path directory;
 
     private SqliteStore open() {
-        SqliteStore store = new SqliteStore(directory.resolve("sotchat.db"), 5000, 64);
+        SqliteStore store = new SqliteStore(directory.resolve("dm_messenger.db"), 5000, 64);
         store.initialize().join();
         return store;
     }

@@ -52,8 +52,15 @@ class ConfigLoaderTest {
     @Test void rejectsDatabasePathTraversal() throws Exception {
         var loader = new ConfigLoader(directory);
         loader.load();
-        replace("config.yml", "data/sotchat.db", "../outside.db");
+        replace("config.yml", "data/dm_messenger.db", "../outside.db");
         assertThrows(ConfigException.class, loader::load);
+    }
+
+    @Test void acceptsLegacyOrdinaryPermissionDefaults() throws Exception {
+        var loader = new ConfigLoader(directory);
+        loader.load();
+        replace("permissions.yml", "dm_messenger.general: true", "sotchat.general: true");
+        assertTrue(loader.load().permissionDefaults().get("sotchat.general"));
     }
 
     @Test void cannotMoveRefreshButton() throws Exception {
@@ -66,7 +73,7 @@ class ConfigLoaderTest {
     @Test void explicitAdministrativeDefaultsCannotBeEnabled() throws Exception {
         var loader = new ConfigLoader(directory);
         loader.load();
-        replace("permissions.yml", "sotchat.admin: false", "sotchat.admin: true");
+        replace("permissions.yml", "dm_messenger.admin: false", "dm_messenger.admin: true");
         assertThrows(ConfigException.class, loader::load);
     }
 
