@@ -47,10 +47,10 @@ public final class MessengerScreen extends Screen {
     ) { }
 
     private static final ThemePalette THEME_DARK = new ThemePalette(
-            0xF50E1621, 0xF517212B, 0xFF1E2C3A, 0xFF1A2634, 0xFF2B5278,
+            0xFF0E1621, 0xFF17212B, 0xFF33475B, 0xFF26384B, 0xFF2B5278,
             0xFF182533, 0xFF213142, 0xFF2B5278, 0xFF366593,
             0xFFF5F5F5, 0xFFFFFFFF, 0xFF708499, 0xFF5CE07B, 0xFF5288C1, 0xFF64B5F6,
-            0xFF1E2D3D, 0xAA17212B, 0xFF9FB1C4, true
+            0xFF1E2D3D, 0xFF17212B, 0xFFB8C9D9, true
     );
 
     private static final ThemePalette THEME_BRIGHT_LIGHT = new ThemePalette(
@@ -108,6 +108,7 @@ public final class MessengerScreen extends Screen {
     private boolean draggingDivider;
     private double dividerDragOffset;
     private final List<VoiceBubbleHit> voiceHits = new ArrayList<>();
+    private boolean generalVoiceGlobal;
     private final List<DialogHitbox> dialogHits = new ArrayList<>();
     private final List<MessageHitbox> messageHits = new ArrayList<>();
 
@@ -309,7 +310,7 @@ public final class MessengerScreen extends Screen {
     }
 
     static int background(int color, int transparency) {
-        int alpha = (color >>> 24) * (100 - Math.max(0, Math.min(100, transparency))) / 100;
+        int alpha = Math.round(255F * (100 - Math.max(0, Math.min(100, transparency))) / 100F);
         return (alpha << 24) | (color & 0x00FFFFFF);
     }
 
@@ -636,6 +637,15 @@ public final class MessengerScreen extends Screen {
         ctx.drawText(this.textRenderer, headerName, rx + 38, py + 8, t.text(), t.shadowText());
         ctx.drawText(this.textRenderer, store.activePeerOnline() ? "в сети" : "не в сети",
                 rx + 38, py + 20, store.activePeerOnline() ? t.read() : t.muted(), false);
+        if ("general".equals(peerUuid)) {
+            int toggleX = rx + rw - 122;
+            fillBackground(ctx, toggleX, py + 10, 88, 18,
+                    mouseX >= toggleX && mouseX <= toggleX + 88 && mouseY >= py + 10 && mouseY <= py + 28
+                            ? t.dialogHover() : t.buttonIdle());
+            ChatUiRenderer.drawRoundedBorder(ctx, toggleX, py + 10, 88, 18, t.divider());
+            ctx.drawCenteredTextWithShadow(this.textRenderer,
+                    generalVoiceGlobal ? "Голос: глоб." : "Голос: лок.", toggleX + 44, py + 15, t.text());
+        }
 
         int barTop = py + ph - 32;
         ctx.fill(rx, barTop, rx + rw - 1, py + ph - 1, background(t.panelBar()));
@@ -1031,6 +1041,13 @@ public final class MessengerScreen extends Screen {
 
             // Voice & text input bar controls
             if (!this.showAudioSettings && !ClientMessengerStore.get().activePeerUuid().isEmpty()) {
+                if ("general".equals(ClientMessengerStore.get().activePeerUuid())
+                        && mouseX >= rx + rw - 122 && mouseX <= rx + rw - 34
+                        && mouseY >= py + 10 && mouseY <= py + 28) {
+                    playClick();
+                    this.generalVoiceGlobal = !this.generalVoiceGlobal;
+                    return true;
+                }
                 for (VoiceBubbleHit hit : this.voiceHits) {
                     if (hit.contains(mouseX, mouseY)) {
                         playClick();
@@ -1080,7 +1097,8 @@ public final class MessengerScreen extends Screen {
                         String peer = ClientMessengerStore.get().activePeerUuid();
                         if (!peer.isEmpty() && ClientPlayNetworking.canSend(VoiceSendPayload.ID)) {
                             ClientPlayNetworking.send(new VoiceSendPayload(
-                                    peer, audio.previewDurationMs(), audio.previewEncoded()));
+                                    "general".equals(peer) ? (generalVoiceGlobal ? "general:global" : "general:local") : peer,
+                                    audio.previewDurationMs(), audio.previewEncoded()));
                         }
                         audio.clearPreview();
                         return true;

@@ -18,6 +18,7 @@ public record GroupDetailsPayload(
         String ownerUuid,
         String ownerName,
         boolean hasPassword,
+        boolean voiceEnabled,
         List<MemberEntry> members
 ) implements CustomPayload {
     public static final Id<GroupDetailsPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "group_details"));
@@ -30,15 +31,24 @@ public record GroupDetailsPayload(
         );
     }
 
-    public static final PacketCodec<RegistryByteBuf, GroupDetailsPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.VAR_LONG, GroupDetailsPayload::groupId,
-            PacketCodecs.STRING, GroupDetailsPayload::name,
-            PacketCodecs.STRING, GroupDetailsPayload::ownerUuid,
-            PacketCodecs.STRING, GroupDetailsPayload::ownerName,
-            PacketCodecs.BOOL, GroupDetailsPayload::hasPassword,
-            MemberEntry.CODEC.collect(PacketCodecs.toList()), GroupDetailsPayload::members,
-            GroupDetailsPayload::new
-    );
+    public static final PacketCodec<RegistryByteBuf, GroupDetailsPayload> CODEC =
+            PacketCodec.ofStatic(GroupDetailsPayload::write, GroupDetailsPayload::read);
+
+    private static void write(RegistryByteBuf buf, GroupDetailsPayload value) {
+        buf.writeVarLong(value.groupId());
+        buf.writeString(value.name());
+        buf.writeString(value.ownerUuid());
+        buf.writeString(value.ownerName());
+        buf.writeBoolean(value.hasPassword());
+        buf.writeBoolean(value.voiceEnabled());
+        MemberEntry.CODEC.collect(PacketCodecs.toList()).encode(buf, value.members());
+    }
+
+    private static GroupDetailsPayload read(RegistryByteBuf buf) {
+        return new GroupDetailsPayload(buf.readVarLong(), buf.readString(), buf.readString(),
+                buf.readString(), buf.readBoolean(), buf.readBoolean(),
+                MemberEntry.CODEC.collect(PacketCodecs.toList()).decode(buf));
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {

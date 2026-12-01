@@ -185,6 +185,10 @@ public final class ConfigLoader {
         boolean notice = bool(raw, "notice_on_join");
         Map<String, Object> voice = map(raw.get("voice"), "voice");
         boolean voiceEnabled = bool(voice, "enabled");
+        boolean localChatVoice = voice.get("local_chat") == null || bool(voice, "local_chat");
+        boolean globalChatVoice = voice.get("global_chat") == null || bool(voice, "global_chat");
+        boolean adminChatVoice = voice.get("admin_chat") == null || bool(voice, "admin_chat");
+        boolean groupsChatsVoice = voice.get("groups_chats") == null || bool(voice, "groups_chats");
         int maxVoiceSec = integer(voice, "max_duration_seconds", 5, 300);
         int cooldownSec = integer(voice, "cooldown_seconds", 0, 120);
         String storageDir = string(voice, "storage_dir");
@@ -194,7 +198,8 @@ public final class ConfigLoader {
         }
         int maxMb = integer(voice, "max_storage_mb", 16, 10240);
         return new MessengerOptions(enabled, maxMsgLen, pageSize, notice,
-                voiceEnabled, maxVoiceSec, cooldownSec, storageDir, maxMb);
+                voiceEnabled, localChatVoice, globalChatVoice, adminChatVoice, groupsChatsVoice,
+                maxVoiceSec, cooldownSec, storageDir, maxMb);
     }
 
     private Map<String, Object> read(String filename) throws IOException {

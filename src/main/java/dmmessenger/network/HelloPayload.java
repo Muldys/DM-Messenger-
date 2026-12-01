@@ -8,7 +8,7 @@ import net.minecraft.util.Identifier;
 import dmmessenger.DMMessenger;
 
 public record HelloPayload(int protocol, int capabilities) implements CustomPayload {
-    public static final int PROTOCOL = 1;
+    public static final int PROTOCOL = 2;
     // Stage 1 negotiates the connection only. It does not claim to implement tabs.
     public static final int SUPPORTED_CAPABILITIES = 0;
     public static final Id<HelloPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "hello_v1"));

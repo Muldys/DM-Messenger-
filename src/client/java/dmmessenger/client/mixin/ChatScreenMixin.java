@@ -19,6 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import dmmessenger.client.ClientGroupsStore;
 import dmmessenger.client.ClientTabStore;
+import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.client.ui.ChatUiRenderer;
 import dmmessenger.client.ui.GroupsScreen;
 import dmmessenger.client.ui.MessengerScreen;
@@ -26,6 +27,7 @@ import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.MessengerActionPayload;
 import dmmessenger.network.TabChatSendPayload;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.network.VoiceRequestPayload;
 
 import java.util.List;
 
@@ -213,6 +215,20 @@ public abstract class ChatScreenMixin extends Screen {
         if (style != null && style.getClickEvent() != null
                 && style.getClickEvent().getAction() == ClickEvent.Action.SUGGEST_COMMAND) {
             String val = style.getClickEvent().getValue();
+            if (val.startsWith("__dm_voice:")) {
+                try {
+                    long voiceId = Long.parseLong(val.substring("__dm_voice:".length()));
+                    byte[] cached = VoiceAudioEngine.get().cachedVoice(voiceId);
+                    if (cached != null) {
+                        VoiceAudioEngine.get().play(voiceId, cached);
+                    } else if (!VoiceAudioEngine.get().isPending(voiceId)
+                            && ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+                        VoiceAudioEngine.get().markPending(voiceId);
+                        ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
+                    }
+                    return true;
+                } catch (NumberFormatException ignored) { return true; }
+            }
             if (val.startsWith("/msg ") && !ClientTabStore.get().tabs().isEmpty()) {
                 String target = val.substring(5).trim();
                 if (!target.isEmpty() && this.client != null) {

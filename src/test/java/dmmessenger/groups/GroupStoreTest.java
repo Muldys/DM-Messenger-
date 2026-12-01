@@ -56,6 +56,7 @@ class GroupStoreTest {
             assertTrue(created.ok());
             groupId = created.details().id();
             assertTrue(created.details().hasPassword());
+            assertTrue(created.details().voiceEnabled());
 
             assertFalse(groups.joinGroup(groupId, member, "Member", "wrong").join().ok());
             assertTrue(groups.joinGroup(groupId, member, "Member", "pass123").join().ok());
@@ -63,6 +64,8 @@ class GroupStoreTest {
             // Non-owner cannot rename or delete
             assertFalse(groups.renameGroup(groupId, member, "Hacked").join().ok());
             assertFalse(groups.deleteGroup(groupId, member).join().ok());
+            assertFalse(groups.setVoiceEnabled(groupId, member, false).join().ok());
+            assertTrue(groups.setVoiceEnabled(groupId, owner, false).join().ok());
 
             // Owner renames and removes password
             assertTrue(groups.renameGroup(groupId, owner, "OpenClub").join().ok());
@@ -75,6 +78,7 @@ class GroupStoreTest {
             assertNotNull(details);
             assertEquals("OpenClub", details.name());
             assertFalse(details.hasPassword());
+            assertFalse(details.voiceEnabled());
             assertEquals(2, details.members().size());
 
             // Transfer ownership, then original owner can leave; new owner can delete

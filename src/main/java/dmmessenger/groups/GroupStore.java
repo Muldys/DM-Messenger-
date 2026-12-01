@@ -46,6 +46,7 @@ public final class GroupStore {
             UUID ownerUuid,
             String ownerName,
             boolean hasPassword,
+            boolean voiceEnabled,
             List<GroupMember> members
     ) {
     }
@@ -237,6 +238,21 @@ public final class GroupStore {
         });
     }
 
+    public CompletableFuture<ActionResult> setVoiceEnabled(long groupId, UUID actorUuid, boolean enabled) {
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null) return ActionResult.fail("Group not found.");
+            if (!details.ownerUuid().equals(actorUuid)) return ActionResult.fail("Only the group owner can change voice settings.");
+            try (var upd = c.prepareStatement("UPDATE chat_groups SET voice_enabled = ? WHERE id = ?")) {
+                upd.setInt(1, enabled ? 1 : 0);
+                upd.setLong(2, groupId);
+                upd.executeUpdate();
+            }
+            return ActionResult.success(enabled ? "Voice messages enabled." : "Voice messages disabled.",
+                    loadDetails(c, groupId), loadMemberUuids(c, groupId));
+        });
+    }
+
     public CompletableFuture<ActionResult> kickMember(long groupId, UUID actorUuid, UUID targetUuid) {
         return store.submit(c -> {
             GroupDetails details = loadDetails(c, groupId);
@@ -344,8 +360,9 @@ public final class GroupStore {
     private GroupDetails loadDetails(Connection c, long groupId) throws SQLException {
         String name, ownerUuid, ownerName;
         boolean hasPassword;
+        boolean voiceEnabled;
         try (var ps = c.prepareStatement(
-                "SELECT name, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw FROM chat_groups WHERE id = ?")) {
+                "SELECT name, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw, voice_enabled FROM chat_groups WHERE id = ?")) {
             ps.setLong(1, groupId);
             try (var rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
@@ -353,6 +370,7 @@ public final class GroupStore {
                 ownerUuid = rs.getString("owner_uuid");
                 ownerName = rs.getString("owner_name");
                 hasPassword = rs.getInt("has_pw") != 0;
+                voiceEnabled = rs.getInt("voice_enabled") != 0;
             }
         }
         List<GroupMember> members = new ArrayList<>();
@@ -368,7 +386,7 @@ public final class GroupStore {
                 }
             }
         }
-        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, members);
+        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, voiceEnabled, members);
     }
 
     private List<UUID> loadMemberUuids(Connection c, long groupId) throws SQLException {

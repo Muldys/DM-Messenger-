@@ -25,6 +25,7 @@ import dmmessenger.network.MessengerEventPayload;
 import dmmessenger.network.MessengerHistoryPayload;
 import dmmessenger.network.OpenGroupsGuiPayload;
 import dmmessenger.network.OpenMessengerPayload;
+import dmmessenger.network.TabMessagePayload;
 import dmmessenger.network.TabsSyncPayload;
 import dmmessenger.network.VoiceDataPayload;
 import dmmessenger.network.VoiceRequestPayload;
@@ -97,7 +98,7 @@ public final class ServerRuntime implements AutoCloseable {
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
             runtime.pmEnabledMap.putAll(runtime.messenger.loadPmSettings().join());
-            DMMessenger.LOGGER.info("{} SQLite {}, схема V004; {} каналов, {} вкладок, {} активных мутов",
+            DMMessenger.LOGGER.info("{} SQLite {}, схема V006; {} каналов, {} вкладок, {} активных мутов",
                     snapshot.message("system.ready"), database.engineVersion(),
                     snapshot.channels().size(), snapshot.tabs().size(), runtime.activeMutes.size());
             return runtime;
@@ -174,6 +175,11 @@ public final class ServerRuntime implements AutoCloseable {
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
             case "SET_PASSWORD" -> groups.setPassword(groupId, player.getUuid(), arg1)
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            case "SET_VOICE" -> {
+                if (!"true".equals(arg1) && !"false".equals(arg1)) return;
+                groups.setVoiceEnabled(groupId, player.getUuid(), Boolean.parseBoolean(arg1))
+                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            }
             case "KICK" -> {
                 UUID targetUuid = parseUuidSafe(arg1);
                 if (targetUuid == null) return;
@@ -254,7 +260,7 @@ public final class ServerRuntime implements AutoCloseable {
                 .toList();
         ServerPlayNetworking.send(player, new GroupDetailsPayload(
                 details.id(), details.name(), details.ownerUuid().toString(),
-                details.ownerName(), details.hasPassword(), members));
+                details.ownerName(), details.hasPassword(), details.voiceEnabled(), members));
     }
 
     private static GroupsSnapshotPayload.GroupEntry toGroupEntry(GroupStore.GroupInfo g) {
@@ -758,10 +764,26 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void sendChannelHistory(ServerPlayerEntity player, String dialogId, long beforeId) {
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerHistoryPayload.ID)) return;
+        if (dialogId.startsWith("group:")) {
+            long groupId;
+            try { groupId = Long.parseLong(dialogId.substring(6)); }
+            catch (NumberFormatException e) { return; }
+            groups.getGroupDetails(groupId).whenComplete((details, error) -> server.execute(() -> {
+                if (closed.get() || player.isDisconnected() || error != null || details == null) return;
+                if (details.members().stream().anyMatch(m -> m.playerUuid().equals(player.getUuid()))) {
+                    sendAuthorizedChannelHistory(player, dialogId, beforeId);
+                }
+            }));
+            return;
+        }
         if ("admin".equals(dialogId)) {
             var adminDef = config.get().channels().get("admin");
             if (adminDef == null || !permissions.allowed(player, adminDef.readPermission())) return;
         }
+        sendAuthorizedChannelHistory(player, dialogId, beforeId);
+    }
+
+    private void sendAuthorizedChannelHistory(ServerPlayerEntity player, String dialogId, long beforeId) {
         int pageSize = 30;
         messenger.loadChannelHistory(player.getUuid(), dialogId, beforeId, pageSize + 1)
                 .whenComplete((list, err) -> server.execute(() -> {
@@ -775,7 +797,8 @@ public final class ServerRuntime implements AutoCloseable {
                                 String body = prefix + m.senderName() + ": " + m.body();
                                 boolean out = m.senderUuid().equals(player.getUuid());
                                 return new MessengerHistoryPayload.MessageEntry(
-                                        m.id(), out, body, 0L, 0, m.createdAt(), true);
+                                        m.id(), out, body, m.voiceId() != null ? m.voiceId() : -1L,
+                                        m.voiceDurationMs(), m.createdAt(), true);
                             })
                             .toList();
                     ServerPlayNetworking.send(player, new MessengerHistoryPayload(
@@ -910,10 +933,17 @@ public final class ServerRuntime implements AutoCloseable {
 
     public void handleVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload) {
         var opts = config.get().messenger();
-        if (closed.get() || !opts.enabled() || !opts.voiceEnabled()
-                || !permissions.allowed(sender, "dmmessenger.private.send")) {
+        if (closed.get() || !hasClient(sender.getUuid()) || !opts.enabled() || !opts.voiceEnabled()) {
             return;
         }
+        String target = payload.targetUuid();
+        if ("general".equals(target) || "general:local".equals(target)
+                || "general:global".equals(target) || "admin".equals(target)
+                || (target != null && target.startsWith("group:"))) {
+            handleChannelVoiceSend(sender, payload, target);
+            return;
+        }
+        if (!permissions.allowed(sender, "dmmessenger.private.send")) return;
         UUID targetUuid = parseUuidSafe(payload.targetUuid());
         if (targetUuid == null || targetUuid.equals(sender.getUuid())) return;
         byte[] data = payload.audioData();
@@ -991,6 +1021,137 @@ public final class ServerRuntime implements AutoCloseable {
         }));
     }
 
+    private void handleChannelVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload, String target) {
+        var opts = config.get().messenger();
+        byte[] data = payload.audioData();
+        int durationMs = payload.durationMs();
+        if (data == null || data.length < 4 || data.length > VoiceSendPayload.MAX_BYTES
+                || durationMs <= 0 || durationMs > opts.maxVoiceSeconds() * 1000 + 1500) {
+            sender.sendMessage(Text.literal("[DM] Invalid voice message."), false);
+            return;
+        }
+        SqliteStore.ActiveMute mute = activeMute(sender.getUuid());
+        if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
+            chat.sendMuteNotice(sender, mute);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long cooldownMs = opts.voiceCooldownSeconds() * 1000L;
+        Long previous = voiceCooldowns.get(sender.getUuid());
+        if (previous != null && now - previous < cooldownMs) {
+            sender.sendMessage(Text.literal("[DM] Please wait before sending another voice message."), false);
+            return;
+        }
+
+        if (target.startsWith("group:")) {
+            if (!opts.groupsChatsVoice()) {
+                sender.sendMessage(Text.literal("[DM] Voice messages are disabled in group chats."), false);
+                return;
+            }
+            long groupId;
+            try { groupId = Long.parseLong(target.substring(6)); }
+            catch (NumberFormatException e) { return; }
+            groups.getGroupDetails(groupId).whenComplete((details, error) -> server.execute(() -> {
+                if (closed.get() || sender.isDisconnected() || error != null || details == null) return;
+                if (!details.members().stream().anyMatch(m -> m.playerUuid().equals(sender.getUuid()))) return;
+                if (!details.voiceEnabled()) {
+                    sender.sendMessage(Text.literal("[DM] Voice messages are disabled in this group."), false);
+                    return;
+                }
+                List<ServerPlayerEntity> recipients = new ArrayList<>();
+                for (var member : details.members()) {
+                    ServerPlayerEntity online = server.getPlayerManager().getPlayer(member.playerUuid());
+                    if (online != null && hasClient(online.getUuid())) recipients.add(online);
+                }
+                persistChannelVoice(sender, "group:" + groupId, "group", String.valueOf(groupId),
+                        "group", recipients, data, durationMs);
+            }));
+            return;
+        }
+
+        String subType;
+        String dialogId;
+        if ("admin".equals(target)) {
+            subType = "admin";
+            dialogId = "admin";
+        } else {
+            subType = "general:global".equals(target) ? "global"
+                    : ("general:local".equals(target) ? "local"
+                    : (globalDefaultPlayers.contains(sender.getUuid()) ? "global" : "local"));
+            dialogId = "general";
+        }
+        if (("local".equals(subType) && !opts.localChatVoice())
+                || ("global".equals(subType) && !opts.globalChatVoice())
+                || ("admin".equals(subType) && !opts.adminChatVoice())) {
+            sender.sendMessage(Text.literal("[DM] Voice messages are disabled in this chat."), false);
+            return;
+        }
+        var channel = config.get().channels().get(subType);
+        if (channel == null || !channel.enabled() || !permissions.allowed(sender, channel.sendPermission())) {
+            sender.sendMessage(Text.literal("[DM] You cannot send voice messages in this chat."), false);
+            return;
+        }
+        List<ServerPlayerEntity> recipients = new ArrayList<>();
+        for (ServerPlayerEntity candidate : server.getPlayerManager().getPlayerList()) {
+            if (!hasClient(candidate.getUuid())) continue;
+            if (!candidate.getUuid().equals(sender.getUuid())
+                    && !permissions.allowed(candidate, channel.readPermission())) continue;
+            if ("local".equals(subType)) {
+                if (!candidate.getServerWorld().getRegistryKey().equals(sender.getServerWorld().getRegistryKey())) continue;
+                if (!ChatRouter.inLocalRange(sender.getX(), sender.getZ(), candidate.getX(), candidate.getZ(), channel.radius())) continue;
+            } else if ("global".equals(subType) && !channel.allDimensions()
+                    && !candidate.getServerWorld().getRegistryKey().equals(sender.getServerWorld().getRegistryKey())) {
+                continue;
+            }
+            recipients.add(candidate);
+        }
+        persistChannelVoice(sender, dialogId, dialogId, dialogId, subType, recipients, data, durationMs);
+    }
+
+    private void persistChannelVoice(ServerPlayerEntity sender, String dialogId, String channelType,
+            String channelKey, String subType, List<ServerPlayerEntity> recipients, byte[] data, int durationMs) {
+        var opts = config.get().messenger();
+        voiceCooldowns.put(sender.getUuid(), System.currentTimeMillis());
+        List<UUID> viewers = recipients.stream().map(ServerPlayerEntity::getUuid).toList();
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                return new VoiceStorage(configDirectory, opts.voiceStorageDir())
+                        .save(sender.getUuid(), data, opts.maxVoiceStorageMb());
+            } catch (Exception e) { throw new RuntimeException(e); }
+        }, files).thenCompose(fileName -> messenger.saveVoiceNote(sender.getUuid(), fileName, durationMs, data.length)
+                .thenCompose(voiceId -> messenger.saveChannelMessage(channelType, channelKey, subType,
+                        sender.getUuid(), sender.getName().getString(), "Voice message", voiceId,
+                        durationMs, viewers))).whenComplete((saved, error) -> server.execute(() -> {
+            if (closed.get()) return;
+            if (error != null || saved == null) {
+                DMMessenger.LOGGER.error("Failed to save channel voice message", error);
+                if (!sender.isDisconnected()) sender.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
+                return;
+            }
+            String prefix = "local".equals(subType) ? "[L] " : ("global".equals(subType) ? "[G] " : "");
+            String body = prefix + sender.getName().getString() + ": Voice message";
+            String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
+            Text line = Text.literal(prefix + sender.getName().getString() + ": ")
+                    .append(Text.literal("[▶ Voice " + seconds + "]").styled(style -> style
+                            .withColor(0x75B7FF)
+                            .withClickEvent(new net.minecraft.text.ClickEvent(
+                                    net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND,
+                                    "__dm_voice:" + saved.voiceId()))));
+            for (ServerPlayerEntity recipient : recipients) {
+                if (recipient.isDisconnected() || !hasClient(recipient.getUuid())) continue;
+                ServerPlayNetworking.send(recipient, new TabMessagePayload(
+                        "group".equals(channelType) ? dialogId : ("admin".equals(channelType) ? "admin" : "general"), line));
+                if (ServerPlayNetworking.canSend(recipient, MessengerEventPayload.ID)) {
+                    ServerPlayNetworking.send(recipient, new MessengerEventPayload(
+                            dialogId, dialogTitle(dialogId), "", true,
+                            new MessengerHistoryPayload.MessageEntry(saved.id(),
+                                    recipient.getUuid().equals(sender.getUuid()), body,
+                                    saved.voiceId(), durationMs, saved.createdAt(), true)));
+                }
+            }
+        }));
+    }
+
     public void handleVoiceRequest(ServerPlayerEntity player, VoiceRequestPayload payload) {
         if (closed.get() || !config.get().messenger().enabled()
                 || !hasClient(player.getUuid())
@@ -998,8 +1159,12 @@ public final class ServerRuntime implements AutoCloseable {
             return;
         }
         String storageDir = config.get().messenger().voiceStorageDir();
-        messenger.getAuthorizedVoiceNote(payload.voiceId(), player.getUuid()).whenComplete((meta, err) -> {
-            if (closed.get() || err != null || meta == null) return;
+        messenger.getAuthorizedVoiceNote(payload.voiceId(), player.getUuid()).whenComplete((meta, err) -> server.execute(() -> {
+            if (closed.get() || player.isDisconnected() || err != null || meta == null) return;
+            if ("admin".equals(meta.channelType())) {
+                var admin = config.get().channels().get("admin");
+                if (admin == null || !permissions.allowed(player, admin.readPermission())) return;
+            }
             CompletableFuture.supplyAsync(() -> {
                 try {
                     return new VoiceStorage(configDirectory, storageDir).load(meta.fileName());
@@ -1010,7 +1175,7 @@ public final class ServerRuntime implements AutoCloseable {
                 if (closed.get() || player.isDisconnected() || loadErr != null || bytes == null) return;
                 ServerPlayNetworking.send(player, new VoiceDataPayload(meta.id(), meta.durationMs(), bytes));
             }));
-        });
+        }));
     }
 
     private String resolveNameByUuid(UUID uuid) {
