@@ -1,6 +1,7 @@
 .gradle/
 build/
 run/
+backups/
 .idea/
 *.iml
 *.log

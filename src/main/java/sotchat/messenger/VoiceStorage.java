@@ -16,7 +16,7 @@ public final class VoiceStorage {
         Path base = configDir.toAbsolutePath().normalize();
         Path resolved = base.resolve(storageSubdir).normalize();
         if (!resolved.startsWith(base)) {
-            throw new IllegalArgumentException("Директория голосовых сообщений выходит за пределы config/sotchat");
+            throw new IllegalArgumentException("Директория голосовых сообщений выходит за пределы config/dm_messenger");
         }
         this.rootDir = resolved;
     }

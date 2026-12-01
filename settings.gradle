@@ -5,4 +5,4 @@ pluginManagement {
         mavenCentral()
     }
 }
-rootProject.name = 'SoTChat'
+rootProject.name = 'DM-Messenger'

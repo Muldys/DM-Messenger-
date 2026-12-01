@@ -22,9 +22,11 @@ gtt
 
 ## Установка
 
-1. Положите `DM-Messenger-2.0.jar`, `fabric-api` и `LuckPerms` в папку `mods` на сервере.
-2. Запустите сервер — в `config/sotchat/` создадутся конфиги (`config.yml`, `channels.yml`, `tabs.yml`, `messages.yml`, `reports.yml`, `permissions.yml`, `messenger.yml`), а база данных сохранится в SQLite (`config/sotchat/data/sotchat.db`).
-3. Для перезагрузки конфигов без рестарта используйте `/sotchat reload` (право `sotchat.reload`).
+1. Положите `DM-Messenger-3.0.0.jar`, `fabric-api` и `LuckPerms` в папку `mods` на сервере.
+2. Запустите сервер — в `config/dm_messenger/` создадутся конфиги (`config.yml`, `channels.yml`, `tabs.yml`, `messages.yml`, `reports.yml`, `permissions.yml`, `messenger.yml`), а база данных сохранится в SQLite (`config/dm_messenger/data/dm_messenger.db`).
+3. Для перезагрузки конфигов без рестарта используйте `/dmmessenger reload` (право `dm_messenger.reload`).
+
+При обновлении с SoTChat штатно остановите сервер перед первым запуском новой версии. Мод скопирует `config/sotchat/` в `config/dm_messenger/` до открытия базы данных, сохранив старые файлы и настройки. Если в старом `config.yml` указана `data/sotchat.db`, база продолжит работать под этим именем. Клиентские настройки из `sotchat-audio.properties` копируются в `dm-messenger.properties`. Старые права LuckPerms `sotchat.*` и команда `/sotchat` продолжают работать для совместимости.
 
 ## Сборка из исходников
 
@@ -32,7 +34,7 @@ gtt
 ./gradlew build
 ```
 
-Готовый файл появится в `build/libs/DM-Messenger-2.0.jar`. Для запуска тестов:
+Готовый файл появится в `build/libs/DM-Messenger-3.0.0.jar`. Для запуска тестов:
 
 ```bash
 ./gradlew test

@@ -5,12 +5,13 @@ import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
+import sotchat.SoTChat;
 
 public record HelloPayload(int protocol, int capabilities) implements CustomPayload {
     public static final int PROTOCOL = 1;
     // Stage 1 negotiates the connection only. It does not claim to implement tabs.
     public static final int SUPPORTED_CAPABILITIES = 0;
-    public static final Id<HelloPayload> ID = new Id<>(Identifier.of("sotchat", "hello_v1"));
+    public static final Id<HelloPayload> ID = new Id<>(Identifier.of(SoTChat.MOD_ID, "hello_v1"));
     public static final PacketCodec<RegistryByteBuf, HelloPayload> CODEC = PacketCodec.tuple(
             PacketCodecs.VAR_INT, HelloPayload::protocol,
             PacketCodecs.VAR_INT, HelloPayload::capabilities, HelloPayload::new);

@@ -12,7 +12,7 @@ repositories { mavenCentral() }
 loom {
     splitEnvironmentSourceSets()
     mods {
-        sotchat {
+        dm_messenger {
             sourceSet sourceSets.main
             sourceSet sourceSets.client
         }
@@ -21,7 +21,7 @@ loom {
         server { runDir 'run/server' }
         client {
             runDir 'run/client'
-            programArgs '--username', 'muldys'
+            programArgs '--username', 'ItsDisa'
         }
     }
 }

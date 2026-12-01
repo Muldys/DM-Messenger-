@@ -392,7 +392,7 @@ public final class ReportsGui {
             viewer.closeHandledScreen();
             viewer.teleport(targetWorld, report.x(), report.y(), report.z(), viewer.getYaw(), viewer.getPitch());
             viewer.playSoundToPlayer(SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.MASTER, 0.7F, 1.0F);
-            viewer.sendMessage(Text.literal("[SoT] ").setStyle(Style.EMPTY.withColor(COLOR_GOLD))
+            viewer.sendMessage(Text.literal("[DM] ").setStyle(Style.EMPTY.withColor(COLOR_GOLD))
                     .append(Text.literal("Телепортация к репорту #" + report.id()
                             + String.format(" (%.0f, %.0f, %.0f)", report.x(), report.y(), report.z()))
                             .setStyle(Style.EMPTY.withColor(COLOR_TEXT))), false);

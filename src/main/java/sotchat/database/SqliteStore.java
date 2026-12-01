@@ -92,7 +92,7 @@ public final class SqliteStore implements AutoCloseable {
             statement.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, checksum TEXT NOT NULL)");
             try (ResultSet result = statement.executeQuery("SELECT COALESCE(MAX(version),0) FROM schema_migrations")) {
                 if (!result.next()) throw new SQLException("Не удалось проверить версию схемы");
-                if (result.getInt(1) > SCHEMA_VERSION) throw new SQLException("БД создана более новой версией SoTChat");
+                if (result.getInt(1) > SCHEMA_VERSION) throw new SQLException("БД создана более новой версией DM Messenger");
             }
         }
         for (int i = 0; i < MIGRATIONS.length; i++) {
