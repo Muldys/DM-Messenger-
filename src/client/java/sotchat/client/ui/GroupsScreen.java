@@ -9,6 +9,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 import sotchat.client.ClientGroupsStore;
+import sotchat.client.audio.VoiceAudioEngine;
 import sotchat.network.GroupActionPayload;
 import sotchat.network.GroupDetailsPayload;
 import sotchat.network.GroupsSnapshotPayload;
@@ -18,7 +19,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Unified dark-graphite UI for creating, browsing, joining, and managing chat groups.
+ * Group management UI sharing the messenger theme and background transparency.
  */
 public final class GroupsScreen extends Screen {
     private static final int PANEL_W = 360;
@@ -55,6 +56,7 @@ public final class GroupsScreen extends Screen {
     private TextFieldWidget primaryInput;
     private TextFieldWidget secondaryInput;
     private final List<UiButton> buttons = new ArrayList<>();
+    private MessengerScreen.ThemePalette palette;
 
     public GroupsScreen() {
         super(Text.literal("Группы DM Messenger"));
@@ -157,20 +159,26 @@ public final class GroupsScreen extends Screen {
 
     @Override
     public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
-        context.fill(0, 0, this.width, this.height, 0x700D0E12);
+        int px = (this.width - PANEL_W) / 2;
+        int py = (this.height - PANEL_H) / 2;
+        int dim = 0x70080C12;
+        context.fill(0, 0, this.width, py, dim);
+        context.fill(0, py + PANEL_H, this.width, this.height, dim);
+        context.fill(0, py, px, py + PANEL_H, dim);
+        context.fill(px + PANEL_W, py, this.width, py + PANEL_H, dim);
     }
 
     @Override
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
         this.buttons.clear();
+        this.palette = MessengerScreen.theme();
 
         int px = (this.width - PANEL_W) / 2;
         int py = (this.height - PANEL_H) / 2;
 
         ChatUiRenderer.drawDropShadow(ctx, px, py, PANEL_W, PANEL_H, 5);
-        ChatUiRenderer.fillRoundedGradient(ctx, px, py, PANEL_W, PANEL_H, 0xF51D1F25, 0xF515171C);
-        ctx.fill(px + 2, py + 1, px + PANEL_W - 2, py + 2, 0x1EFFFFFF);
-        ChatUiRenderer.drawRoundedBorder(ctx, px, py, PANEL_W, PANEL_H, 0xFF393C47);
+        fillBackground(ctx, px, py, PANEL_W, PANEL_H, palette.bgDark());
+        ChatUiRenderer.drawRoundedBorder(ctx, px, py, PANEL_W, PANEL_H, palette.divider());
 
         // Close button top-right
         int closeX = px + PANEL_W - 22;
@@ -185,9 +193,51 @@ public final class GroupsScreen extends Screen {
             case MANAGE -> renderManage(ctx, px, py, mouseX, mouseY);
         }
 
+        renderFields(ctx);
         renderStatusBanner(ctx, px, py);
         renderButtons(ctx, mouseX, mouseY);
         super.render(ctx, mouseX, mouseY, delta);
+        if (this.view == View.BROWSE && this.pendingAdminDeleteId > 0) {
+            renderAdminDeleteModal(ctx, px, py, mouseX, mouseY);
+        }
+    }
+
+    private int background(int color) {
+        return MessengerScreen.background(color, VoiceAudioEngine.get().messengerBackgroundTransparency());
+    }
+
+    private int secondaryText() {
+        return palette.shadowText() ? palette.datePillText() : palette.muted();
+    }
+
+    private void fillBackground(DrawContext ctx, int x, int y, int w, int h, int color) {
+        ChatUiRenderer.fillRoundedRect(ctx, x, y, w, h, background(color));
+    }
+
+    private void drawText(DrawContext ctx, String value, int x, int y, int color) {
+        ctx.drawText(this.textRenderer, value, x, y, color, palette.shadowText());
+    }
+
+    private void drawCenteredText(DrawContext ctx, String value, int centerX, int y, int color) {
+        drawText(ctx, value, centerX - this.textRenderer.getWidth(value) / 2, y, color);
+    }
+
+    private String clipText(String value, int maxWidth) {
+        if (this.textRenderer.getWidth(value) <= maxWidth) return value;
+        return this.textRenderer.trimToWidth(value, Math.max(8, maxWidth - 8)) + "...";
+    }
+
+    private void renderFields(DrawContext ctx) {
+        for (TextFieldWidget field : new TextFieldWidget[]{this.primaryInput, this.secondaryInput}) {
+            if (field == null || !field.visible) continue;
+            field.setDrawsBackground(false);
+            field.setEditableColor(palette.text());
+            fillBackground(ctx, field.getX() - 3, field.getY() - 2,
+                    field.getWidth() + 6, field.getHeight() + 4, palette.bubbleIn());
+            ChatUiRenderer.drawRoundedBorder(ctx, field.getX() - 3, field.getY() - 2,
+                    field.getWidth() + 6, field.getHeight() + 4,
+                    field.isFocused() ? palette.accent() : palette.divider());
+        }
     }
 
     private void renderMain(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
@@ -196,23 +246,24 @@ public final class GroupsScreen extends Screen {
         int count = myGroups.size();
         int max = store.maxGroups();
 
-        ctx.drawTextWithShadow(this.textRenderer, "Групповые чаты", px + 16, py + 11, 0xFFFFFFFF);
+        drawText(ctx, "Групповые чаты", px + 16, py + 11, palette.text());
         String counter = count + "/" + max;
         int cw = this.textRenderer.getWidth(counter) + 12;
         int cx = px + PANEL_W - cw - 30;
-        ChatUiRenderer.fillRoundedRect(ctx, cx, py + 8, cw, 14, count >= max ? 0x996B2929 : 0x99263859);
-        ChatUiRenderer.drawRoundedBorder(ctx, cx, py + 8, cw, 14, count >= max ? 0xFFE55B5B : 0xFF4F82E8);
-        ctx.drawTextWithShadow(this.textRenderer, counter, cx + 6, py + 11, 0xFFFFFFFF);
+        fillBackground(ctx, cx, py + 8, cw, 14, count >= max ? 0xFF8A3440 : palette.buttonIdle());
+        ChatUiRenderer.drawRoundedBorder(ctx, cx, py + 8, cw, 14,
+                count >= max ? 0xFFE05252 : palette.accent());
+        drawText(ctx, counter, cx + 6, py + 11, palette.text());
 
-        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, 0xFF2E313A);
+        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
         int listTop = py + 36;
         int listH = 160;
         if (myGroups.isEmpty()) {
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    "Вы пока не состоите ни в одной группе", px + PANEL_W / 2, listTop + 62, 0xFF8C92A3);
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    "Создайте новую или найдите существующую", px + PANEL_W / 2, listTop + 76, 0xFF6B7080);
+            drawCenteredText(ctx,
+                    "Вы пока не состоите ни в одной группе", px + PANEL_W / 2, listTop + 62, secondaryText());
+            drawCenteredText(ctx,
+                    "Создайте новую или найдите существующую", px + PANEL_W / 2, listTop + 76, secondaryText());
         } else {
             int rowH = 30;
             int visible = listH / rowH;
@@ -221,7 +272,7 @@ public final class GroupsScreen extends Screen {
             for (int i = 0; i < visible && i + listScroll < myGroups.size(); i++) {
                 var g = myGroups.get(i + listScroll);
                 int ry = listTop + i * rowH;
-                renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4, g, mouseX, mouseY);
+                renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4, 78, g, mouseX, mouseY);
                 addBtn(px + PANEL_W - 88, ry + 4, 68, 18, "Управление", STYLE_SECONDARY, true, () -> {
                     activeManageGroupId = g.id();
                     ClientGroupsStore.get().clearStatus();
@@ -245,17 +296,17 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderCreate(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        ctx.drawTextWithShadow(this.textRenderer, "Создание группы", px + 16, py + 11, 0xFFFFFFFF);
-        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, 0xFF2E313A);
+        drawText(ctx, "Создание группы", px + 16, py + 11, palette.text());
+        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
         int len = this.primaryInput != null ? this.primaryInput.getText().length() : 0;
-        ctx.drawTextWithShadow(this.textRenderer, "Название группы", px + 18, py + 48, 0xFFD0D4DC);
+        drawText(ctx, "Название группы", px + 18, py + 48, palette.text());
         String counter = len + "/" + MAX_NAME_LEN;
-        int counterColor = len == 0 ? 0xFF8C92A3 : (len >= MAX_NAME_LEN ? 0xFFF2C964 : 0xFF6FCF97);
-        ctx.drawTextWithShadow(this.textRenderer, counter,
+        int counterColor = len == 0 ? secondaryText() : (len >= MAX_NAME_LEN ? 0xFFF2C964 : palette.online());
+        drawText(ctx, counter,
                 px + PANEL_W - 18 - this.textRenderer.getWidth(counter), py + 48, counterColor);
 
-        ctx.drawTextWithShadow(this.textRenderer, "Тип доступа", px + 18, py + 90, 0xFFD0D4DC);
+        drawText(ctx, "Тип доступа", px + 18, py + 90, palette.text());
         addBtn(px + 18, py + 102, 156, 18, "Открытая",
                 !createPrivate ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
                     createPrivate = false;
@@ -268,7 +319,7 @@ public final class GroupsScreen extends Screen {
                 });
 
         if (this.createPrivate) {
-            ctx.drawTextWithShadow(this.textRenderer, "Пароль группы", px + 18, py + 121, 0xFFD0D4DC);
+            drawText(ctx, "Пароль группы", px + 18, py + 121, palette.text());
         }
 
         boolean validName = this.primaryInput != null && !this.primaryInput.getText().trim().isEmpty() && len <= MAX_NAME_LEN;
@@ -282,8 +333,8 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderBrowse(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        ctx.drawTextWithShadow(this.textRenderer, "Поиск групп", px + 16, py + 11, 0xFFFFFFFF);
-        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, 0xFF2E313A);
+        drawText(ctx, "Поиск групп", px + 16, py + 11, palette.text());
+        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
         addBtn(px + PANEL_W - 94, py + 38, 78, 18, "Обновить", STYLE_SECONDARY, true, () -> {
             String q = primaryInput != null ? primaryInput.getText().trim() : "";
@@ -316,8 +367,8 @@ public final class GroupsScreen extends Screen {
         int listTop = py + 82;
         int listH = 112;
         if (results.isEmpty()) {
-            ctx.drawCenteredTextWithShadow(this.textRenderer,
-                    "Группы не найдены", px + PANEL_W / 2, listTop + 44, 0xFF8C92A3);
+            drawCenteredText(ctx,
+                    "Группы не найдены", px + PANEL_W / 2, listTop + 44, secondaryText());
         } else {
             int rowH = 28;
             int visible = listH / rowH;
@@ -326,7 +377,8 @@ public final class GroupsScreen extends Screen {
             for (int i = 0; i < visible && i + listScroll < results.size(); i++) {
                 var g = results.get(i + listScroll);
                 int ry = listTop + i * rowH;
-                renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4, g, mouseX, mouseY);
+                renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4,
+                        canAdminDel ? 126 : 72, g, mouseX, mouseY);
                 int actionRight = px + PANEL_W - 20;
                 if (canAdminDel) {
                     addBtn(actionRight - 54, ry + 3, 54, 18, "Удалить", STYLE_DANGER, true, () -> {
@@ -336,7 +388,7 @@ public final class GroupsScreen extends Screen {
                     actionRight -= 58;
                 }
                 if (g.isMember()) {
-                    ctx.drawTextWithShadow(this.textRenderer, "Участник", actionRight - 54, ry + 8, 0xFF6FCF97);
+                    drawText(ctx, "Участник", actionRight - 54, ry + 8, palette.online());
                 } else {
                     boolean canJoin = ClientGroupsStore.get().myGroups().size() < ClientGroupsStore.get().maxGroups();
                     addBtn(actionRight - 62, ry + 3, 62, 18, "Вступить", STYLE_PRIMARY, canJoin, () -> {
@@ -353,38 +405,31 @@ public final class GroupsScreen extends Screen {
             }
         }
 
-        if (pendingAdminDeleteId > 0) {
-            int mw = 240;
-            int mh = 84;
-            int mx = px + (PANEL_W - mw) / 2;
-            int my = py + (PANEL_H - mh) / 2;
-            ctx.fill(mx - 2, my - 2, mx + mw + 2, my + mh + 2, 0xFFE05252);
-            ctx.fill(mx, my, mx + mw, my + mh, 0xFF1A1D24);
-            ctx.drawCenteredTextWithShadow(this.textRenderer, "Удалить группу?", mx + mw / 2, my + 12, 0xFFFFFFFF);
-            ctx.drawCenteredTextWithShadow(this.textRenderer, "«" + pendingAdminDeleteName + "»", mx + mw / 2, my + 26, 0xFF5FA3FF);
-            addBtn(mx + 20, my + 50, 92, 20, "Подтвердить", STYLE_DANGER, true, () -> {
-                String q = primaryInput != null ? primaryInput.getText().trim() : "";
-                sendAction("ADMIN_DELETE", pendingAdminDeleteId, q, "");
-                pendingAdminDeleteId = -1;
-                pendingAdminDeleteName = "";
-            });
-            addBtn(mx + mw - 112, my + 50, 92, 20, "Отмена", STYLE_SECONDARY, true, () -> {
-                pendingAdminDeleteId = -1;
-                pendingAdminDeleteName = "";
-            });
-        }
-
         addBtn(px + 16, py + PANEL_H - 30, 120, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
     }
 
-    private void renderPasswordPrompt(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        ctx.drawTextWithShadow(this.textRenderer, "Вход в закрытую группу", px + 16, py + 11, 0xFFFFFFFF);
-        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, 0xFF2E313A);
+    private void renderAdminDeleteModal(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
+        int mw = 240;
+        int mh = 84;
+        int mx = px + (PANEL_W - mw) / 2;
+        int my = py + (PANEL_H - mh) / 2;
+        ctx.fill(px + 1, py + 1, px + PANEL_W - 1, py + PANEL_H - 1, background(0xB0000000));
+        ctx.fill(mx - 2, my - 2, mx + mw + 2, my + mh + 2, 0xFFE05252);
+        ctx.fill(mx, my, mx + mw, my + mh, background(palette.panelBar()));
+        drawCenteredText(ctx, "Удалить группу?", mx + mw / 2, my + 12, palette.text());
+        drawCenteredText(ctx, "«" + pendingAdminDeleteName + "»", mx + mw / 2, my + 26, palette.accent());
+        renderButton(ctx, new UiButton(mx + 20, my + 50, 92, 20, "Подтвердить", STYLE_DANGER, true, () -> {}), mouseX, mouseY);
+        renderButton(ctx, new UiButton(mx + mw - 112, my + 50, 92, 20, "Отмена", STYLE_SECONDARY, true, () -> {}), mouseX, mouseY);
+    }
 
-        ctx.drawCenteredTextWithShadow(this.textRenderer, "Группа: " + pendingJoinGroupName,
-                px + PANEL_W / 2, py + 74, 0xFF5FA3FF);
-        ctx.drawCenteredTextWithShadow(this.textRenderer, "Введите пароль для подключения:",
-                px + PANEL_W / 2, py + 94, 0xFFD0D4DC);
+    private void renderPasswordPrompt(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
+        drawText(ctx, "Вход в закрытую группу", px + 16, py + 11, palette.text());
+        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
+
+        drawCenteredText(ctx, "Группа: " + pendingJoinGroupName,
+                px + PANEL_W / 2, py + 74, palette.accent());
+        drawCenteredText(ctx, "Введите пароль для подключения:",
+                px + PANEL_W / 2, py + 94, palette.text());
 
         boolean hasInput = this.primaryInput != null && !this.primaryInput.getText().isBlank();
         addBtn(px + 56, py + 148, 118, 20, "Отмена", STYLE_SECONDARY, true, () -> switchView(View.BROWSE));
@@ -395,28 +440,28 @@ public final class GroupsScreen extends Screen {
     private void renderManage(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
         GroupDetailsPayload d = ClientGroupsStore.get().currentDetails();
         if (d == null || d.groupId() != activeManageGroupId) {
-            ctx.drawCenteredTextWithShadow(this.textRenderer, "Загрузка данных группы...",
-                    px + PANEL_W / 2, py + 110, 0xFF8C92A3);
+            drawCenteredText(ctx, "Загрузка данных группы...",
+                    px + PANEL_W / 2, py + 110, secondaryText());
             addBtn(px + 16, py + PANEL_H - 30, 110, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
             return;
         }
 
         boolean isOwner = isSelfOwner(d);
-        ctx.drawTextWithShadow(this.textRenderer, "Группа: " + d.name(), px + 16, py + 11, 0xFFFFFFFF);
-        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, 0xFF2E313A);
+        drawText(ctx, "Группа: " + d.name(), px + 16, py + 11, palette.text());
+        ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
         String access = d.hasPassword() ? "Закрытая (пароль)" : "Открытая";
-        ctx.drawTextWithShadow(this.textRenderer,
-                "Владелец: " + d.ownerName() + "  •  " + access, px + 16, py + 34, 0xFFA8B0C2);
+        drawText(ctx,
+                "Владелец: " + d.ownerName() + "  •  " + access, px + 16, py + 34, secondaryText());
 
         if (isOwner) {
             int len = this.primaryInput != null ? this.primaryInput.getText().length() : 0;
-            ctx.drawTextWithShadow(this.textRenderer, "Имя (" + len + "/16)", px + 16, py + 47, 0xFF8C92A3);
+            drawText(ctx, "Имя (" + len + "/16)", px + 16, py + 47, secondaryText());
             addBtn(px + 148, py + 57, 86, 18, "Переимен.", STYLE_SECONDARY,
                     this.primaryInput != null && !this.primaryInput.getText().trim().isEmpty() && len <= MAX_NAME_LEN,
                     () -> sendAction("RENAME", d.groupId(), this.primaryInput.getText().trim(), ""));
 
-            ctx.drawTextWithShadow(this.textRenderer, "Пароль", px + 16, py + 83, 0xFF8C92A3);
+            drawText(ctx, "Пароль", px + 16, py + 83, secondaryText());
             addBtn(px + 148, py + 93, 86, 18, "Задать", STYLE_SECONDARY,
                     this.secondaryInput != null && !this.secondaryInput.getText().isBlank(),
                     () -> sendAction("SET_PASSWORD", d.groupId(), this.secondaryInput.getText(), ""));
@@ -428,8 +473,8 @@ public final class GroupsScreen extends Screen {
 
         int membersTop = isOwner ? py + 120 : py + 52;
         int membersH = isOwner ? 92 : 158;
-        ctx.drawTextWithShadow(this.textRenderer, "Участники (" + d.members().size() + ")",
-                px + 16, membersTop, 0xFFD0D4DC);
+        drawText(ctx, "Участники (" + d.members().size() + ")",
+                px + 16, membersTop, palette.text());
 
         int listTop = membersTop + 12;
         int rowH = 20;
@@ -444,10 +489,10 @@ public final class GroupsScreen extends Screen {
             var m = d.members().get(i + listScroll);
             int ry = listTop + i * rowH;
             boolean memberIsOwner = m.uuid().equals(d.ownerUuid());
-            ChatUiRenderer.fillRoundedRect(ctx, px + 16, ry, PANEL_W - 32, rowH - 2, 0xCC23262E);
+            fillBackground(ctx, px + 16, ry, PANEL_W - 32, rowH - 2, palette.panelBar());
             String prefix = memberIsOwner ? "★ " : "• ";
-            ctx.drawTextWithShadow(this.textRenderer, prefix + m.name(), px + 22, ry + 5,
-                    memberIsOwner ? 0xFFF2C964 : 0xFFEAECEF);
+            drawText(ctx, prefix + m.name(), px + 22, ry + 5,
+                    memberIsOwner ? 0xFFF2C964 : palette.text());
 
             if (isOwner && !m.uuid().equals(selfUuid)) {
                 addBtn(px + PANEL_W - 142, ry + 2, 62, 14, "Передать", STYLE_WARN, true,
@@ -474,30 +519,31 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderGroupRow(
-            DrawContext ctx, int x, int y, int w, int h,
+            DrawContext ctx, int x, int y, int w, int h, int reservedRight,
             GroupsSnapshotPayload.GroupEntry g, int mouseX, int mouseY) {
-        boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
-        ChatUiRenderer.fillRoundedGradient(ctx, x, y, w, h,
-                hovered ? 0xEE2B2E38 : 0xCC22242C,
-                hovered ? 0xEE23262E : 0xCC1C1E25);
-        ChatUiRenderer.drawRoundedBorder(ctx, x, y, w, h, hovered ? 0xFF4F5464 : 0xFF30333D);
+        boolean hovered = pendingAdminDeleteId <= 0
+                && mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
+        fillBackground(ctx, x, y, w, h, hovered ? palette.dialogHover() : palette.panelBar());
+        ChatUiRenderer.drawRoundedBorder(ctx, x, y, w, h,
+                hovered ? palette.accent() : palette.divider());
 
         int textX = x + 8;
         if (g.hasPassword()) {
             drawLockIcon(ctx, textX, y + (h - 8) / 2, 0xFFF2C964);
             textX += 12;
         }
-        ctx.drawTextWithShadow(this.textRenderer, g.name(), textX, y + 4, 0xFFFFFFFF);
+        int maxTextWidth = Math.max(60, x + w - reservedRight - textX - 4);
+        drawText(ctx, clipText(g.name(), maxTextWidth), textX, y + 4, palette.text());
         String meta = "Участников: " + g.memberCount() + "  •  Владелец: " + g.ownerName();
-        ctx.drawTextWithShadow(this.textRenderer, meta, textX, y + 14, 0xFF8C92A3);
+        drawText(ctx, clipText(meta, maxTextWidth), textX, y + 14, secondaryText());
     }
 
-    private static void drawLockIcon(DrawContext ctx, int x, int y, int color) {
+    private void drawLockIcon(DrawContext ctx, int x, int y, int color) {
         ctx.fill(x + 2, y, x + 6, y + 1, color);
         ctx.fill(x + 1, y + 1, x + 2, y + 4, color);
         ctx.fill(x + 6, y + 1, x + 7, y + 4, color);
         ctx.fill(x, y + 4, x + 8, y + 9, color);
-        ctx.fill(x + 3, y + 5, x + 5, y + 7, 0xFF1C1E25);
+        ctx.fill(x + 3, y + 5, x + 5, y + 7, palette.panelBar());
     }
 
     private void renderStatusBanner(DrawContext ctx, int px, int py) {
@@ -507,68 +553,92 @@ public final class GroupsScreen extends Screen {
         int bw = Math.min(PANEL_W - 24, this.textRenderer.getWidth(msg) + 16);
         int bx = px + (PANEL_W - bw) / 2;
         int by = py + PANEL_H + 6;
-        ChatUiRenderer.fillRoundedRect(ctx, bx, by, bw, 16, err ? 0xEE5C2121 : 0xEE1F4E35);
-        ChatUiRenderer.drawRoundedBorder(ctx, bx, by, bw, 16, err ? 0xFFE55B5B : 0xFF6FCF97);
-        ctx.drawCenteredTextWithShadow(this.textRenderer, msg, px + PANEL_W / 2, by + 4, 0xFFFFFFFF);
+        fillBackground(ctx, bx, by, bw, 16, err ? 0xFF8A3440 : palette.buttonIdle());
+        ChatUiRenderer.drawRoundedBorder(ctx, bx, by, bw, 16, err ? 0xFFE55B5B : palette.online());
+        drawCenteredText(ctx, msg, px + PANEL_W / 2, by + 4, palette.text());
     }
 
     private void renderButtons(DrawContext ctx, int mouseX, int mouseY) {
         for (UiButton btn : this.buttons) {
-            boolean hovered = btn.contains(mouseX, mouseY);
-            int top, bot, border, text;
-            if (!btn.enabled()) {
-                top = 0xAA1C1E24;
-                bot = 0xAA181A1F;
-                border = 0xFF2B2E36;
-                text = 0xFF676C7A;
-            } else {
-                switch (btn.style()) {
-                    case STYLE_PRIMARY -> {
-                        top = hovered ? 0xF25288F0 : 0xEB4278E2;
-                        bot = hovered ? 0xF2386AD0 : 0xEB2D5EC0;
-                        border = 0xFF6B9EFF;
-                        text = 0xFFFFFFFF;
-                    }
-                    case STYLE_DANGER -> {
-                        top = hovered ? 0xF2D44B4B : 0xEBAC3535;
-                        bot = hovered ? 0xF2A83333 : 0xEB872626;
-                        border = 0xFFE56B6B;
-                        text = 0xFFFFFFFF;
-                    }
-                    case STYLE_WARN -> {
-                        top = hovered ? 0xF2C28F38 : 0xEB9C7128;
-                        bot = hovered ? 0xF29E7024 : 0xEB7D591D;
-                        border = 0xFFE6B84C;
-                        text = 0xFFFFFFFF;
-                    }
-                    default -> {
-                        top = hovered ? 0xEE353844 : 0xDC272A33;
-                        bot = hovered ? 0xEE292B35 : 0xDC1E2027;
-                        border = hovered ? 0xFF5D6375 : 0xFF3E424E;
-                        text = hovered ? 0xFFFFFFFF : 0xFFD8DEE9;
-                    }
+            renderButton(ctx, btn, pendingAdminDeleteId > 0 ? -1 : mouseX,
+                    pendingAdminDeleteId > 0 ? -1 : mouseY);
+        }
+    }
+
+    private void renderButton(DrawContext ctx, UiButton btn, int mouseX, int mouseY) {
+        boolean hovered = btn.contains(mouseX, mouseY);
+        int fill;
+        int border;
+        int text;
+        if (!btn.enabled()) {
+            fill = palette.buttonIdle();
+            border = palette.divider();
+            text = secondaryText();
+        } else {
+            switch (btn.style()) {
+                case STYLE_PRIMARY -> {
+                    fill = hovered ? palette.read() : palette.accent();
+                    border = hovered ? palette.read() : palette.accent();
+                    text = palette.shadowText() ? 0xFF101820 : palette.activeText();
+                }
+                case STYLE_DANGER -> {
+                    fill = hovered ? 0xFFB84658 : 0xFF9C3444;
+                    border = 0xFFE05260;
+                    text = 0xFFFFFFFF;
+                }
+                case STYLE_WARN -> {
+                    fill = hovered ? 0xFF805514 : 0xFF9A6A1F;
+                    border = 0xFFD2A451;
+                    text = 0xFFFFFFFF;
+                }
+                default -> {
+                    fill = hovered ? palette.dialogHover() : palette.buttonIdle();
+                    border = hovered ? palette.accent() : palette.divider();
+                    text = palette.text();
                 }
             }
-            ChatUiRenderer.fillRoundedGradient(ctx, btn.x(), btn.y(), btn.w(), btn.h(), top, bot);
-            ChatUiRenderer.drawRoundedBorder(ctx, btn.x(), btn.y(), btn.w(), btn.h(), border);
-            int ty = btn.y() + (btn.h() - this.textRenderer.fontHeight) / 2 + 1;
-            ctx.drawCenteredTextWithShadow(this.textRenderer, btn.label(), btn.x() + btn.w() / 2, ty, text);
         }
+        fillBackground(ctx, btn.x(), btn.y(), btn.w(), btn.h(), fill);
+        ChatUiRenderer.drawRoundedBorder(ctx, btn.x(), btn.y(), btn.w(), btn.h(), border);
+        int ty = btn.y() + (btn.h() - this.textRenderer.fontHeight) / 2 + 1;
+        drawCenteredText(ctx, btn.label(), btn.x() + btn.w() / 2, ty, text);
     }
 
     private void addBtn(int x, int y, int w, int h, String label, int style, boolean enabled, Runnable action) {
         this.buttons.add(new UiButton(x, y, w, h, label, style, enabled, action));
     }
 
+    private void playClick() {
+        if (this.client != null) {
+            this.client.getSoundManager().play(
+                    PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+        }
+    }
+
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (this.view == View.BROWSE && this.pendingAdminDeleteId > 0) {
+            if (button == 0) {
+                int mx = (this.width - 240) / 2;
+                int my = (this.height - 84) / 2;
+                if (mouseX >= mx + 20 && mouseX <= mx + 112 && mouseY >= my + 50 && mouseY <= my + 70) {
+                    playClick();
+                    String q = primaryInput != null ? primaryInput.getText().trim() : "";
+                    sendAction("ADMIN_DELETE", pendingAdminDeleteId, q, "");
+                    pendingAdminDeleteId = -1;
+                    pendingAdminDeleteName = "";
+                } else if (mouseX >= mx + 128 && mouseX <= mx + 220 && mouseY >= my + 50 && mouseY <= my + 70) {
+                    playClick();
+                    pendingAdminDeleteId = -1;
+                    pendingAdminDeleteName = "";
+                }
+            }
+            return true;
+        }
         if (button == 0) {
             for (UiButton btn : this.buttons) {
                 if (btn.contains(mouseX, mouseY)) {
-                    if (this.client != null) {
-                        this.client.getSoundManager().play(
-                                PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-                    }
+                    playClick();
                     btn.action().run();
                     return true;
                 }
@@ -578,7 +648,18 @@ public final class GroupsScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        return this.pendingAdminDeleteId > 0 || super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return this.pendingAdminDeleteId > 0 || super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (this.pendingAdminDeleteId > 0) return true;
         if (verticalAmount != 0) {
             listScroll = Math.max(0, listScroll - (int) Math.signum(verticalAmount));
             return true;
@@ -588,6 +669,13 @@ public final class GroupsScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.pendingAdminDeleteId > 0) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                pendingAdminDeleteId = -1;
+                pendingAdminDeleteName = "";
+            }
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.view != View.MAIN) {
             switchView(this.view == View.PASSWORD_PROMPT ? View.BROWSE : View.MAIN);
             return true;
@@ -597,6 +685,11 @@ public final class GroupsScreen extends Screen {
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        return this.pendingAdminDeleteId > 0 || super.charTyped(chr, modifiers);
     }
 
     @Override
