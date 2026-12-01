@@ -21,7 +21,13 @@ loom {
         server { runDir 'run/server' }
         client {
             runDir 'run/client'
-            programArgs '--username', 'ItsDisa'
+            def localProps = new Properties()
+            def localPropsFile = rootProject.file('local.properties')
+            if (localPropsFile.exists()) {
+                localPropsFile.withInputStream { localProps.load(it) }
+            }
+            def devUser = localProps.getProperty('dev_username', 'Player')
+            programArgs '--username', devUser
         }
     }
 }

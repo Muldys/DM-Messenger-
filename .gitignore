@@ -5,3 +5,4 @@ backups/
 .idea/
 *.iml
 *.log
+local.properties
