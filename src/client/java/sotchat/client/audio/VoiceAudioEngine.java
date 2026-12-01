@@ -52,6 +52,7 @@ public final class VoiceAudioEngine {
     private volatile String selectedOutputDevice = "";
     private volatile String selectedTheme = "DARK";
     private volatile int messengerSidebarWidth = -1;
+    private volatile int messengerBackgroundTransparency;
 
     private VoiceAudioEngine() {
         loadDevicePrefs();
@@ -270,6 +271,12 @@ public final class VoiceAudioEngine {
     public String selectedOutputDevice() { return selectedOutputDevice; }
     public String selectedTheme() { return selectedTheme; }
     public int messengerSidebarWidth() { return messengerSidebarWidth; }
+    public int messengerBackgroundTransparency() { return messengerBackgroundTransparency; }
+
+    public void setMessengerBackgroundTransparency(int percent) {
+        this.messengerBackgroundTransparency = Math.max(0, Math.min(100, percent));
+        saveDevicePrefs();
+    }
 
     public void setMessengerSidebarWidth(int width) {
         this.messengerSidebarWidth = width;
@@ -351,6 +358,12 @@ public final class VoiceAudioEngine {
             } catch (NumberFormatException ignored) {
                 this.messengerSidebarWidth = -1;
             }
+            try {
+                this.messengerBackgroundTransparency = Math.max(0, Math.min(100,
+                        Integer.parseInt(props.getProperty("messengerBackgroundTransparency", "0"))));
+            } catch (NumberFormatException ignored) {
+                this.messengerBackgroundTransparency = 0;
+            }
             if (legacyTheme) saveDevicePrefs();
         } catch (Exception ignored) { }
     }
@@ -363,6 +376,7 @@ public final class VoiceAudioEngine {
             props.setProperty("theme", selectedTheme != null ? selectedTheme : "DARK");
             props.setProperty("themeSchema", "2");
             props.setProperty("messengerSidebarWidth", Integer.toString(messengerSidebarWidth));
+            props.setProperty("messengerBackgroundTransparency", Integer.toString(messengerBackgroundTransparency));
             try (OutputStream out = Files.newOutputStream(prefsPath())) {
                 props.store(out, "DM Messenger client settings");
             }
