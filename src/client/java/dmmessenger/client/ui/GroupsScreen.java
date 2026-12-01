@@ -469,10 +469,17 @@ public final class GroupsScreen extends Screen {
                 addBtn(px + 240, py + 93, 104, 18, "Удалить пароль", STYLE_WARN, true,
                         () -> sendAction("SET_PASSWORD", d.groupId(), "", ""));
             }
+            drawText(ctx, "Голосовые сообщения", px + 16, py + 119, secondaryText());
+            addBtn(px + 240, py + 116, 104, 18,
+                    d.voiceEnabled() ? "Разрешены" : "Запрещены", STYLE_SECONDARY, true,
+                    () -> sendAction("SET_VOICE", d.groupId(), Boolean.toString(!d.voiceEnabled()), ""));
+        } else {
+            drawText(ctx, "Голосовые: " + (d.voiceEnabled() ? "разрешены" : "запрещены"),
+                    px + 16, py + 49, secondaryText());
         }
 
-        int membersTop = isOwner ? py + 120 : py + 52;
-        int membersH = isOwner ? 92 : 158;
+        int membersTop = isOwner ? py + 142 : py + 64;
+        int membersH = isOwner ? 70 : 146;
         drawText(ctx, "Участники (" + d.members().size() + ")",
                 px + 16, membersTop, palette.text());
 

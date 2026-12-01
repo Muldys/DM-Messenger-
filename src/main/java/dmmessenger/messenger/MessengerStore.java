@@ -35,7 +35,7 @@ public final class MessengerStore {
     ) {
     }
 
-    public record VoiceMeta(long id, String fileName, int durationMs) {
+    public record VoiceMeta(long id, String fileName, int durationMs, String channelType) {
     }
 
     public record ChannelMessage(
@@ -46,6 +46,8 @@ public final class MessengerStore {
             UUID senderUuid,
             String senderName,
             String body,
+            Long voiceId,
+            int voiceDurationMs,
             long createdAt
     ) {
     }
@@ -337,15 +339,23 @@ public final class MessengerStore {
         String req = requesterUuid.toString();
         return store.submit(c -> {
             try (var ps = c.prepareStatement(
-                    "SELECT vn.id, vn.file_name, vn.duration_ms FROM voice_notes vn "
-                            + "JOIN private_messages pm ON pm.voice_id = vn.id "
-                            + "WHERE vn.id = ? AND (pm.sender_uuid = ? OR pm.receiver_uuid = ?) LIMIT 1")) {
+                    "SELECT vn.id, vn.file_name, vn.duration_ms, cm.channel_type FROM voice_notes vn "
+                            + "LEFT JOIN channel_messages cm ON cm.voice_id = vn.id "
+                            + "WHERE vn.id = ? AND (EXISTS (SELECT 1 FROM private_messages pm "
+                            + "WHERE pm.voice_id = vn.id AND (pm.sender_uuid = ? OR pm.receiver_uuid = ?)) "
+                            + "OR (cm.id IS NOT NULL AND EXISTS (SELECT 1 FROM channel_message_visibility vis "
+                            + "WHERE vis.message_id = cm.id AND vis.viewer_uuid = ?) "
+                            + "AND (cm.channel_type <> 'group' OR EXISTS (SELECT 1 FROM chat_group_members gm "
+                            + "WHERE gm.group_id = CAST(cm.channel_key AS INTEGER) AND gm.player_uuid = ?)))) LIMIT 1")) {
                 ps.setLong(1, voiceId);
                 ps.setString(2, req);
                 ps.setString(3, req);
+                ps.setString(4, req);
+                ps.setString(5, req);
                 try (var rs = ps.executeQuery()) {
                     if (!rs.next()) return null;
-                    return new VoiceMeta(rs.getLong("id"), rs.getString("file_name"), rs.getInt("duration_ms"));
+                    return new VoiceMeta(rs.getLong("id"), rs.getString("file_name"),
+                            rs.getInt("duration_ms"), rs.getString("channel_type"));
                 }
             }
         });
@@ -366,18 +376,28 @@ public final class MessengerStore {
     public CompletableFuture<ChannelMessage> saveChannelMessage(
             String channelType, String channelKey, String subType,
             UUID senderUuid, String senderName, String body, List<UUID> localViewers) {
+        return saveChannelMessage(channelType, channelKey, subType, senderUuid, senderName,
+                body, null, 0, localViewers);
+    }
+
+    public CompletableFuture<ChannelMessage> saveChannelMessage(
+            String channelType, String channelKey, String subType,
+            UUID senderUuid, String senderName, String body, Long voiceId, int voiceDurationMs,
+            List<UUID> localViewers) {
         return store.submit(c -> {
             long now = Instant.now().toEpochMilli();
             try (var ps = c.prepareStatement(
-                    "INSERT INTO channel_messages(channel_type, channel_key, sub_type, sender_uuid, sender_name, body, created_at) "
-                            + "VALUES(?,?,?,?,?,?,?)")) {
+                    "INSERT INTO channel_messages(channel_type, channel_key, sub_type, sender_uuid, sender_name, body, voice_id, created_at) "
+                            + "VALUES(?,?,?,?,?,?,?,?)")) {
                 ps.setString(1, channelType);
                 ps.setString(2, channelKey);
                 ps.setString(3, subType);
                 ps.setString(4, senderUuid.toString());
                 ps.setString(5, senderName);
                 ps.setString(6, body);
-                ps.setLong(7, now);
+                if (voiceId != null) ps.setLong(7, voiceId);
+                else ps.setNull(7, java.sql.Types.BIGINT);
+                ps.setLong(8, now);
                 ps.executeUpdate();
             }
             long id;
@@ -403,7 +423,8 @@ public final class MessengerStore {
                 ups.setString(1, dKey);
                 ups.executeUpdate();
             }
-            return new ChannelMessage(id, channelType, channelKey, subType, senderUuid, senderName, body, now);
+            return new ChannelMessage(id, channelType, channelKey, subType, senderUuid, senderName,
+                    body, voiceId, voiceDurationMs, now);
         });
     }
 
@@ -415,10 +436,13 @@ public final class MessengerStore {
             String cType = dialogChannelType(dialogId);
             String cKey = dialogChannelKey(dialogId);
             StringBuilder sql = new StringBuilder(
-                    "SELECT cm.id, cm.channel_type, cm.channel_key, cm.sub_type, cm.sender_uuid, cm.sender_name, cm.body, cm.created_at "
-                            + "FROM channel_messages cm WHERE cm.channel_type = ? AND cm.channel_key = ? AND cm.id > ? ");
+                    "SELECT cm.id, cm.channel_type, cm.channel_key, cm.sub_type, cm.sender_uuid, cm.sender_name, "
+                            + "cm.body, cm.voice_id, COALESCE(vn.duration_ms, 0) AS voice_duration_ms, cm.created_at "
+                            + "FROM channel_messages cm LEFT JOIN voice_notes vn ON vn.id = cm.voice_id "
+                            + "WHERE cm.channel_type = ? AND cm.channel_key = ? AND cm.id > ? ");
             if ("general".equals(dialogId)) {
-                sql.append("AND (cm.sub_type = 'global' OR EXISTS (SELECT 1 FROM channel_message_visibility vis "
+                sql.append("AND ((cm.sub_type = 'global' AND cm.voice_id IS NULL) "
+                        + "OR EXISTS (SELECT 1 FROM channel_message_visibility vis "
                         + "WHERE vis.message_id = cm.id AND vis.viewer_uuid = ?)) ");
             }
             if (beforeId > 0) {
@@ -444,6 +468,8 @@ public final class MessengerStore {
                 ps.setInt(idx, limit);
                 try (var rs = ps.executeQuery()) {
                     while (rs.next()) {
+                        long voiceId = rs.getLong("voice_id");
+                        Long voiceIdOrNull = rs.wasNull() ? null : voiceId;
                         list.add(new ChannelMessage(
                                 rs.getLong("id"),
                                 rs.getString("channel_type"),
@@ -452,6 +478,8 @@ public final class MessengerStore {
                                 UUID.fromString(rs.getString("sender_uuid")),
                                 rs.getString("sender_name"),
                                 rs.getString("body"),
+                            voiceIdOrNull,
+                            rs.getInt("voice_duration_ms"),
                                 rs.getLong("created_at")
                         ));
                     }
