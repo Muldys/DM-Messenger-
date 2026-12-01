@@ -12,6 +12,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.command.CommandSource;
 import net.minecraft.server.command.CommandManager;
 import sotchat.SoTChat;
+import sotchat.config.LegacyConfigMigration;
 import sotchat.network.GroupActionPayload;
 import sotchat.network.HelloPayload;
 import sotchat.network.MessengerActionPayload;
@@ -27,8 +28,9 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
     public void onInitializeServer() {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!FabricLoader.getInstance().isModLoaded("luckperms"))
-                throw new IllegalStateException("SoTChat: установите серверный LuckPerms для Fabric 1.21.1");
-            runtime = ServerRuntime.start(server, FabricLoader.getInstance().getConfigDir().resolve("sotchat"));
+                throw new IllegalStateException("DM Messenger: установите серверный LuckPerms для Fabric 1.21.1");
+            runtime = ServerRuntime.start(server,
+                    LegacyConfigMigration.prepare(FabricLoader.getInstance().getConfigDir()));
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             if (runtime != null) {
@@ -46,36 +48,38 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                         || "chatmode".equals(name) || "ch".equals(name)
                         || "r".equals(name) || "msgt".equals(name) || "messenger".equals(name);
             });
-            dispatcher.register(CommandManager.literal("sotchat")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.reload"))
-                    .then(CommandManager.literal("status").executes(context -> runtime.status(context.getSource())))
-                    .then(CommandManager.literal("reload").executes(context -> runtime.reload(context.getSource()))));
+            for (String alias : new String[]{"dmmessenger", "dm", "sotchat"}) {
+                dispatcher.register(CommandManager.literal(alias)
+                        .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.reload"))
+                        .then(CommandManager.literal("status").executes(context -> runtime.status(context.getSource())))
+                        .then(CommandManager.literal("reload").executes(context -> runtime.reload(context.getSource()))));
+            }
             dispatcher.register(CommandManager.literal("ac")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.admin.send"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.admin.send"))
                     .then(CommandManager.argument("message", StringArgumentType.greedyString())
                             .executes(context -> runtime.chat().handleAdminCommand(
                                     context.getSource(),
                                     StringArgumentType.getString(context, "message")))));
             dispatcher.register(CommandManager.literal("report")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.report.create"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.report.create"))
                     .then(CommandManager.argument("message", StringArgumentType.greedyString())
                             .executes(context -> runtime.createReport(
                                     context.getSource(),
                                     StringArgumentType.getString(context, "message")))));
             dispatcher.register(CommandManager.literal("reports")
-                    .requires(source -> runtime != null && (runtime.permissions().allowed(source, "sotchat.report.view.own")
-                            || runtime.permissions().allowed(source, "sotchat.report.view.all")))
+                    .requires(source -> runtime != null && (runtime.permissions().allowed(source, "dm_messenger.report.view.own")
+                            || runtime.permissions().allowed(source, "dm_messenger.report.view.all")))
                     .executes(context -> runtime.listReports(context.getSource())));
             dispatcher.register(CommandManager.literal("myreports")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.report.view.own"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.report.view.own"))
                     .executes(context -> runtime.openMyReports(context.getSource())));
             dispatcher.register(CommandManager.literal("groups")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.groups.use"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.groups.use"))
                     .executes(context -> runtime.openGroupsGui(context.getSource())));
 
             for (String pmAlias : java.util.List.of("msg", "m", "tell", "w")) {
                 dispatcher.register(CommandManager.literal(pmAlias)
-                        .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.private.send"))
+                        .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.private.send"))
                         .then(CommandManager.argument("player", StringArgumentType.word())
                                 .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
                                 .then(CommandManager.argument("message", StringArgumentType.greedyString())
@@ -85,16 +89,16 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                                                 StringArgumentType.getString(context, "message"))))));
             }
             dispatcher.register(CommandManager.literal("r")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.private.send"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.private.send"))
                     .then(CommandManager.argument("message", StringArgumentType.greedyString())
                             .executes(context -> runtime.replyPrivateMessage(
                                     context.getSource(),
                                     StringArgumentType.getString(context, "message")))));
             dispatcher.register(CommandManager.literal("msgt")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.private.toggle"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.private.toggle"))
                     .executes(context -> runtime.togglePrivateMessages(context.getSource())));
             dispatcher.register(CommandManager.literal("messenger")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.private.send"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.private.send"))
                     .executes(context -> runtime.openMessenger(context.getSource(), null))
                     .then(CommandManager.argument("player", StringArgumentType.word())
                             .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
@@ -102,14 +106,14 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                                     context.getSource(),
                                     StringArgumentType.getString(context, "player")))));
             dispatcher.register(CommandManager.literal("ignore")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.ignore.use"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.ignore.use"))
                     .then(CommandManager.argument("player", StringArgumentType.word())
                             .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
                             .executes(context -> runtime.toggleIgnore(
                                     context.getSource(),
                                     StringArgumentType.getString(context, "player")))));
             dispatcher.register(CommandManager.literal("mute")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.mute"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.mute"))
                     .then(CommandManager.argument("player", StringArgumentType.word())
                             .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
                             .executes(context -> runtime.mutePlayer(
@@ -124,7 +128,7 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                                             StringArgumentType.getString(context, "player"),
                                             StringArgumentType.getString(context, "args"))))));
             dispatcher.register(CommandManager.literal("unmute")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.unmute"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.unmute"))
                     .then(CommandManager.argument("player", StringArgumentType.word())
                             .suggests((ctx, builder) -> {
                                 java.util.Set<String> names = new java.util.LinkedHashSet<>();
@@ -136,14 +140,14 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                                     context.getSource(),
                                     StringArgumentType.getString(context, "player")))));
             dispatcher.register(CommandManager.literal("customnickname")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.customnickname"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.customnickname"))
                     .then(CommandManager.argument("nickname", StringArgumentType.greedyString())
                             .suggests((ctx, builder) -> CommandSource.suggestMatching(java.util.List.of("reset"), builder))
                             .executes(context -> runtime.setCustomNickname(
                                     context.getSource(),
                                     StringArgumentType.getString(context, "nickname")))));
             dispatcher.register(CommandManager.literal("murestart")
-                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.murestart"))
+                    .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.murestart"))
                     .then(CommandManager.argument("time", StringArgumentType.word())
                             .suggests((ctx, builder) -> CommandSource.suggestMatching(
                                     java.util.List.of("10s", "30s", "1m", "5m", "cancel"), builder))
@@ -152,7 +156,7 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
                                     StringArgumentType.getString(context, "time")))));
             for (String modeAlias : java.util.List.of("chatmode", "ch")) {
                 dispatcher.register(CommandManager.literal(modeAlias)
-                        .requires(source -> runtime != null && runtime.permissions().allowed(source, "sotchat.general"))
+                        .requires(source -> runtime != null && runtime.permissions().allowed(source, "dm_messenger.general"))
                         .executes(context -> runtime.setChatMode(context.getSource(), null))
                         .then(CommandManager.argument("mode", StringArgumentType.word())
                                 .suggests((ctx, builder) -> CommandSource.suggestMatching(
@@ -210,6 +214,6 @@ public final class SoTChatServer implements DedicatedServerModInitializer {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             if (runtime != null) runtime.unregisterClient(handler.player.getUuid());
         });
-        SoTChat.LOGGER.info("SoTChat: зарегистрирован фундамент этапа 1; механики чатов пока не активированы");
+        SoTChat.LOGGER.info("DM Messenger: зарегистрирован фундамент этапа 1; механики чатов пока не активированы");
     }
 }

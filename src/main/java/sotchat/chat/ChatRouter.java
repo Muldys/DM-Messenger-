@@ -88,7 +88,7 @@ public final class ChatRouter {
 
     private void sendGroupMessage(ServerPlayerEntity sender, long groupId, String message) {
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
-        if (mute != null && !permissions.allowed(sender, "sotchat.mute.bypass")) {
+        if (mute != null && !permissions.allowed(sender, "dm_messenger.mute.bypass")) {
             sendMuteNotice(sender, mute);
             return;
         }
@@ -97,7 +97,7 @@ public final class ChatRouter {
             boolean isMember = details.members().stream()
                     .anyMatch(m -> m.playerUuid().equals(sender.getUuid()));
             if (!isMember) {
-                deliver(sender, "general", Text.literal("§c[SoT] Вы больше не состоите в группе «" + details.name() + "»."));
+                deliver(sender, "general", Text.literal("§c[DM] Вы больше не состоите в группе «" + details.name() + "»."));
                 return;
             }
             String template = config.get().groupChatFormat().replace("{channel}", details.name());
@@ -120,7 +120,7 @@ public final class ChatRouter {
     public void handleChatMessage(ServerPlayerEntity sender, String rawMessage) {
         if (rawMessage == null || rawMessage.isBlank()) return;
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
-        if (mute != null && !permissions.allowed(sender, "sotchat.mute.bypass")) {
+        if (mute != null && !permissions.allowed(sender, "dm_messenger.mute.bypass")) {
             sendMuteNotice(sender, mute);
             return;
         }
@@ -197,8 +197,8 @@ public final class ChatRouter {
         ChannelDefinition adminSystem = snap.channels().get("admin_system");
         if (adminSystem == null || !adminSystem.enabled()) return;
 
-        Text text = message.startsWith("[SoT]")
-                ? Text.literal("[SoT]").setStyle(net.minecraft.text.Style.EMPTY.withColor(0xF5B942))
+        Text text = message.startsWith("[DM]")
+                ? Text.literal("[DM]").setStyle(net.minecraft.text.Style.EMPTY.withColor(0xF5B942))
                         .append(Text.literal(message.substring(5)).setStyle(net.minecraft.text.Style.EMPTY.withColor(0xECEFF4)))
                 : Text.literal(message);
         boolean moddedOnly = "modded_only".equals(adminSystem.exposure());
@@ -282,7 +282,7 @@ public final class ChatRouter {
         String remaining = MuteDurationParser.formatRemaining(mute.expiresAt(), System.currentTimeMillis());
         String reasonPart = mute.reason() != null ? " §7Причина: §f" + mute.reason() : "";
         deliver(sender, "general", Text.literal(
-                "§c[SoT] Вы заглушены §7(осталось: §f" + remaining + "§7)." + reasonPart));
+                "§c[DM] Вы заглушены §7(осталось: §f" + remaining + "§7)." + reasonPart));
     }
 
     public void deliverPrivateMessage(ServerPlayerEntity sender, ServerPlayerEntity receiver, String message) {

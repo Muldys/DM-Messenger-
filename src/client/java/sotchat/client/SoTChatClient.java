@@ -35,7 +35,7 @@ public final class SoTChatClient implements ClientModInitializer {
                 "key.sotchat.messenger",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_M,
-                "category.sotchat"
+                "category.dm_messenger"
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -51,7 +51,7 @@ public final class SoTChatClient implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(WelcomePayload.ID, (payload, context) -> {
             if (payload.protocol() == HelloPayload.PROTOCOL) {
-                SoTChat.LOGGER.info("Соединение SoTChat согласовано; возможности: {}", payload.capabilities());
+                SoTChat.LOGGER.info("Соединение DM Messenger согласовано; возможности: {}", payload.capabilities());
             }
         });
         ClientPlayNetworking.registerGlobalReceiver(TabsSyncPayload.ID, (payload, context) ->

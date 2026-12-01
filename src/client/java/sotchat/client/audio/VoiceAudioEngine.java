@@ -51,6 +51,7 @@ public final class VoiceAudioEngine {
     private volatile String selectedInputDevice = "";
     private volatile String selectedOutputDevice = "";
     private volatile String selectedTheme = "DARK";
+    private volatile int messengerSidebarWidth = -1;
 
     private VoiceAudioEngine() {
         loadDevicePrefs();
@@ -101,7 +102,7 @@ public final class VoiceAudioEngine {
                     previewEncoded = AdpcmCodec.encode(raw);
                     previewDurationMs = durMs;
                 }
-            }, "sotchat-voice-rec");
+            }, "dm-messenger-voice-rec");
             this.recordThread.setDaemon(true);
             this.recordThread.start();
             return true;
@@ -205,7 +206,7 @@ public final class VoiceAudioEngine {
                     playbackPlayedBytes = 0;
                 }
             }
-        }, "sotchat-voice-play");
+        }, "dm-messenger-voice-play");
         this.playThread.setDaemon(true);
         this.playThread.start();
     }
@@ -268,6 +269,12 @@ public final class VoiceAudioEngine {
     public String selectedInputDevice() { return selectedInputDevice; }
     public String selectedOutputDevice() { return selectedOutputDevice; }
     public String selectedTheme() { return selectedTheme; }
+    public int messengerSidebarWidth() { return messengerSidebarWidth; }
+
+    public void setMessengerSidebarWidth(int width) {
+        this.messengerSidebarWidth = width;
+        saveDevicePrefs();
+    }
 
     public void setSelectedTheme(String theme) {
         this.selectedTheme = theme != null ? theme : "DARK";
@@ -317,12 +324,14 @@ public final class VoiceAudioEngine {
     }
 
     private Path prefsPath() {
-        return FabricLoader.getInstance().getConfigDir().resolve("sotchat-audio.properties");
+        return FabricLoader.getInstance().getConfigDir().resolve("dm-messenger.properties");
     }
 
     private void loadDevicePrefs() {
         try {
             Path p = prefsPath();
+            Path legacy = p.resolveSibling("sotchat-audio.properties");
+            if (!Files.exists(p) && Files.isRegularFile(legacy)) Files.copy(legacy, p);
             if (!Files.exists(p)) return;
             Properties props = new Properties();
             try (InputStream in = Files.newInputStream(p)) {
@@ -330,7 +339,19 @@ public final class VoiceAudioEngine {
             }
             this.selectedInputDevice = props.getProperty("input", "");
             this.selectedOutputDevice = props.getProperty("output", "");
-            this.selectedTheme = props.getProperty("theme", "DARK");
+            String storedTheme = props.getProperty("theme", "DARK");
+            boolean legacyTheme = !"2".equals(props.getProperty("themeSchema"));
+            this.selectedTheme = legacyTheme ? switch (storedTheme) {
+                case "LIGHT" -> "BRIGHT_LIGHT";
+                case "SOFT_LIGHT" -> "LIGHT";
+                default -> storedTheme;
+            } : storedTheme;
+            try {
+                this.messengerSidebarWidth = Integer.parseInt(props.getProperty("messengerSidebarWidth", "-1"));
+            } catch (NumberFormatException ignored) {
+                this.messengerSidebarWidth = -1;
+            }
+            if (legacyTheme) saveDevicePrefs();
         } catch (Exception ignored) { }
     }
 
@@ -340,8 +361,10 @@ public final class VoiceAudioEngine {
             props.setProperty("input", selectedInputDevice != null ? selectedInputDevice : "");
             props.setProperty("output", selectedOutputDevice != null ? selectedOutputDevice : "");
             props.setProperty("theme", selectedTheme != null ? selectedTheme : "DARK");
+            props.setProperty("themeSchema", "2");
+            props.setProperty("messengerSidebarWidth", Integer.toString(messengerSidebarWidth));
             try (OutputStream out = Files.newOutputStream(prefsPath())) {
-                props.store(out, "SoTChat Audio Devices");
+                props.store(out, "DM Messenger client settings");
             }
         } catch (Exception ignored) { }
     }

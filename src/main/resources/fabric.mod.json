@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "sotchat",
+  "id": "dm_messenger",
   "version": "${version}",
   "name": "DM Messenger",
   "description": "In-game chat, channels, groups, and voice messenger",
   "authors": ["Sands of Time, itsDisa, Muldys"],
-  "icon": "assets/sotchat/icon.png",
+  "icon": "assets/dm_messenger/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": ["sotchat.SoTChat"],
@@ -14,7 +14,7 @@
   },
   "mixins": [
     {
-      "config": "sotchat.client.mixins.json",
+      "config": "dm_messenger.client.mixins.json",
 
       "environment": "client"
     }

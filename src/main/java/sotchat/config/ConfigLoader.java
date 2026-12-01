@@ -57,7 +57,7 @@ public final class ConfigLoader {
             Path relative = Path.of(dbFile);
             if (relative.isAbsolute() || !directory.resolve(relative).normalize().startsWith(directory)
                     || dbFile.isBlank() || relative.getNameCount() == 0) {
-                throw new ConfigException("database.file должен находиться внутри config/sotchat");
+                throw new ConfigException("database.file должен находиться внутри config/dm_messenger");
             }
             DatabaseOptions db = new DatabaseOptions(dbFile,
                     integer(database, "busy_timeout_ms", 100, 60_000),
@@ -94,7 +94,7 @@ public final class ConfigLoader {
                 if (!Set.of("vanilla_allowed", "modded_only").contains(exposure))
                     throw new ConfigException("Некорректная exposure: " + id);
                 if (RESERVED_PRIVATE.contains(id) && !exposure.equals("modded_only"))
-                    throw new ConfigException("Закрытый канал требует клиентский SoTChat: " + id);
+                    throw new ConfigException("Закрытый канал требует клиентский DM Messenger: " + id);
                 String format = string(c, "format");
                 var matcher = PLACEHOLDER.matcher(format);
                 while (matcher.find()) if (!PLACEHOLDERS.contains(matcher.group(1)))
@@ -143,9 +143,12 @@ public final class ConfigLoader {
             Map<String, Boolean> defaults = new HashMap<>();
             for (var item : map(read("permissions.yml").get("defaults"), "defaults").entrySet()) {
                 if (!(item.getValue() instanceof Boolean value)) throw new ConfigException("Default permission не boolean");
-                boolean ordinary = Set.of("sotchat.general", "sotchat.local.send", "sotchat.global.send",
-                        "sotchat.private.send", "sotchat.private.toggle", "sotchat.ignore.use",
-                        "sotchat.report.create", "sotchat.report.view.own", "sotchat.groups.use").contains(item.getKey());
+                String canonicalKey = item.getKey().startsWith("sotchat.")
+                        ? "dm_messenger." + item.getKey().substring("sotchat.".length())
+                        : item.getKey();
+                boolean ordinary = Set.of("dm_messenger.general", "dm_messenger.local.send", "dm_messenger.global.send",
+                        "dm_messenger.private.send", "dm_messenger.private.toggle", "dm_messenger.ignore.use",
+                        "dm_messenger.report.create", "dm_messenger.report.view.own", "dm_messenger.groups.use").contains(canonicalKey);
                 if (value && !ordinary) throw new ConfigException("Административные права требуют явного разрешения LP: " + item.getKey());
                 defaults.put(item.getKey(), value);
             }
@@ -189,7 +192,7 @@ public final class ConfigLoader {
         String storageDir = string(voice, "storage_dir");
         Path rel = Path.of(storageDir);
         if (rel.isAbsolute() || !directory.resolve(rel).normalize().startsWith(directory) || storageDir.isBlank()) {
-            throw new ConfigException("messenger.voice.storage_dir должен находиться внутри config/sotchat");
+            throw new ConfigException("messenger.voice.storage_dir должен находиться внутри config/dm_messenger");
         }
         int maxMb = integer(voice, "max_storage_mb", 16, 10240);
         return new MessengerOptions(enabled, maxMsgLen, pageSize, notice,

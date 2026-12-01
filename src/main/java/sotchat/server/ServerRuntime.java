@@ -142,7 +142,7 @@ public final class ServerRuntime implements AutoCloseable {
             return 0;
         }
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, OpenGroupsGuiPayload.ID)) {
-            source.sendError(Text.literal("§c[SoT] Интерфейс групп требует клиентский мод SoTChat."));
+            source.sendError(Text.literal("§c[DM] Интерфейс групп требует клиентский мод DM Messenger."));
             return 0;
         }
         ServerPlayNetworking.send(player, new OpenGroupsGuiPayload((int) (System.currentTimeMillis() & 0x7FFFFFFF)));
@@ -151,7 +151,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void handleGroupAction(ServerPlayerEntity player, GroupActionPayload payload) {
-        if (closed.get() || !permissions.allowed(player, "sotchat.groups.use")) return;
+        if (closed.get() || !permissions.allowed(player, "dm_messenger.groups.use")) return;
         String action = payload.action();
         long groupId = payload.groupId();
         String arg1 = payload.arg1() != null ? payload.arg1() : "";
@@ -297,20 +297,20 @@ public final class ServerRuntime implements AutoCloseable {
             } else if ("local".equals(lower) || "l".equals(lower)) {
                 targetGlobal = false;
             } else {
-                source.sendError(Text.literal("§c[SoT] Используйте: /chatmode <local|global>"));
+                source.sendError(Text.literal("§c[DM] Используйте: /chatmode <local|global>"));
                 return 0;
             }
         }
         if (targetGlobal) {
-            if (!permissions.allowed(player, "sotchat.global.send")) {
+            if (!permissions.allowed(player, "dm_messenger.global.send")) {
                 source.sendError(Text.literal(config.get().message("command.no_permission")));
                 return 0;
             }
             globalDefaultPlayers.add(player.getUuid());
-            source.sendFeedback(() -> Text.literal("§6[SoT] §fОсновной чат переключён на §bГлобальный§f."), false);
+            source.sendFeedback(() -> Text.literal("§6[DM] §fОсновной чат переключён на §bГлобальный§f."), false);
         } else {
             globalDefaultPlayers.remove(player.getUuid());
-            source.sendFeedback(() -> Text.literal("§6[SoT] §fОсновной чат переключён на §aЛокальный§f."), false);
+            source.sendFeedback(() -> Text.literal("§6[DM] §fОсновной чат переключён на §aЛокальный§f."), false);
         }
         return 1;
     }
@@ -329,9 +329,9 @@ public final class ServerRuntime implements AutoCloseable {
                     .whenComplete((v, err) -> server.execute(() -> {
                         if (closed.get()) return;
                         if (err != null) {
-                            source.sendError(Text.literal("§c[SoT] Не удалось сбросить ник в БД."));
+                            source.sendError(Text.literal("§c[DM] Не удалось сбросить ник в БД."));
                         } else {
-                            source.sendFeedback(() -> Text.literal("§6[SoT] §fВаш ник сброшен на стандартный: §e"
+                            source.sendFeedback(() -> Text.literal("§6[DM] §fВаш ник сброшен на стандартный: §e"
                                     + player.getName().getString()), false);
                         }
                     }));
@@ -342,11 +342,11 @@ public final class ServerRuntime implements AutoCloseable {
                 .whenComplete((v, err) -> server.execute(() -> {
                     if (closed.get()) return;
                     if (err != null) {
-                        source.sendError(Text.literal("§c[SoT] Не удалось сохранить ник в БД."));
+                        source.sendError(Text.literal("§c[DM] Не удалось сохранить ник в БД."));
                     } else {
                         String shown = trimmed.startsWith("#") ? trimmed : "#" + trimmed;
                         Text preview = sotchat.format.ChatFormatter.parseLegacy(shown, true, true, true, true);
-                        source.sendFeedback(() -> Text.literal("§6[SoT] §fВаш новый отображаемый ник: ")
+                        source.sendFeedback(() -> Text.literal("§6[DM] §fВаш новый отображаемый ник: ")
                                 .append(preview), false);
                     }
                 }));
@@ -358,12 +358,12 @@ public final class ServerRuntime implements AutoCloseable {
         String arg = timeArg.trim();
         if ("cancel".equalsIgnoreCase(arg)) {
             if (this.restartAtMillis <= 0L) {
-                source.sendFeedback(() -> Text.literal("§6[SoT] §7Активный таймер рестарта не установлен."), false);
+                source.sendFeedback(() -> Text.literal("§6[DM] §7Активный таймер рестарта не установлен."), false);
                 return 0;
             }
             this.restartAtMillis = 0L;
             this.lastRestartAnnouncedSec = -1L;
-            broadcastSystem("§a[SoT] Запланированный рестарт сервера отменён.");
+            broadcastSystem("§a[DM] Запланированный рестарт сервера отменён.");
             return 1;
         }
 
@@ -378,7 +378,7 @@ public final class ServerRuntime implements AutoCloseable {
             }
         }
         if (durationMillis == null || durationMillis < 1000L) {
-            source.sendError(Text.literal("§c[SoT] Укажите время (например: 30s, 5m, 1h или число секунд) либо cancel."));
+            source.sendError(Text.literal("§c[DM] Укажите время (например: 30s, 5m, 1h или число секунд) либо cancel."));
             return 0;
         }
 
@@ -386,7 +386,7 @@ public final class ServerRuntime implements AutoCloseable {
         this.lastRestartAnnouncedSec = -1L;
         String formatted = MuteDurationParser.formatDuration(durationMillis);
         SoTChat.LOGGER.info("[Restart] Scheduled in {} by {}", formatted, source.getName());
-        broadcastSystem("§e[SoT] Внимание! Сервер перезапустится через §f" + formatted + "§e.");
+        broadcastSystem("§e[DM] Внимание! Сервер перезапустится через §f" + formatted + "§e.");
         return 1;
     }
 
@@ -396,7 +396,7 @@ public final class ServerRuntime implements AutoCloseable {
         long remaining = target - System.currentTimeMillis();
         if (remaining <= 0L) {
             this.restartAtMillis = 0L;
-            broadcastSystem("§c[SoT] Перезапуск сервера...");
+            broadcastSystem("§c[DM] Перезапуск сервера...");
             SoTChat.LOGGER.info("[Restart] Stopping server now");
             server.stop(false);
             return;
@@ -405,7 +405,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (sec != this.lastRestartAnnouncedSec
                 && (sec == 300 || sec == 180 || sec == 60 || sec == 30 || sec == 10 || (sec >= 1 && sec <= 5))) {
             this.lastRestartAnnouncedSec = sec;
-            broadcastSystem("§e[SoT] Рестарт сервера через §f" + MuteDurationParser.formatDuration(sec * 1000L) + "§e.");
+            broadcastSystem("§e[DM] Рестарт сервера через §f" + MuteDurationParser.formatDuration(sec * 1000L) + "§e.");
         }
     }
 
@@ -430,9 +430,9 @@ public final class ServerRuntime implements AutoCloseable {
                     if (closed.get()) return;
                     if (error != null) {
                         SoTChat.LOGGER.error("Не удалось создать репорт", error);
-                        source.sendError(Text.literal("SoTChat: не удалось сохранить репорт."));
+                        source.sendError(Text.literal("DM Messenger: не удалось сохранить репорт."));
                     } else {
-                        source.sendFeedback(() -> Text.literal("§6[SoT] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
+                        source.sendFeedback(() -> Text.literal("§6[DM] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
                         chat.notifyAdminSystem(config.get().message("report.admin_notification"));
                     }
                 }));
@@ -442,11 +442,11 @@ public final class ServerRuntime implements AutoCloseable {
     public int listReports(ServerCommandSource source) {
         if (closed.get()) return 0;
         ServerPlayerEntity player = source.getPlayer();
-        boolean canViewAll = player == null || permissions.allowed(player, "sotchat.report.view.all");
+        boolean canViewAll = player == null || permissions.allowed(player, "dm_messenger.report.view.all");
         UUID filter = canViewAll ? null : player.getUuid();
         if (player != null) {
-            boolean canManageStatus = permissions.allowed(player, "sotchat.report.status");
-            boolean canTeleport = permissions.allowed(player, "sotchat.report.teleport");
+            boolean canManageStatus = permissions.allowed(player, "dm_messenger.report.status");
+            boolean canTeleport = permissions.allowed(player, "dm_messenger.report.teleport");
             ReportsGui.open(player, database, filter, canManageStatus, canTeleport);
             return 1;
         }
@@ -454,7 +454,7 @@ public final class ServerRuntime implements AutoCloseable {
             if (closed.get()) return;
             if (error != null) {
                 SoTChat.LOGGER.error("Не удалось получить список репортов", error);
-                source.sendError(Text.literal("SoTChat: ошибка чтения репортов."));
+                source.sendError(Text.literal("DM Messenger: ошибка чтения репортов."));
                 return;
             }
             if (reports.isEmpty()) {
@@ -485,7 +485,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (closed.get() || !config.get().messenger().noticeOnJoin()) return;
         messenger.countTotalUnread(player.getUuid()).whenComplete((count, err) -> server.execute(() -> {
             if (closed.get() || player.isDisconnected() || err != null || count == null || count <= 0) return;
-            player.sendMessage(Text.literal("§6[SoT] §fУ вас §e" + count
+            player.sendMessage(Text.literal("§6[DM] §fУ вас §e" + count
                     + " §fнепрочитанных ЛС. Откройте §b/messenger§f."), false);
         }));
     }
@@ -498,11 +498,11 @@ public final class ServerRuntime implements AutoCloseable {
             return 0;
         }
         if (!config.get().messenger().enabled()) {
-            source.sendError(Text.literal("§c[SoT] Мессенджер отключён в настройках."));
+            source.sendError(Text.literal("§c[DM] Мессенджер отключён в настройках."));
             return 0;
         }
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, OpenMessengerPayload.ID)) {
-            source.sendError(Text.literal("§c[SoT] Интерфейс мессенджера требует клиентский мод SoTChat."));
+            source.sendError(Text.literal("§c[DM] Интерфейс мессенджера требует клиентский мод DM Messenger."));
             return 0;
         }
         String peerUuid = "";
@@ -535,11 +535,11 @@ public final class ServerRuntime implements AutoCloseable {
                 .whenComplete((v, err) -> server.execute(() -> {
                     if (closed.get()) return;
                     if (err != null) {
-                        source.sendError(Text.literal("§c[SoT] Ошибка сохранения настройки ЛС."));
+                        source.sendError(Text.literal("§c[DM] Ошибка сохранения настройки ЛС."));
                     } else if (next) {
-                        source.sendFeedback(() -> Text.literal("§6[SoT] §fЛичные сообщения §aвключены§f."), false);
+                        source.sendFeedback(() -> Text.literal("§6[DM] §fЛичные сообщения §aвключены§f."), false);
                     } else {
-                        source.sendFeedback(() -> Text.literal("§6[SoT] §fЛичные сообщения §cвыключены§f."), false);
+                        source.sendFeedback(() -> Text.literal("§6[DM] §fЛичные сообщения §cвыключены§f."), false);
                     }
                 }));
         return 1;
@@ -551,7 +551,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (sender == null) return 0;
         String peer = lastPmPeer.get(sender.getUuid());
         if (peer == null || peer.isBlank()) {
-            source.sendError(Text.literal("§c[SoT] Некому отвечать — у вас ещё не было диалогов."));
+            source.sendError(Text.literal("§c[DM] Некому отвечать — у вас ещё не было диалогов."));
             return 0;
         }
         return sendPrivateMessage(source, peer, message);
@@ -566,7 +566,7 @@ public final class ServerRuntime implements AutoCloseable {
         }
         var resolved = resolvePlayerIdentity(targetName);
         if (resolved == null) {
-            source.sendError(Text.literal("§c[SoT] Игрок " + targetName + " не найден."));
+            source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден."));
             return 0;
         }
         return deliverPrivateAndPersist(sender, resolved.id(), resolved.name(), message, false);
@@ -576,16 +576,16 @@ public final class ServerRuntime implements AutoCloseable {
             ServerPlayerEntity sender, UUID targetUuid, String targetName, String message, boolean fromGui) {
         var privateChannel = config.get().channels().get("private");
         if (privateChannel != null && !privateChannel.enabled()) {
-            sender.sendMessage(Text.literal("§c[SoT] Личные сообщения отключены."), false);
+            sender.sendMessage(Text.literal("§c[DM] Личные сообщения отключены."), false);
             return 0;
         }
         SqliteStore.ActiveMute mute = activeMute(sender.getUuid());
-        if (mute != null && !permissions.allowed(sender, "sotchat.mute.bypass")) {
+        if (mute != null && !permissions.allowed(sender, "dm_messenger.mute.bypass")) {
             chat.sendMuteNotice(sender, mute);
             return 0;
         }
         if (targetUuid.equals(sender.getUuid())) {
-            sender.sendMessage(Text.literal("§c[SoT] Нельзя отправить личное сообщение самому себе."), false);
+            sender.sendMessage(Text.literal("§c[DM] Нельзя отправить личное сообщение самому себе."), false);
             return 0;
         }
         int maxLen = config.get().messenger().maxMessageLength();
@@ -597,7 +597,7 @@ public final class ServerRuntime implements AutoCloseable {
         String finalMsg = trimmed;
 
         if (!pmEnabledMap.getOrDefault(targetUuid, true)
-                && !permissions.allowed(sender, "sotchat.private.bypass.toggle")) {
+                && !permissions.allowed(sender, "dm_messenger.private.bypass.toggle")) {
             sender.sendMessage(Text.literal("§c" + config.get().message("private.disabled")), false);
             return 0;
         }
@@ -606,10 +606,10 @@ public final class ServerRuntime implements AutoCloseable {
             if (closed.get() || sender.isDisconnected()) return;
             if (error != null) {
                 SoTChat.LOGGER.error("Ошибка проверки чёрного списка", error);
-                sender.sendMessage(Text.literal("§c[SoT] Не удалось отправить сообщение."), false);
+                sender.sendMessage(Text.literal("§c[DM] Не удалось отправить сообщение."), false);
                 return;
             }
-            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "sotchat.private.bypass.ignore")) {
+            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "dm_messenger.private.bypass.ignore")) {
                 sender.sendMessage(Text.literal("§cВы в чёрном списке у игрока " + targetName), false);
                 return;
             }
@@ -626,7 +626,7 @@ public final class ServerRuntime implements AutoCloseable {
                         if (closed.get() || sender.isDisconnected()) return;
                         if (saveErr != null) {
                             SoTChat.LOGGER.error("Ошибка сохранения ЛС в SQLite", saveErr);
-                            sender.sendMessage(Text.literal("§c[SoT] Ошибка сохранения сообщения."), false);
+                            sender.sendMessage(Text.literal("§c[DM] Ошибка сохранения сообщения."), false);
                             return;
                         }
                         if (onlineTarget != null) {
@@ -648,7 +648,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     public void handleMessengerAction(ServerPlayerEntity player, MessengerActionPayload payload) {
         if (closed.get() || !config.get().messenger().enabled()
-                || !permissions.allowed(player, "sotchat.private.send")) {
+                || !permissions.allowed(player, "dm_messenger.private.send")) {
             return;
         }
         String action = payload.action();
@@ -911,7 +911,7 @@ public final class ServerRuntime implements AutoCloseable {
     public void handleVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload) {
         var opts = config.get().messenger();
         if (closed.get() || !opts.enabled() || !opts.voiceEnabled()
-                || !permissions.allowed(sender, "sotchat.private.send")) {
+                || !permissions.allowed(sender, "dm_messenger.private.send")) {
             return;
         }
         UUID targetUuid = parseUuidSafe(payload.targetUuid());
@@ -920,11 +920,11 @@ public final class ServerRuntime implements AutoCloseable {
         int durationMs = payload.durationMs();
         if (data == null || data.length < 4 || durationMs <= 0
                 || durationMs > opts.maxVoiceSeconds() * 1000 + 1500) {
-            sender.sendMessage(Text.literal("§c[SoT] Некорректная длина голосового сообщения."), false);
+            sender.sendMessage(Text.literal("§c[DM] Некорректная длина голосового сообщения."), false);
             return;
         }
         SqliteStore.ActiveMute mute = activeMute(sender.getUuid());
-        if (mute != null && !permissions.allowed(sender, "sotchat.mute.bypass")) {
+        if (mute != null && !permissions.allowed(sender, "dm_messenger.mute.bypass")) {
             chat.sendMuteNotice(sender, mute);
             return;
         }
@@ -933,18 +933,18 @@ public final class ServerRuntime implements AutoCloseable {
         Long lastSent = voiceCooldowns.get(sender.getUuid());
         if (lastSent != null && now - lastSent < cooldownMs) {
             long waitSec = Math.max(1L, (cooldownMs - (now - lastSent) + 999L) / 1000L);
-            sender.sendMessage(Text.literal("§c[SoT] Подождите " + waitSec + "с перед следующим голосовым."), false);
+            sender.sendMessage(Text.literal("§c[DM] Подождите " + waitSec + "с перед следующим голосовым."), false);
             return;
         }
         if (!pmEnabledMap.getOrDefault(targetUuid, true)
-                && !permissions.allowed(sender, "sotchat.private.bypass.toggle")) {
+                && !permissions.allowed(sender, "dm_messenger.private.bypass.toggle")) {
             sender.sendMessage(Text.literal("§c" + config.get().message("private.disabled")), false);
             return;
         }
         String targetName = resolveNameByUuid(targetUuid);
         database.isIgnored(targetUuid, sender.getUuid()).whenComplete((ignored, err) -> server.execute(() -> {
             if (closed.get() || sender.isDisconnected() || err != null) return;
-            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "sotchat.private.bypass.ignore")) {
+            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "dm_messenger.private.bypass.ignore")) {
                 sender.sendMessage(Text.literal("§cВы в чёрном списке у игрока " + targetName), false);
                 return;
             }
@@ -969,7 +969,7 @@ public final class ServerRuntime implements AutoCloseable {
                         if (closed.get() || sender.isDisconnected()) return;
                         if (saveErr != null || saved == null) {
                             SoTChat.LOGGER.error("Ошибка сохранения голосового сообщения", saveErr);
-                            sender.sendMessage(Text.literal("§c[SoT] Не удалось сохранить голосовое сообщение."), false);
+                            sender.sendMessage(Text.literal("§c[DM] Не удалось сохранить голосовое сообщение."), false);
                             return;
                         }
                         ServerPlayerEntity onlineTarget = server.getPlayerManager().getPlayer(targetUuid);
@@ -1041,9 +1041,9 @@ public final class ServerRuntime implements AutoCloseable {
             if (error != null) {
                 source.sendError(Text.literal("Ошибка обновления чёрного списка."));
             } else if (Boolean.TRUE.equals(added)) {
-                source.sendFeedback(() -> Text.literal("§6[SoT] §fИгрок §e" + target.getName().getString() + " §fдобавлен в чёрный список."), false);
+                source.sendFeedback(() -> Text.literal("§6[DM] §fИгрок §e" + target.getName().getString() + " §fдобавлен в чёрный список."), false);
             } else {
-                source.sendFeedback(() -> Text.literal("§6[SoT] §fИгрок §e" + target.getName().getString() + " §fудалён из чёрного списка."), false);
+                source.sendFeedback(() -> Text.literal("§6[DM] §fИгрок §e" + target.getName().getString() + " §fудалён из чёрного списка."), false);
             }
         }));
         return 1;
@@ -1075,7 +1075,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (closed.get()) return 0;
         var resolved = resolvePlayerIdentity(targetName);
         if (resolved == null) {
-            source.sendError(Text.literal("§c[SoT] Игрок " + targetName + " не найден (ни в сети, ни в кэше сервера)."));
+            source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден (ни в сети, ни в кэше сервера)."));
             return 0;
         }
         UUID targetUuid = resolved.id();
@@ -1103,21 +1103,21 @@ public final class ServerRuntime implements AutoCloseable {
                     if (error != null) {
                         activeMutes.remove(targetUuid, pending);
                         SoTChat.LOGGER.error("Не удалось сохранить мут для {}", exactName, error);
-                        source.sendError(Text.literal("§c[SoT] Не удалось сохранить мут в БД."));
+                        source.sendError(Text.literal("§c[DM] Не удалось сохранить мут в БД."));
                     } else {
                         activeMutes.put(targetUuid, saved);
                         SoTChat.LOGGER.info("[Moderation] {} muted {} ({}) reason={}",
                                 actorName, exactName, durationText, parsed.reason());
                         source.sendFeedback(() -> Text.literal(
-                                "§6[SoT] §fИгрок §e" + exactName + " §fзаглушен §7(" + durationText + ")." + reasonPart), false);
+                                "§6[DM] §fИгрок §e" + exactName + " §fзаглушен §7(" + durationText + ")." + reasonPart), false);
                         ServerPlayerEntity online = server.getPlayerManager().getPlayer(targetUuid);
                         if (online != null) {
                             online.sendMessage(Text.literal(
-                                    "§c[SoT] Вы были заглушены §7(" + durationText + ")." + reasonPart), false);
-                            if (permissions.allowed(online, "sotchat.mute.bypass")) {
+                                    "§c[DM] Вы были заглушены §7(" + durationText + ")." + reasonPart), false);
+                            if (permissions.allowed(online, "dm_messenger.mute.bypass")) {
                                 source.sendFeedback(() -> Text.literal(
-                                        "§e[SoT] Примечание: у игрока §f" + exactName
-                                                + " §eесть право §fsotchat.mute.bypass§e — он сможет обходить мут."), false);
+                                        "§e[DM] Примечание: у игрока §f" + exactName
+                                                + " §eесть право §fdm_messenger.mute.bypass§e — он сможет обходить мут."), false);
                             }
                         }
                     }
@@ -1140,7 +1140,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (foundUuid == null) {
             var resolved = resolvePlayerIdentity(targetName);
             if (resolved == null) {
-                source.sendError(Text.literal("§c[SoT] Игрок " + targetName + " не найден."));
+                source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден."));
                 return 0;
             }
             foundUuid = resolved.id();
@@ -1158,15 +1158,15 @@ public final class ServerRuntime implements AutoCloseable {
             if (closed.get()) return;
             if (error != null) {
                 SoTChat.LOGGER.error("Не удалось снять мут с {}", finalName, error);
-                source.sendError(Text.literal("§c[SoT] Ошибка при снятии мута в БД."));
+                source.sendError(Text.literal("§c[DM] Ошибка при снятии мута в БД."));
             } else if (revokedCount == null || revokedCount == 0) {
-                source.sendFeedback(() -> Text.literal("§6[SoT] §7У игрока §f" + finalName + " §7нет активного мута."), false);
+                source.sendFeedback(() -> Text.literal("§6[DM] §7У игрока §f" + finalName + " §7нет активного мута."), false);
             } else {
                 SoTChat.LOGGER.info("[Moderation] {} unmuted {}", actorName, finalName);
-                source.sendFeedback(() -> Text.literal("§6[SoT] §fС игрока §e" + finalName + " §fснят мут."), false);
+                source.sendFeedback(() -> Text.literal("§6[DM] §fС игрока §e" + finalName + " §fснят мут."), false);
                 ServerPlayerEntity online = server.getPlayerManager().getPlayer(targetUuid);
                 if (online != null) {
-                    online.sendMessage(Text.literal("§a[SoT] Ваш мут был снят."), false);
+                    online.sendMessage(Text.literal("§a[DM] Ваш мут был снят."), false);
                 }
             }
         }));
@@ -1196,7 +1196,7 @@ public final class ServerRuntime implements AutoCloseable {
                 if (closed.get()) return;
                 server.execute(() -> {
                     if (closed.get()) return;
-                    if (!permissions.allowed(source, "sotchat.reload")) {
+                    if (!permissions.allowed(source, "dm_messenger.reload")) {
                         source.sendError(Text.literal(config.get().message("command.no_permission")));
                     } else if (error != null) {
                         SoTChat.LOGGER.error("Конфигурация отклонена; прежние настройки сохранены", error);
@@ -1227,7 +1227,7 @@ public final class ServerRuntime implements AutoCloseable {
         files.shutdown();
         try {
             while (!files.awaitTermination(30, TimeUnit.SECONDS))
-                SoTChat.LOGGER.warn("Ожидание завершения чтения конфигурации SoTChat");
+                SoTChat.LOGGER.warn("Ожидание завершения чтения конфигурации DM Messenger");
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Остановка конфигурации прервана", error);
@@ -1235,6 +1235,6 @@ public final class ServerRuntime implements AutoCloseable {
             database.close();
             clientSessions.clear();
         }
-        SoTChat.LOGGER.info("SoTChat остановлен: очередь SQLite завершена, соединение закрыто");
+        SoTChat.LOGGER.info("DM Messenger остановлен: очередь SQLite завершена, соединение закрыто");
     }
 }

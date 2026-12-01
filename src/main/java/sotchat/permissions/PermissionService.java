@@ -25,12 +25,18 @@ public final class PermissionService {
 
     public boolean allowed(ServerPlayerEntity player, String node) {
         if (node == null || node.isBlank()) return true;
-        Tristate result = luckPerms.getPlayerAdapter(ServerPlayerEntity.class)
-                .getPermissionData(player).checkPermission(node);
+        var data = luckPerms.getPlayerAdapter(ServerPlayerEntity.class).getPermissionData(player);
+        Tristate result = data.checkPermission(node);
+        String legacyNode = node.startsWith("dm_messenger.")
+                ? "sotchat." + node.substring("dm_messenger.".length()) : node;
+        if (result == Tristate.UNDEFINED && !legacyNode.equals(node)) {
+            result = data.checkPermission(legacyNode);
+        }
         return switch (result) {
             case TRUE -> true;
             case FALSE -> false;
-            case UNDEFINED -> config.get().permissionDefaults().getOrDefault(node, false);
+            case UNDEFINED -> config.get().permissionDefaults().getOrDefault(node,
+                    config.get().permissionDefaults().getOrDefault(legacyNode, false));
         };
     }
 
