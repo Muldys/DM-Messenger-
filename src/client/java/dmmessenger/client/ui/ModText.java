@@ -2,6 +2,12 @@ package dmmessenger.client.ui;
 
 import dmmessenger.client.audio.VoiceAudioEngine;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.text.MutableText;
+import net.minecraft.text.Text;
+import net.minecraft.text.TranslatableTextContent;
+import dmmessenger.groups.GroupAppearance;
+import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.client.ClientTabStore;
 
 public final class ModText {
     private ModText() {}
@@ -21,22 +27,51 @@ public final class ModText {
     static String dialogTitle(String id, String fallback) {
         return switch (id) {
             case "general" -> tr("Общий чат", "General Chat");
-            case "admin" -> tr("Админ-чат", "Admin Chat");
+            case "admin" -> tabTitle(id, fallback);
             default -> fallback;
         };
     }
 
+    static Text tabText(TabsSyncPayload.TabEntry tab) {
+        return tab.id().startsWith("group:") ? GroupAppearance.renderName(tab.displayName(), tab.chatColor())
+                : Text.literal(tabTitle(tab.id(), tab.displayName()));
+    }
+
+    static Text dialogText(String id, String fallback) {
+        if (id.startsWith("group:")) {
+            for (var tab : ClientTabStore.get().tabs()) {
+                if (tab.id().equals(id)) return tabText(tab);
+            }
+            return GroupAppearance.renderName(fallback, GroupAppearance.DEFAULT_COLOR);
+        }
+        return Text.literal(dialogTitle(id, fallback));
+    }
+
     static String localizePreview(String preview) {
+        if ("Голосовое сообщение".equals(preview) || "Voice message".equals(preview)) {
+            return tr("Голосовое сообщение", "Voice message");
+        }
         if (preview == null || !isEnglish()) {
             return preview == null ? "" : preview;
         }
         if (preview.startsWith("Вы: ")) {
             return "You: " + preview.substring(4);
         }
-        if (preview.equals("Голосовое сообщение")) {
-            return "Voice message";
-        }
         return preview;
+    }
+
+    /** Translate only structured mod labels, keeping player text and click styles intact. */
+    public static Text localizeChatMessage(Text message) {
+        MutableText localized;
+        if (message.getContent() instanceof TranslatableTextContent content
+                && "dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
+            localized = Text.literal("[▶ " + tr("Голосовое", "Voice") + " " + content.getArgs()[0] + "]");
+        } else {
+            localized = MutableText.of(message.getContent());
+        }
+        localized.setStyle(message.getStyle());
+        for (Text child : message.getSiblings()) localized.append(localizeChatMessage(child));
+        return localized;
     }
 
     private static boolean isEnglish() {

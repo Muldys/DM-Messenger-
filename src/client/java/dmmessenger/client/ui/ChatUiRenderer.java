@@ -17,6 +17,39 @@ import java.util.List;
  * Renders Cristalix-inspired chat tabs, notification badges, and player context menus.
  */
 public final class ChatUiRenderer {
+    public static final int CLOSE_BUTTON_SIZE = 18;
+
+    public static boolean closeButtonContains(int x, int y, double mouseX, double mouseY) {
+        return mouseX >= x && mouseX < x + CLOSE_BUTTON_SIZE
+                && mouseY >= y && mouseY < y + CLOSE_BUTTON_SIZE;
+    }
+
+    public static void renderCloseButton(DrawContext ctx, MessengerScreen.ThemePalette palette,
+            int x, int y, int mouseX, int mouseY, int transparency) {
+        boolean hovered = closeButtonContains(x, y, mouseX, mouseY);
+        int hoverColor = 0xFFB34E59;
+        int fill = MessengerScreen.background(hovered ? hoverColor : palette.buttonIdle(), transparency);
+        fillRoundedRect(ctx, x, y, CLOSE_BUTTON_SIZE, CLOSE_BUTTON_SIZE, fill);
+        drawRoundedBorder(ctx, x, y, CLOSE_BUTTON_SIZE, CLOSE_BUTTON_SIZE, hovered ? hoverColor : palette.divider());
+        int color = hovered ? 0xFFFFFFFF : palette.text();
+        for (int i = 0; i < 8; i++) {
+            ctx.fill(x + 5 + i, y + 5 + i, x + 6 + i, y + 6 + i, color);
+            ctx.fill(x + 12 - i, y + 5 + i, x + 13 - i, y + 6 + i, color);
+        }
+    }
+
+    public static net.minecraft.text.Text clipText(TextRenderer renderer, net.minecraft.text.Text text, int width) {
+        if (renderer.getWidth(text) <= width) return text;
+        int suffixWidth = renderer.getWidth("...");
+        if (width <= suffixWidth) return net.minecraft.text.Text.empty();
+        var result = net.minecraft.text.Text.empty();
+        renderer.trimToWidth(text, width - suffixWidth).visit((style, fragment) -> {
+            result.append(net.minecraft.text.Text.literal(fragment).setStyle(style));
+            return java.util.Optional.empty();
+        }, net.minecraft.text.Style.EMPTY);
+        return result.append("...");
+    }
+
     public static final int TAB_HEIGHT = 17;
     public static final int TAB_GAP = 6;
     public static final int TAB_PADDING_X = 10;
@@ -135,7 +168,7 @@ public final class ChatUiRenderer {
         int totalTabsWidth = 0;
         for (int i = 0; i < tabs.size(); i++) {
             TabsSyncPayload.TabEntry tab = tabs.get(i);
-            totalTabsWidth += TAB_PADDING_X * 2 + textRenderer.getWidth(ModText.tabTitle(tab.id(), tab.displayName()));
+            totalTabsWidth += TAB_PADDING_X * 2 + textRenderer.getWidth(ModText.tabText(tab));
             if (i + 1 < tabs.size()) totalTabsWidth += TAB_GAP;
         }
 
@@ -154,7 +187,7 @@ public final class ChatUiRenderer {
         List<TabRect> rects = new ArrayList<>(tabs.size());
         int x = viewportX - clampedScroll;
         for (TabsSyncPayload.TabEntry tab : tabs) {
-            int labelWidth = textRenderer.getWidth(ModText.tabTitle(tab.id(), tab.displayName()));
+            int labelWidth = textRenderer.getWidth(ModText.tabText(tab));
             int unread = tab.unreadCounter() ? ClientTabStore.get().unreadCount(tab.id()) : 0;
             String badge = unread > 0 ? (unread > 99 ? "99+" : Integer.toString(unread)) : null;
             int tabWidth = TAB_PADDING_X * 2 + labelWidth;
@@ -195,8 +228,8 @@ public final class ChatUiRenderer {
             drawDropShadow(ctx, rect.x(), rect.y(), rect.width(), rect.height(), 3);
 
             if (active) {
-                int top = hovered ? 0xF25288F0 : 0xEB4278E2;
-                int bottom = hovered ? 0xF2386AD0 : 0xEB2D5EC0;
+                int top = hovered ? 0xF25288F0 : 0xDC24262D;
+                int bottom = hovered ? 0xF2386AD0 : 0xDC1B1D23;
                 fillRoundedGradient(ctx, rect.x(), rect.y(), rect.width(), rect.height(), top, bottom);
                 ctx.fill(rect.x() + 2, rect.y() + 1, rect.x() + rect.width() - 2, rect.y() + 2, 0x45FFFFFF);
                 drawRoundedBorder(ctx, rect.x(), rect.y(), rect.width(), rect.height(), 0xFF6B9EFF);
@@ -211,7 +244,7 @@ public final class ChatUiRenderer {
             int textX = rect.x() + TAB_PADDING_X;
             int textY = rect.y() + (rect.height() - textRenderer.fontHeight) / 2 + 1;
             int textColor = active ? 0xFFFFFFFF : (hovered ? 0xFFF2F4F8 : 0xFFC5C9D3);
-            ctx.drawTextWithShadow(textRenderer, ModText.tabTitle(rect.tab().id(), rect.tab().displayName()), textX, textY, textColor);
+            ctx.drawTextWithShadow(textRenderer, ModText.tabText(rect.tab()), textX, textY, textColor);
         }
 
         ctx.getMatrices().push();

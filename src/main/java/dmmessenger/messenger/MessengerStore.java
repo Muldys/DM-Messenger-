@@ -514,7 +514,7 @@ public final class MessengerStore {
             String visFilter = "general".equals(dialogId)
                     ? "AND (cm.sub_type = 'global' OR EXISTS (SELECT 1 FROM channel_message_visibility vis WHERE vis.message_id = cm.id AND vis.viewer_uuid = ?)) "
                     : "";
-            String lastSql = "SELECT cm.id, cm.sub_type, cm.sender_name, cm.body, cm.created_at FROM channel_messages cm "
+            String lastSql = "SELECT cm.id, cm.sub_type, cm.sender_name, cm.body, cm.voice_id, cm.created_at FROM channel_messages cm "
                     + "WHERE cm.channel_type = ? AND cm.channel_key = ? AND cm.id > ? " + visFilter
                     + "AND NOT EXISTS (SELECT 1 FROM messenger_hidden_messages h WHERE h.viewer_uuid = ? AND h.chat_kind = 'channel' AND h.message_id = cm.id) "
                     + "ORDER BY cm.id DESC LIMIT 1";
@@ -531,7 +531,10 @@ public final class MessengerStore {
                     if (rs.next()) {
                         String prefix = "local".equals(rs.getString("sub_type")) ? "[Л] "
                                 : ("global".equals(rs.getString("sub_type")) ? "[Г] " : "");
-                        preview = prefix + rs.getString("sender_name") + ": " + rs.getString("body");
+                        rs.getLong("voice_id");
+                        boolean voice = !rs.wasNull();
+                        preview = voice ? "Голосовое сообщение"
+                                : prefix + rs.getString("sender_name") + ": " + rs.getString("body");
                         lastAt = rs.getLong("created_at");
                     }
                 }

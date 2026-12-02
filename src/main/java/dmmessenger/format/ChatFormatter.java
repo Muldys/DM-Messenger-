@@ -8,7 +8,12 @@ import net.minecraft.util.Formatting;
 
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Formats chat templates and user messages with legacy (&) and HEX (&#RRGGBB) codes.
@@ -16,6 +21,7 @@ import java.util.Map;
  */
 public final class ChatFormatter {
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final Pattern NAME_TAG = Pattern.compile("<[^<>]*>");
 
     public record Context(
             String player,
@@ -50,12 +56,16 @@ public final class ChatFormatter {
     }
 
     public Text format(String template, Context ctx) {
+        return format(template, ctx, null);
+    }
+
+    public Text format(String template, Context ctx, Text channelDisplay) {
         MutableText root = Text.empty();
         String safeTemplate = template != null ? template : "{message}";
         int msgIndex = safeTemplate.indexOf("{message}");
 
         if (msgIndex < 0) {
-            root.append(formatTemplatePart(safeTemplate, ctx));
+            root.append(formatTemplatePart(safeTemplate, ctx, channelDisplay));
             return root;
         }
 
@@ -63,25 +73,43 @@ public final class ChatFormatter {
         String after = safeTemplate.substring(msgIndex + "{message}".length());
 
         if (!before.isEmpty()) {
-            root.append(formatTemplatePart(before, ctx));
+            root.append(formatTemplatePart(before, ctx, channelDisplay));
         }
         if (ctx.message() != null && !ctx.message().isEmpty()) {
             root.append(parseLegacy(ctx.message(), ctx.allowColor(), ctx.allowHex(), ctx.allowStyle(), ctx.allowGradient()));
         }
         if (!after.isEmpty()) {
-            root.append(formatTemplatePart(after, ctx));
+            root.append(formatTemplatePart(after, ctx, channelDisplay));
         }
         return root;
     }
 
-    private MutableText formatTemplatePart(String part, Context ctx) {
+    private MutableText formatTemplatePart(String part, Context ctx, Text channelDisplay) {
+        if (channelDisplay == null) {
+            return resolveTemplatePart(part, ctx, Style.EMPTY, true).text();
+        }
+
+        MutableText result = Text.empty();
+        Style carryStyle = Style.EMPTY;
+        int cursor = 0;
+        int channelIndex;
+        while ((channelIndex = part.indexOf("{channel}", cursor)) >= 0) {
+            ParsedResult segment = resolveTemplatePart(part.substring(cursor, channelIndex), ctx, carryStyle, false);
+            result.append(segment.text()).append(channelDisplay.copy());
+            carryStyle = segment.endStyle();
+            cursor = channelIndex + "{channel}".length();
+        }
+        return result.append(resolveTemplatePart(part.substring(cursor), ctx, carryStyle, false).text());
+    }
+
+    private ParsedResult resolveTemplatePart(String part, Context ctx, Style initialStyle, boolean useLegacyChannel) {
         String time = LocalTime.now().format(TIME_FORMAT);
         Map<String, String> placeholders = Map.of(
                 "{uuid}", nullToEmpty(ctx.uuid()),
                 "{prefix}", nullToEmpty(ctx.prefix()),
                 "{suffix}", nullToEmpty(ctx.suffix()),
                 "{world}", nullToEmpty(ctx.world()),
-                "{channel}", nullToEmpty(ctx.channel()),
+                "{channel}", useLegacyChannel ? nullToEmpty(ctx.channel()) : "{channel}",
                 "{time}", time,
                 "{receiver}", nullToEmpty(ctx.receiver())
         );
@@ -95,12 +123,16 @@ public final class ChatFormatter {
         String clickName = !nullToEmpty(ctx.clickPlayer()).isEmpty() ? ctx.clickPlayer() : playerDisplay;
         int playerIdx = resolved.indexOf("{player}");
         if (playerIdx < 0 || playerDisplay.isEmpty()) {
-            return parseLegacy(resolved.replace("{player}", playerDisplay), true, true, true);
+            String text = resolved.replace("{player}", playerDisplay);
+            ParsedResult parsed = parseLegacyWithStyle(text, initialStyle, true, true, true);
+            return text.contains("<gradient:")
+                    ? new ParsedResult(parseLegacy(text, true, true, true), parsed.endStyle())
+                    : parsed;
         }
 
         MutableText result = Text.empty();
         int cursor = 0;
-        Style carryStyle = Style.EMPTY;
+        Style carryStyle = initialStyle;
         while (playerIdx >= 0) {
             String segment = resolved.substring(cursor, playerIdx);
             if (!segment.isEmpty()) {
@@ -119,9 +151,11 @@ public final class ChatFormatter {
             playerIdx = resolved.indexOf("{player}", cursor);
         }
         if (cursor < resolved.length()) {
-            result.append(parseLegacyWithStyle(resolved.substring(cursor), carryStyle, true, true, true).text());
+            ParsedResult parsed = parseLegacyWithStyle(resolved.substring(cursor), carryStyle, true, true, true);
+            result.append(parsed.text());
+            carryStyle = parsed.endStyle();
         }
-        return result;
+        return new ParsedResult(result, carryStyle);
     }
 
     public static MutableText parseLegacy(String input, boolean allowColor, boolean allowHex, boolean allowStyle) {
@@ -151,30 +185,158 @@ public final class ChatFormatter {
                 break;
             }
             String[] colors = input.substring(start + "<gradient:".length(), closeTag).split(":");
-            Integer c1 = colors.length >= 2 ? parseHex(colors[0].replace("#", "")) : null;
-            Integer c2 = colors.length >= 2 ? parseHex(colors[1].replace("#", "")) : null;
+            Integer c1 = colors.length >= 2 ? parseRgb(colors[0]) : null;
+            Integer c2 = colors.length >= 2 ? parseRgb(colors[1]) : null;
             String body = input.substring(closeTag + 1, endTag);
             if (c1 == null || c2 == null || body.isEmpty()) {
                 root.append(Text.literal(input.substring(start, endTag + "</gradient>".length())));
             } else {
-                appendGradient(root, body, c1, c2);
+                appendGradient(root, Text.literal(body), c1, c2);
             }
             idx = endTag + "</gradient>".length();
         }
         return root;
     }
 
-    private static void appendGradient(MutableText root, String text, int startRgb, int endRgb) {
-        int len = text.length();
-        int r1 = (startRgb >> 16) & 0xFF, g1 = (startRgb >> 8) & 0xFF, b1 = startRgb & 0xFF;
-        int r2 = (endRgb >> 16) & 0xFF, g2 = (endRgb >> 8) & 0xFF, b2 = endRgb & 0xFF;
-        for (int i = 0; i < len; i++) {
-            float t = len == 1 ? 0.0f : (float) i / (len - 1);
-            int r = Math.round(r1 + (r2 - r1) * t);
-            int g = Math.round(g1 + (g2 - g1) * t);
-            int b = Math.round(b1 + (b2 - b1) * t);
-            int rgb = (r << 16) | (g << 8) | b;
-            root.append(Text.literal(String.valueOf(text.charAt(i))).setStyle(Style.EMPTY.withColor(rgb)));
+    private static void appendGradient(MutableText root, Text text, int startRgb, int endRgb) {
+        String plain = text.getString();
+        int length = plain.codePointCount(0, plain.length());
+        int[] index = {0};
+        text.visit((style, part) -> {
+            for (int offset = 0; offset < part.length();) {
+                int codePoint = part.codePointAt(offset);
+                float fraction = length == 1 ? 0.0f : (float) index[0] / (length - 1);
+                Style gradientStyle = style.getColor() != null
+                        ? style
+                        : style.withColor(interpolateColor(startRgb, endRgb, fraction));
+                root.append(Text.literal(Character.toString(codePoint)).setStyle(gradientStyle));
+                index[0]++;
+                offset += Character.charCount(codePoint);
+            }
+            return Optional.empty();
+        }, Style.EMPTY);
+    }
+
+    private static int interpolateColor(int start, int end, float fraction) {
+        int rgb = 0;
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            int from = (start >> shift) & 0xFF;
+            int to = (end >> shift) & 0xFF;
+            rgb |= Math.round(from + (to - from) * fraction) << shift;
+        }
+        return rgb;
+    }
+
+    /** Parses the text-only formatting supported in group names. */
+    public static MutableText parseDecoratedName(String input) {
+        MutableText root = Text.empty();
+        if (input == null || input.isEmpty()) {
+            return root;
+        }
+
+        Deque<NameScope> scopes = new ArrayDeque<>();
+        scopes.push(new NameScope("", "", root, null, null));
+        Matcher matcher = NAME_TAG.matcher(input);
+        int cursor = 0;
+        while (matcher.find()) {
+            String tag = matcher.group().substring(1, matcher.group().length() - 1);
+            NameScope scope = scopes.peek();
+            NameScope opened = openNameScope(tag, matcher.group());
+            if (tag.equals("reset")) {
+                scope.append(input.substring(cursor, matcher.start()));
+                while (scopes.size() > 1) {
+                    closeNameScope(scopes, true);
+                }
+                scopes.peek().legacyStyle = Style.EMPTY;
+            } else if (scopes.size() > 1 && tag.equals("/" + scope.tag)) {
+                scope.append(input.substring(cursor, matcher.start()));
+                closeNameScope(scopes, true);
+            } else if (opened != null) {
+                scope.append(input.substring(cursor, matcher.start()));
+                scopes.push(opened);
+            } else {
+                scope.append(input.substring(cursor, matcher.start()));
+                scope.text.append(Text.literal(matcher.group()).setStyle(scope.legacyStyle));
+            }
+            cursor = matcher.end();
+        }
+        scopes.peek().append(input.substring(cursor));
+        while (scopes.size() > 1) {
+            closeNameScope(scopes, false);
+        }
+        return root;
+    }
+
+    private static NameScope openNameScope(String tag, String literal) {
+        if (tag.startsWith("gradient:")) {
+            String[] colors = tag.substring("gradient:".length()).split(":", -1);
+            Integer start = colors.length == 2 ? parseRgb(colors[0]) : null;
+            Integer end = colors.length == 2 ? parseRgb(colors[1]) : null;
+            return start != null && end != null
+                    ? new NameScope("gradient", literal, Text.empty(), start, end)
+                    : null;
+        }
+
+        Formatting decoration = switch (tag) {
+            case "bold" -> Formatting.BOLD;
+            case "italic" -> Formatting.ITALIC;
+            case "underlined" -> Formatting.UNDERLINE;
+            case "strikethrough" -> Formatting.STRIKETHROUGH;
+            default -> null;
+        };
+        if (decoration != null) {
+            return new NameScope(tag, literal, Text.empty().setStyle(applyModifier(Style.EMPTY, decoration)), null, null);
+        }
+
+        String colorName = tag.startsWith("color:") ? tag.substring("color:".length()) : tag;
+        Integer rgb = namedColor(colorName);
+        String closingTag = tag.startsWith("color:") ? "color" : tag;
+        return rgb != null ? new NameScope(closingTag, literal, Text.empty().setStyle(Style.EMPTY.withColor(rgb)), null, null)
+                : null;
+    }
+
+    private static Integer namedColor(String name) {
+        if (name.startsWith("#")) {
+            return parseRgb(name);
+        }
+        Formatting formatting = Formatting.byName(name);
+        return formatting != null && formatting.isColor() && formatting.getName().equals(name)
+                ? formatting.getColorValue()
+                : null;
+    }
+
+    private static void closeNameScope(Deque<NameScope> scopes, boolean closed) {
+        NameScope scope = scopes.pop();
+        MutableText parent = scopes.peek().text;
+        if (scope.startRgb == null) {
+            parent.append(scope.text);
+        } else if (closed) {
+            appendGradient(parent, scope.text, scope.startRgb, scope.endRgb);
+        } else {
+            parent.append(Text.literal(scope.literal)).append(scope.text);
+        }
+    }
+
+    private static final class NameScope {
+        private final String tag;
+        private final String literal;
+        private final MutableText text;
+        private final Integer startRgb;
+        private final Integer endRgb;
+        private Style legacyStyle = Style.EMPTY;
+
+        private NameScope(String tag, String literal, MutableText text, Integer startRgb, Integer endRgb) {
+            this.tag = tag;
+            this.literal = literal;
+            this.text = text;
+            this.startRgb = startRgb;
+            this.endRgb = endRgb;
+        }
+
+        private void append(String literal) {
+            ParsedResult parsed = parseLegacyWithStyle(literal, legacyStyle, true, true, true);
+            text.append(parsed.text());
+            legacyStyle = parsed.endStyle();
         }
     }
 
@@ -253,12 +415,22 @@ public final class ChatFormatter {
     }
 
     private static Integer parseHex(String hex) {
+        if (hex.length() != 6) {
+            return null;
+        }
         for (int i = 0; i < hex.length(); i++) {
-            if (Character.digit(hex.charAt(i), 16) < 0) {
+            if ("0123456789abcdefABCDEF".indexOf(hex.charAt(i)) < 0) {
                 return null;
             }
         }
         return Integer.parseInt(hex, 16);
+    }
+
+    public static Integer parseRgb(String value) {
+        if (value == null) {
+            return null;
+        }
+        return parseHex(value.startsWith("#") ? value.substring(1) : value);
     }
 
     private static String nullToEmpty(String s) {

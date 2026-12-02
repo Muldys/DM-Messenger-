@@ -4,6 +4,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.text.Text;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.client.ui.ModText;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -85,7 +86,7 @@ public final class ClientTabStore {
             if (!chatOpen) {
                 unread.merge(tabId, 1, Integer::sum);
             }
-            client.inGameHud.getChatHud().addMessage(message);
+            client.inGameHud.getChatHud().addMessage(ModText.localizeChatMessage(message));
         } else {
             unread.merge(tabId, 1, Integer::sum);
         }
@@ -95,6 +96,10 @@ public final class ClientTabStore {
         unread.put(activeTabId, 0);
     }
 
+    public synchronized void refreshLanguage() {
+        refreshChatHud();
+    }
+
     private void refreshChatHud() {
         MinecraftClient client = MinecraftClient.getInstance();
         var hud = client.inGameHud.getChatHud();
@@ -102,7 +107,7 @@ public final class ClientTabStore {
         Deque<Text> history = histories.get(activeTabId);
         if (history != null) {
             for (Text msg : history) {
-                hud.addMessage(msg);
+                hud.addMessage(ModText.localizeChatMessage(msg));
             }
         }
     }

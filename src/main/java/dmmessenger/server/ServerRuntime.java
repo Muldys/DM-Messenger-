@@ -99,7 +99,7 @@ public final class ServerRuntime implements AutoCloseable {
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
             runtime.pmEnabledMap.putAll(runtime.messenger.loadPmSettings().join());
-            DMMessenger.LOGGER.info("{} SQLite {}, схема V006; {} каналов, {} вкладок, {} активных мутов",
+            DMMessenger.LOGGER.info("{} SQLite {}, схема V008; {} каналов, {} вкладок, {} активных мутов",
                     snapshot.message("system.ready"), database.engineVersion(),
                     snapshot.channels().size(), snapshot.tabs().size(), runtime.activeMutes.size());
             return runtime;
@@ -129,7 +129,7 @@ public final class ServerRuntime implements AutoCloseable {
             List<TabsSyncPayload.TabEntry> allTabs = new ArrayList<>(baseTabs);
             if (error == null && playerGroups != null) {
                 for (GroupStore.GroupInfo g : playerGroups) {
-                    allTabs.add(new TabsSyncPayload.TabEntry("group:" + g.id(), g.name(), "group:" + g.id(), true));
+                    allTabs.add(new TabsSyncPayload.TabEntry("group:" + g.id(), g.name(), "group:" + g.id(), true, g.chatColor()));
                 }
             }
             ServerPlayNetworking.send(player, new TabsSyncPayload(allTabs));
@@ -166,16 +166,38 @@ public final class ServerRuntime implements AutoCloseable {
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
             case "JOIN" -> groups.joinGroup(groupId, player.getUuid(), player.getName().getString(), arg1)
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
+            case "ADMIN_JOIN" -> {
+                if (!permissions.allowed(player, "dmmessenger.group.admin.delete")) {
+                    sendGroupsSnapshot(player, "", "Нет прав (dmmessenger.group.admin.delete).", true);
+                    return;
+                }
+                groups.adminJoinGroup(groupId, player.getUuid(), player.getName().getString())
+                        .whenComplete((res, err) -> {
+                            if (err == null && res != null && res.ok()) {
+                                DMMessenger.LOGGER.info("[Admin] {} joined group {}", player.getName().getString(), groupId);
+                            }
+                            finishGroupMutation(player, res, err, "", false);
+                        });
+            }
             case "LEAVE" -> groups.leaveGroup(groupId, player.getUuid())
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
             case "GET_DETAILS" -> groups.getGroupDetails(groupId).whenComplete((details, err) -> server.execute(() -> {
                 if (closed.get() || player.isDisconnected() || err != null || details == null) return;
+                if (details.members().stream().noneMatch(m -> m.playerUuid().equals(player.getUuid()))) return;
                 sendGroupDetails(player, details);
             }));
             case "RENAME" -> groups.renameGroup(groupId, player.getUuid(), arg1)
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
             case "SET_PASSWORD" -> groups.setPassword(groupId, player.getUuid(), arg1)
                     .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            case "SET_COLOR" -> groups.setChatColor(groupId, player.getUuid(), arg1)
+                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            case "SET_MODERATOR" -> {
+                UUID targetUuid = parseUuidSafe(arg1);
+                if (targetUuid == null || (!"true".equals(arg2) && !"false".equals(arg2))) return;
+                groups.setModerator(groupId, player.getUuid(), targetUuid, Boolean.parseBoolean(arg2))
+                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            }
             case "SET_VOICE" -> {
                 if (!"true".equals(arg1) && !"false".equals(arg1)) return;
                 groups.setVoiceEnabled(groupId, player.getUuid(), Boolean.parseBoolean(arg1))
@@ -225,7 +247,14 @@ public final class ServerRuntime implements AutoCloseable {
             if (res.ok()) {
                 for (UUID uuid : res.affectedPlayers()) {
                     ServerPlayerEntity affected = server.getPlayerManager().getPlayer(uuid);
-                    if (affected != null) syncTabs(affected);
+                    if (affected != null) {
+                        syncTabs(affected);
+                        sendMessengerDialogs(affected, "");
+                        if (sendDetails && res.details() != null && !uuid.equals(actor.getUuid())
+                                && res.details().members().stream().anyMatch(m -> m.playerUuid().equals(uuid))) {
+                            sendGroupDetails(affected, res.details());
+                        }
+                    }
                 }
                 if (sendDetails && res.details() != null) {
                     sendGroupDetails(actor, res.details());
@@ -257,17 +286,17 @@ public final class ServerRuntime implements AutoCloseable {
     private void sendGroupDetails(ServerPlayerEntity player, GroupStore.GroupDetails details) {
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, GroupDetailsPayload.ID)) return;
         List<GroupDetailsPayload.MemberEntry> members = details.members().stream()
-                .map(m -> new GroupDetailsPayload.MemberEntry(m.playerUuid().toString(), m.playerName()))
+                .map(m -> new GroupDetailsPayload.MemberEntry(m.playerUuid().toString(), m.playerName(), m.moderator()))
                 .toList();
         ServerPlayNetworking.send(player, new GroupDetailsPayload(
                 details.id(), details.name(), details.ownerUuid().toString(),
-                details.ownerName(), details.hasPassword(), details.voiceEnabled(), members));
+                details.ownerName(), details.hasPassword(), details.voiceEnabled(), details.chatColor(), members));
     }
 
     private static GroupsSnapshotPayload.GroupEntry toGroupEntry(GroupStore.GroupInfo g) {
         return new GroupsSnapshotPayload.GroupEntry(
                 g.id(), g.name(), g.ownerUuid().toString(), g.ownerName(),
-                g.hasPassword(), g.memberCount(), g.isMember());
+                g.hasPassword(), g.memberCount(), g.isMember(), g.chatColor());
     }
 
     private static UUID parseUuidSafe(String raw) {
@@ -685,7 +714,9 @@ public final class ServerRuntime implements AutoCloseable {
                 }
             }
             case "SEND_TEXT" -> {
-                if (MessengerStore.isChannelDialog(target)) {
+                if ("general:local".equals(target) || "general:global".equals(target)) {
+                    chat.handleGeneralChatMessage(player, text, "general:global".equals(target));
+                } else if (MessengerStore.isChannelDialog(target)) {
                     if ("general".equals(target)) {
                         chat.handleChatMessage(player, text);
                     } else if ("admin".equals(target)) {
@@ -759,7 +790,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private String dialogTitle(String dialogId) {
         if ("general".equals(dialogId)) return "Общий чат";
-        if ("admin".equals(dialogId)) return "Админ-чат";
+        if ("admin".equals(dialogId)) return "Модерация";
         return "Группа";
     }
 
@@ -835,7 +866,7 @@ public final class ServerRuntime implements AutoCloseable {
             var adm = adminFuture.join();
             if (adm != null && !adm.hidden()) {
                 dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
-                        "admin", "Админ-чат", "", true,
+                        "admin", "Модерация", "", true,
                         adm.lastPreview(), adm.lastMessageAt(), adm.unreadCount()));
             }
             for (var g : myGroupsFuture.join()) {
@@ -1133,11 +1164,11 @@ public final class ServerRuntime implements AutoCloseable {
                 if (!sender.isDisconnected()) sender.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
                 return;
             }
-            String prefix = "local".equals(subType) ? "[L] " : ("global".equals(subType) ? "[G] " : "");
-            String body = prefix + sender.getName().getString() + ": Voice message";
+            String prefix = "local".equals(subType) ? "[Л] " : ("global".equals(subType) ? "[Г] " : "");
+            String body = prefix + sender.getName().getString() + ": Голосовое сообщение";
             String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
             Text line = Text.literal(prefix + sender.getName().getString() + ": ")
-                    .append(Text.literal("[▶ Voice " + seconds + "]").styled(style -> style
+                    .append(Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).styled(style -> style
                             .withColor(0x75B7FF)
                             .withClickEvent(new net.minecraft.text.ClickEvent(
                                     net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND,
