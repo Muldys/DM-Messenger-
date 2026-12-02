@@ -29,7 +29,7 @@ public final class VoiceMessageCodec {
     public record Decoded(byte[] pcm, int sampleRate) {
     }
 
-    private record Header(int rate, int samples, int preSkip, boolean legacy) {
+    private record Header(int rate, int samples, int preSkip) {
         int durationMs() {
             return (int) ((samples * 1000L + rate - 1) / rate);
         }
@@ -74,7 +74,6 @@ public final class VoiceMessageCodec {
     public static Decoded decode(byte[] audio) {
         Header header = inspect(audio, MAX_DURATION_MS);
         if (header == null) return new Decoded(EMPTY, DEFAULT_SAMPLE_RATE);
-        if (header.legacy()) return new Decoded(AdpcmCodec.decode(audio), header.rate());
 
         try {
             OpusDecoder decoder = new OpusDecoder(header.rate(), 1);
@@ -106,24 +105,17 @@ public final class VoiceMessageCodec {
     }
 
     private static Header inspect(byte[] audio, int maxDurationMs) {
-        if (audio == null || audio.length < Integer.BYTES || maxDurationMs <= 0) return null;
+        if (audio == null || audio.length < HEADER_BYTES || audio.length > MAX_CONTAINER_BYTES
+                || maxDurationMs <= 0) return null;
         ByteBuffer input = ByteBuffer.wrap(audio);
-        int prefix = input.getInt();
-        if (prefix != MAGIC) {
-            int rate = AdpcmCodec.SAMPLE_RATE;
-            if (!validSampleCount(prefix, rate) || audio.length != 4 + (prefix + 1) / 2) return null;
-            Header legacy = new Header(rate, prefix, 0, true);
-            return legacy.durationMs() <= maxDurationMs ? legacy : null;
-        }
-
-        if (audio.length < HEADER_BYTES || audio.length > MAX_CONTAINER_BYTES || input.get() != VERSION) return null;
+        if (input.getInt() != MAGIC || input.get() != VERSION) return null;
         int rate = Byte.toUnsignedInt(input.get()) * 1000;
         int preSkip = Short.toUnsignedInt(input.getShort());
         int samples = input.getInt();
         if (!supportedRate(rate) || !validSampleCount(samples, rate)) return null;
         int frameSize = rate / 50;
         if (preSkip >= frameSize) return null;
-        Header header = new Header(rate, samples, preSkip, false);
+        Header header = new Header(rate, samples, preSkip);
         if (header.durationMs() > maxDurationMs) return null;
         int frames = (samples + preSkip + frameSize - 1) / frameSize;
         if (input.remaining() > frames * (2 + MAX_PACKET_BYTES)) return null;

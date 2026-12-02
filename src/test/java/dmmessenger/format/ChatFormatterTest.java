@@ -1,9 +1,15 @@
 package dmmessenger.format;
 
 import net.minecraft.text.ClickEvent;
+import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 import org.junit.jupiter.api.Test;
 import dmmessenger.chat.ChatRouter;
+import dmmessenger.groups.GroupAppearance;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,6 +72,32 @@ class ChatFormatterTest {
         assertEquals(2, grad.getSiblings().size());
         assertEquals(0xFF0000, grad.getSiblings().get(0).getStyle().getColor().getRgb());
         assertEquals(0x0000FF, grad.getSiblings().get(1).getStyle().getColor().getRgb());
+    }
+
+    @Test
+    void gradientColorsWholeUnicodeCodePoints() {
+        Text gradient = ChatFormatter.parseLegacy("<gradient:#FF0000:#0000FF>😀B</gradient>", true, true, true);
+        assertEquals("😀B", gradient.getString());
+        assertEquals(2, gradient.getSiblings().size());
+        assertEquals("😀", gradient.getSiblings().getFirst().getString());
+    }
+
+    @Test
+    void formattedChannelIsLiteralContentWithScopedColor() {
+        ChatFormatter.Context ctx = new ChatFormatter.Context(
+                "Steve", "uuid-1", "", "", "", "", "", "hi", false, false, false
+        );
+        Text name = GroupAppearance.renderName("<red>{player}</red>", GroupAppearance.DEFAULT_COLOR);
+        Text line = new ChatFormatter().format("&7[{channel}] {player} {message}", ctx, name);
+        assertEquals("[{player}] Steve hi", line.getString());
+        var colors = new ArrayList<Integer>();
+        line.visit((style, part) -> {
+            if (part.equals("{player}") || part.equals("] ")) {
+                colors.add(style.getColor().getRgb());
+            }
+            return Optional.empty();
+        }, Style.EMPTY);
+        assertEquals(List.of(0xFF5555, 0xAAAAAA), colors);
     }
 
     @Test

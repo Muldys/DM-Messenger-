@@ -18,6 +18,9 @@ defaults:
   dmmessenger.report.view.own: true
   dmmessenger.groups.use: true
 
+  # Вход в любые группы без пароля и лимита, удаление любых групп.
+  dmmessenger.group.admin.delete: false
+
   # --- Обход ограничений ЛС ---
   dmmessenger.private.bypass.toggle: false
   dmmessenger.private.bypass.ignore: false

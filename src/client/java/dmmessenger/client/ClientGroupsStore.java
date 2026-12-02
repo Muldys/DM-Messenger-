@@ -17,6 +17,7 @@ public final class ClientGroupsStore {
     private List<GroupsSnapshotPayload.GroupEntry> myGroups = List.of();
     private List<GroupsSnapshotPayload.GroupEntry> searchResults = List.of();
     private GroupDetailsPayload currentDetails;
+    private long requestedDetailsId = -1;
     private String statusMessage = "";
     private boolean statusError;
     private boolean canAdminDelete;
@@ -33,6 +34,7 @@ public final class ClientGroupsStore {
         myGroups = List.of();
         searchResults = List.of();
         currentDetails = null;
+        requestedDetailsId = -1;
         statusMessage = "";
         statusError = false;
         canAdminDelete = false;
@@ -51,6 +53,9 @@ public final class ClientGroupsStore {
     }
 
     public synchronized void onDetails(GroupDetailsPayload payload) {
+        if (payload.groupId() != requestedDetailsId
+                && (currentDetails == null || currentDetails.groupId() != payload.groupId())) return;
+        requestedDetailsId = -1;
         this.currentDetails = payload;
         if (MinecraftClient.getInstance().currentScreen instanceof GroupsScreen screen) {
             screen.onDetailsUpdated(payload);
@@ -61,6 +66,8 @@ public final class ClientGroupsStore {
         this.statusMessage = "";
         this.statusError = false;
     }
+
+    public synchronized void expectDetails(long groupId) { requestedDetailsId = groupId; }
 
     public synchronized int maxGroups() { return maxGroups; }
     public synchronized List<GroupsSnapshotPayload.GroupEntry> myGroups() { return myGroups; }

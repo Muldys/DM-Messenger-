@@ -4,8 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import dmmessenger.database.SqliteStore;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.UUID;
 
@@ -18,22 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class VoiceSystemTest {
     @TempDir
     Path directory;
-
-    @Test
-    void adpcmCompressesFourToOneAndRoundTripsSamples() {
-        int samples = 1600;
-        ByteBuffer pcm = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < samples; i++) {
-            short val = (short) (Math.sin(i * 0.1) * 12000);
-            pcm.putShort(val);
-        }
-        byte[] raw = pcm.array();
-        byte[] encoded = AdpcmCodec.encode(raw);
-        assertTrue(encoded.length <= raw.length / 4 + 8);
-
-        byte[] decoded = AdpcmCodec.decode(encoded);
-        assertEquals(raw.length, decoded.length);
-    }
 
     @Test
     void voiceStorageEnforcesQuotaAndPathSafety() throws Exception {
@@ -84,6 +66,7 @@ class VoiceSystemTest {
             assertNull(messages.getAuthorizedVoiceNote(localVoice, eve).join());
             assertEquals(localVoice, messages.loadChannelHistory(bob, "general", 0, 10)
                     .join().getFirst().voiceId());
+            assertEquals("Голосовое сообщение", messages.loadChannelDialogSummary(bob, "general").join().lastPreview());
             assertTrue(messages.loadChannelHistory(eve, "general", 0, 10).join().isEmpty());
 
             dmmessenger.groups.GroupStore groups = new dmmessenger.groups.GroupStore(db);

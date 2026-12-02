@@ -31,5 +31,6 @@
   "dmmessenger.groups.join": "Join",
   "dmmessenger.groups.delete": "Delete",
   "dmmessenger.groups.back": "Back",
-  "dmmessenger.groups.confirm_delete": "Delete group?"
+  "dmmessenger.groups.confirm_delete": "Delete group?",
+  "dmmessenger.voice.play": "[▶ Voice %s]"
 }

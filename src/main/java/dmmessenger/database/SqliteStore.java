@@ -19,14 +19,16 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public final class SqliteStore implements AutoCloseable {
-    private static final int SCHEMA_VERSION = 6;
+    private static final int SCHEMA_VERSION = 8;
     private static final String[] MIGRATIONS = {
             "/db/migrations/V001__initial.sql",
             "/db/migrations/V002__groups.sql",
             "/db/migrations/V003__custom_nickname.sql",
             "/db/migrations/V004__messenger.sql",
             "/db/migrations/V005__messenger_extended.sql",
-            "/db/migrations/V006__channel_voice.sql"
+            "/db/migrations/V006__channel_voice.sql",
+            "/db/migrations/V007__group_appearance.sql",
+            "/db/migrations/V008__group_moderators.sql"
     };
     private final ThreadPoolExecutor executor;
     private final Path file;

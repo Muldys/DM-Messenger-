@@ -100,8 +100,9 @@ public final class ChatRouter {
                 deliver(sender, "general", Text.literal("§c[DM] Вы больше не состоите в группе «" + details.name() + "»."));
                 return;
             }
-            String template = config.get().groupChatFormat().replace("{channel}", details.name());
-            Text formatted = formatChannelMessage(sender, "group:" + groupId, template, message);
+            String template = config.get().groupChatFormat();
+            Text groupName = dmmessenger.groups.GroupAppearance.renderName(details.name(), details.chatColor());
+            Text formatted = formatChannelMessage(sender, "group:" + groupId, template, message, groupName);
             String tabId = "group:" + groupId;
             for (var member : details.members()) {
                 ServerPlayerEntity target = server.getPlayerManager().getPlayer(member.playerUuid());
@@ -118,6 +119,12 @@ public final class ChatRouter {
     }
 
     public void handleChatMessage(ServerPlayerEntity sender, String rawMessage) {
+        ChannelDefinition global = config.get().channels().get("global");
+        handleGeneralChatMessage(sender, rawMessage, global != null && global.enabled()
+                && isGlobalDefault.test(sender.getUuid()));
+    }
+
+    public void handleGeneralChatMessage(ServerPlayerEntity sender, String rawMessage, boolean selectedGlobal) {
         if (rawMessage == null || rawMessage.isBlank()) return;
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
         if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
@@ -127,22 +134,17 @@ public final class ChatRouter {
         ConfigSnapshot snap = config.get();
         ChannelDefinition global = snap.channels().get("global");
 
-        if (global != null && global.enabled() && global.globalSymbol() != null && !global.globalSymbol().isEmpty()
-                && rawMessage.startsWith(global.globalSymbol())) {
-            String stripped = rawMessage.substring(global.globalSymbol().length()).trim();
-            if (stripped.isEmpty()) return;
-            sendGlobal(sender, snap, global, stripped);
-            return;
-        }
-
-        if (global != null && global.enabled() && isGlobalDefault.test(sender.getUuid())) {
-            sendGlobal(sender, snap, global, rawMessage);
+        GeneralChatMessage routed = GeneralChatMessage.resolve(rawMessage, selectedGlobal,
+                global != null && global.enabled() ? global.globalSymbol() : null);
+        if (routed.text().isBlank()) return;
+        if (routed.global()) {
+            if (global != null && global.enabled()) sendGlobal(sender, snap, global, routed.text());
             return;
         }
 
         ChannelDefinition local = snap.channels().get("local");
         if (local != null && local.enabled()) {
-            sendLocal(sender, snap, local, rawMessage);
+            sendLocal(sender, snap, local, routed.text());
         }
     }
 
@@ -356,6 +358,10 @@ public final class ChatRouter {
     }
 
     private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message) {
+        return formatChannelMessage(sender, channelId, template, message, null);
+    }
+
+    private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message, Text channelDisplay) {
         ChatFormatter.Context ctx = new ChatFormatter.Context(
                 displayName(sender),
                 sender.getName().getString(),
@@ -368,6 +374,6 @@ public final class ChatRouter {
                 message,
                 true, true, true, true
         );
-        return formatter.format(template, ctx);
+        return formatter.format(template, ctx, channelDisplay);
     }
 }
