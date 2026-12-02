@@ -15,6 +15,7 @@ import dmmessenger.database.SqliteStore;
 import dmmessenger.groups.GroupStore;
 import dmmessenger.messenger.MessengerStore;
 import dmmessenger.messenger.VoiceStorage;
+import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.moderation.MuteDurationParser;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
@@ -948,8 +949,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (targetUuid == null || targetUuid.equals(sender.getUuid())) return;
         byte[] data = payload.audioData();
         int durationMs = payload.durationMs();
-        if (data == null || data.length < 4 || durationMs <= 0
-                || durationMs > opts.maxVoiceSeconds() * 1000 + 1500) {
+        if (!validVoiceData(data, durationMs, opts.maxVoiceSeconds())) {
             sender.sendMessage(Text.literal("§c[DM] Некорректная длина голосового сообщения."), false);
             return;
         }
@@ -1021,12 +1021,17 @@ public final class ServerRuntime implements AutoCloseable {
         }));
     }
 
+    private static boolean validVoiceData(byte[] data, int durationMs, int maxSeconds) {
+        return data != null && data.length <= VoiceSendPayload.MAX_BYTES
+                && VoiceMessageCodec.isValid(data, maxSeconds * 1000)
+                && durationMs == VoiceMessageCodec.durationMs(data);
+    }
+
     private void handleChannelVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload, String target) {
         var opts = config.get().messenger();
         byte[] data = payload.audioData();
         int durationMs = payload.durationMs();
-        if (data == null || data.length < 4 || data.length > VoiceSendPayload.MAX_BYTES
-                || durationMs <= 0 || durationMs > opts.maxVoiceSeconds() * 1000 + 1500) {
+        if (!validVoiceData(data, durationMs, opts.maxVoiceSeconds())) {
             sender.sendMessage(Text.literal("[DM] Invalid voice message."), false);
             return;
         }

@@ -40,6 +40,7 @@ dependencies {
     compileOnly 'net.luckperms:api:5.4'
     implementation include('org.yaml:snakeyaml:2.7')
     implementation include('org.xerial:sqlite-jdbc:3.54.1.0')
+    implementation include('io.github.jaredmdobson:concentus:1.0.2')
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

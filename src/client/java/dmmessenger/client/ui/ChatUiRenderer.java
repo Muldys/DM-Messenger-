@@ -1,5 +1,7 @@
 package dmmessenger.client.ui;
 
+import static dmmessenger.client.ui.ModText.tr;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
@@ -126,13 +128,14 @@ public final class ChatUiRenderer {
             TextRenderer textRenderer, List<TabsSyncPayload.TabEntry> tabs,
             int screenWidth, int screenHeight, int scrollOffset) {
         int y = tabsTopY(screenHeight);
-        String groupsLabel = "Группы";
+        String groupsLabel = tr("Группы", "Groups");
         int groupsBtnW = TAB_PADDING_X * 2 + textRenderer.getWidth(groupsLabel);
         int groupsBtnH = TAB_HEIGHT;
 
         int totalTabsWidth = 0;
         for (int i = 0; i < tabs.size(); i++) {
-            totalTabsWidth += TAB_PADDING_X * 2 + textRenderer.getWidth(tabs.get(i).displayName());
+            TabsSyncPayload.TabEntry tab = tabs.get(i);
+            totalTabsWidth += TAB_PADDING_X * 2 + textRenderer.getWidth(ModText.tabTitle(tab.id(), tab.displayName()));
             if (i + 1 < tabs.size()) totalTabsWidth += TAB_GAP;
         }
 
@@ -151,7 +154,7 @@ public final class ChatUiRenderer {
         List<TabRect> rects = new ArrayList<>(tabs.size());
         int x = viewportX - clampedScroll;
         for (TabsSyncPayload.TabEntry tab : tabs) {
-            int labelWidth = textRenderer.getWidth(tab.displayName());
+            int labelWidth = textRenderer.getWidth(ModText.tabTitle(tab.id(), tab.displayName()));
             int unread = tab.unreadCounter() ? ClientTabStore.get().unreadCount(tab.id()) : 0;
             String badge = unread > 0 ? (unread > 99 ? "99+" : Integer.toString(unread)) : null;
             int tabWidth = TAB_PADDING_X * 2 + labelWidth;
@@ -208,7 +211,7 @@ public final class ChatUiRenderer {
             int textX = rect.x() + TAB_PADDING_X;
             int textY = rect.y() + (rect.height() - textRenderer.fontHeight) / 2 + 1;
             int textColor = active ? 0xFFFFFFFF : (hovered ? 0xFFF2F4F8 : 0xFFC5C9D3);
-            ctx.drawTextWithShadow(textRenderer, rect.tab().displayName(), textX, textY, textColor);
+            ctx.drawTextWithShadow(textRenderer, ModText.tabTitle(rect.tab().id(), rect.tab().displayName()), textX, textY, textColor);
         }
 
         ctx.getMatrices().push();
@@ -227,7 +230,7 @@ public final class ChatUiRenderer {
         ctx.getMatrices().pop();
         ctx.disableScissor();
 
-        // "Группы" button right next to tabs.
+        // Groups button right next to tabs.
         boolean grpHovered = layout.groupsButtonContains(mouseX, mouseY);
         int gx = layout.groupsBtnX();
         int gy = layout.groupsBtnY();
@@ -240,7 +243,7 @@ public final class ChatUiRenderer {
         ctx.fill(gx + 2, gy + 1, gx + gw - 2, gy + 2, 0x22FFFFFF);
         drawRoundedBorder(ctx, gx, gy, gw, gh, grpHovered ? 0xFF6B9EFF : 0xFF454B5C);
         int gty = gy + (gh - textRenderer.fontHeight) / 2 + 1;
-        ctx.drawTextWithShadow(textRenderer, "Группы", gx + TAB_PADDING_X, gty, grpHovered ? 0xFFFFFFFF : 0xFFD8DEE9);
+        ctx.drawTextWithShadow(textRenderer, tr("Группы", "Groups"), gx + TAB_PADDING_X, gty, grpHovered ? 0xFFFFFFFF : 0xFFD8DEE9);
 
         // Messenger icon button at the far right above the chat bar.
         boolean msgHovered = layout.messengerButtonContains(mouseX, mouseY);
@@ -271,14 +274,14 @@ public final class ChatUiRenderer {
 
     public static List<MenuOption> buildContextOptions(String targetPlayer) {
         List<MenuOption> options = new ArrayList<>();
-        options.add(new MenuOption("Написать в ЛС", "/msg " + targetPlayer + " ", 0xFFF0F2F7, 0xFF5FA3FF, IconKind.MSG));
-        options.add(new MenuOption("Открыть диалог", "__open_messenger:" + targetPlayer, 0xFFEAF3FF, 0xFF5288C1, IconKind.MESSENGER));
-        options.add(new MenuOption("Игнорировать", "/ignore " + targetPlayer, 0xFFE4E7EE, 0xFF9BA3B5, IconKind.IGNORE));
+        options.add(new MenuOption(tr("Написать в ЛС", "Send PM"), "/msg " + targetPlayer + " ", 0xFFF0F2F7, 0xFF5FA3FF, IconKind.MSG));
+        options.add(new MenuOption(tr("Открыть диалог", "Open dialog"), "__open_messenger:" + targetPlayer, 0xFFEAF3FF, 0xFF5288C1, IconKind.MESSENGER));
+        options.add(new MenuOption(tr("Игнорировать", "Ignore"), "/ignore " + targetPlayer, 0xFFE4E7EE, 0xFF9BA3B5, IconKind.IGNORE));
         boolean isStaff = ClientTabStore.get().tabs().stream().anyMatch(t -> "admin".equals(t.id()));
         if (isStaff) {
-            options.add(new MenuOption("Замутить", "/mute " + targetPlayer + " ", 0xFFF2C964, 0xFFE6B84C, IconKind.MUTE));
-            options.add(new MenuOption("Кикнуть", "/kick " + targetPlayer + " ", 0xFFF29C5E, 0xFFE68A4C, IconKind.KICK));
-            options.add(new MenuOption("Забанить", "/ban " + targetPlayer + " ", 0xFFF06C6C, 0xFFE65C5C, IconKind.BAN));
+            options.add(new MenuOption(tr("Замутить", "Mute"), "/mute " + targetPlayer + " ", 0xFFF2C964, 0xFFE6B84C, IconKind.MUTE));
+            options.add(new MenuOption(tr("Кикнуть", "Kick"), "/kick " + targetPlayer + " ", 0xFFF29C5E, 0xFFE68A4C, IconKind.KICK));
+            options.add(new MenuOption(tr("Забанить", "Ban"), "/ban " + targetPlayer + " ", 0xFFF06C6C, 0xFFE65C5C, IconKind.BAN));
         }
         return options;
     }

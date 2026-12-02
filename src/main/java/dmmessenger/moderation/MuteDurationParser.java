@@ -17,6 +17,7 @@ public final class MuteDurationParser {
     private MuteDurationParser() {
     }
 
+    /** Treats an unrecognized first token as part of the reason, with no expiry. */
     public static ParsedMuteArgs parseArgs(String rawArgs) {
         if (rawArgs == null || rawArgs.isBlank()) {
             return new ParsedMuteArgs(null, null);
@@ -39,6 +40,7 @@ public final class MuteDurationParser {
         return new ParsedMuteArgs(null, trimmed);
     }
 
+    /** Returns null for invalid tokens and caps valid durations at ten years. */
     public static Long parseDurationMillis(String token) {
         if (token == null || token.isBlank()) return null;
         Matcher m = TOKEN.matcher(token.trim());
