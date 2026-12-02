@@ -15,12 +15,16 @@ import java.util.List;
 public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPayload {
     public static final Id<TabsSyncPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "tabs_sync"));
 
-    public record TabEntry(String id, String displayName, String defaultChannel, boolean unreadCounter) {
+    public record TabEntry(String id, String displayName, String defaultChannel, boolean unreadCounter, int chatColor) {
+        public TabEntry(String id, String displayName, String defaultChannel, boolean unreadCounter) {
+            this(id, displayName, defaultChannel, unreadCounter, dmmessenger.groups.GroupAppearance.DEFAULT_COLOR);
+        }
         public static final PacketCodec<RegistryByteBuf, TabEntry> CODEC = PacketCodec.tuple(
                 PacketCodecs.STRING, TabEntry::id,
                 PacketCodecs.STRING, TabEntry::displayName,
                 PacketCodecs.STRING, TabEntry::defaultChannel,
                 PacketCodecs.BOOL, TabEntry::unreadCounter,
+                PacketCodecs.INTEGER, TabEntry::chatColor,
                 TabEntry::new
         );
     }

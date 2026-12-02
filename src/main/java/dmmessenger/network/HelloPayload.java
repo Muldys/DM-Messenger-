@@ -8,8 +8,8 @@ import net.minecraft.util.Identifier;
 import dmmessenger.DMMessenger;
 
 public record HelloPayload(int protocol, int capabilities) implements CustomPayload {
-    // Voice containers now carry Opus; clients and servers must agree on this format.
-    public static final int PROTOCOL = 3;
+    // Group appearance fields and explicit text targets require matching client/server payloads.
+    public static final int PROTOCOL = 4;
     // Stage 1 negotiates the connection only. It does not claim to implement tabs.
     public static final int SUPPORTED_CAPABILITIES = 0;
     public static final Id<HelloPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "hello_v1"));

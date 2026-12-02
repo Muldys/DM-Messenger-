@@ -31,5 +31,6 @@
   "dmmessenger.groups.join": "Вступить",
   "dmmessenger.groups.delete": "Удалить",
   "dmmessenger.groups.back": "Назад",
-  "dmmessenger.groups.confirm_delete": "Удалить группу?"
+  "dmmessenger.groups.confirm_delete": "Удалить группу?",
+  "dmmessenger.voice.play": "[▶ Голосовое %s]"
 }

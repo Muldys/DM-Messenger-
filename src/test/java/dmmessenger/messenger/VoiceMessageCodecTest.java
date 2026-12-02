@@ -43,14 +43,9 @@ class VoiceMessageCodecTest {
     }
 
     @Test
-    void readsLegacyAndRejectsLegacySizeMismatchBeforeDecoding() {
-        byte[] legacy = AdpcmCodec.encode(tone(16_000, 1601, 551));
-        VoiceMessageCodec.Decoded decoded = VoiceMessageCodec.decode(legacy);
-        assertEquals(16_000, decoded.sampleRate());
-        assertArrayEquals(AdpcmCodec.decode(legacy), decoded.pcm());
-        assertEquals(101, VoiceMessageCodec.durationMs(legacy));
-        assertInvalid(Arrays.copyOf(legacy, legacy.length - 1));
-        assertInvalid(Arrays.copyOf(legacy, legacy.length + 1));
+    void rejectsUnsupportedOldCodecWithoutAllocatingDecodedAudio() {
+        byte[] oldRecording = ByteBuffer.allocate(4 + 800).putInt(1600).array();
+        assertInvalid(oldRecording);
         assertInvalid(ByteBuffer.allocate(4).putInt(Integer.MAX_VALUE).array());
     }
 

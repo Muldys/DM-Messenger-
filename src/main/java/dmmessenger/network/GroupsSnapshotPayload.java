@@ -29,7 +29,8 @@ public record GroupsSnapshotPayload(
             String ownerName,
             boolean hasPassword,
             int memberCount,
-            boolean isMember
+            boolean isMember,
+            int chatColor
     ) {
         public static final PacketCodec<RegistryByteBuf, GroupEntry> CODEC =
                 PacketCodec.ofStatic(GroupEntry::write, GroupEntry::read);
@@ -42,6 +43,7 @@ public record GroupsSnapshotPayload(
             buf.writeBoolean(e.hasPassword());
             buf.writeVarInt(e.memberCount());
             buf.writeBoolean(e.isMember());
+            buf.writeInt(e.chatColor());
         }
 
         private static GroupEntry read(RegistryByteBuf buf) {
@@ -52,7 +54,7 @@ public record GroupsSnapshotPayload(
                     buf.readString(),
                     buf.readBoolean(),
                     buf.readVarInt(),
-                    buf.readBoolean());
+                    buf.readBoolean(), buf.readInt());
         }
     }
 

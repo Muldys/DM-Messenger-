@@ -33,11 +33,12 @@ public final class GroupStore {
             String ownerName,
             boolean hasPassword,
             int memberCount,
-            boolean isMember
+            boolean isMember,
+            int chatColor
     ) {
     }
 
-    public record GroupMember(UUID playerUuid, String playerName, long joinedAt) {
+    public record GroupMember(UUID playerUuid, String playerName, long joinedAt, boolean moderator) {
     }
 
     public record GroupDetails(
@@ -47,8 +48,12 @@ public final class GroupStore {
             String ownerName,
             boolean hasPassword,
             boolean voiceEnabled,
+            int chatColor,
             List<GroupMember> members
     ) {
+        public boolean canManage(UUID player) {
+            return ownerUuid.equals(player) || members.stream().anyMatch(m -> m.playerUuid().equals(player) && m.moderator());
+        }
     }
 
     public record ActionResult(
@@ -71,7 +76,7 @@ public final class GroupStore {
     }
 
     public CompletableFuture<List<GroupInfo>> listPlayerGroups(UUID playerUuid) {
-        return store.submit(c -> queryGroups(c, playerUuid, null, true, 50));
+        return store.submit(c -> queryGroups(c, playerUuid, null, true, Integer.MAX_VALUE));
     }
 
     public CompletableFuture<List<GroupInfo>> searchGroups(UUID viewerUuid, String query, int limit) {
@@ -94,7 +99,8 @@ public final class GroupStore {
                     ActionResult.fail("Название группы обязательно и не должно превышать " + MAX_NAME_LENGTH + " символов."));
         }
         String passwordHash = isBlank(rawPassword) ? null : hashPassword(rawPassword);
-        String nameLower = name.toLowerCase(Locale.ROOT);
+        String plainName = GroupAppearance.plainName(name);
+        String nameLower = plainName.toLowerCase(Locale.ROOT);
 
         return store.submit(c -> {
             if (countPlayerGroups(c, ownerUuid) >= MAX_GROUPS_PER_PLAYER) {
@@ -108,15 +114,16 @@ public final class GroupStore {
             try {
                 long groupId;
                 try (var ins = c.prepareStatement(
-                        "INSERT INTO chat_groups(name, name_lower, owner_uuid, owner_name, password_hash, created_at) "
-                                + "VALUES(?,?,?,?,?,?)")) {
-                    ins.setString(1, name);
+                        "INSERT INTO chat_groups(name, name_lower, owner_uuid, owner_name, password_hash, created_at, display_name) "
+                                + "VALUES(?,?,?,?,?,?,?)")) {
+                    ins.setString(1, plainName);
                     ins.setString(2, nameLower);
                     ins.setString(3, ownerUuid.toString());
                     ins.setString(4, ownerName);
                     if (passwordHash != null) ins.setString(5, passwordHash);
                     else ins.setNull(5, java.sql.Types.VARCHAR);
                     ins.setLong(6, now);
+                    ins.setString(7, name);
                     ins.executeUpdate();
                 }
                 try (var idStmt = c.createStatement();
@@ -145,11 +152,21 @@ public final class GroupStore {
 
     public CompletableFuture<ActionResult> joinGroup(
             long groupId, UUID playerUuid, String playerName, String rawPassword) {
+        return joinGroup(groupId, playerUuid, playerName, rawPassword, false);
+    }
+
+    // Permission is checked by ServerRuntime before calling this privileged entry point.
+    public CompletableFuture<ActionResult> adminJoinGroup(long groupId, UUID playerUuid, String playerName) {
+        return joinGroup(groupId, playerUuid, playerName, "", true);
+    }
+
+    private CompletableFuture<ActionResult> joinGroup(
+            long groupId, UUID playerUuid, String playerName, String rawPassword, boolean administrator) {
         return store.submit(c -> {
             if (isMember(c, groupId, playerUuid)) {
                 return ActionResult.fail("Вы уже состоите в этой группе.");
             }
-            if (countPlayerGroups(c, playerUuid) >= MAX_GROUPS_PER_PLAYER) {
+            if (!administrator && countPlayerGroups(c, playerUuid) >= MAX_GROUPS_PER_PLAYER) {
                 return ActionResult.fail("Вы уже состоите в максимуме групп (" + MAX_GROUPS_PER_PLAYER + "/" + MAX_GROUPS_PER_PLAYER + ").");
             }
             String storedHash;
@@ -162,7 +179,7 @@ public final class GroupStore {
                     storedHash = rs.getString("password_hash");
                 }
             }
-            if (storedHash != null && !verifyPassword(rawPassword, storedHash)) {
+            if (!administrator && storedHash != null && !verifyPassword(rawPassword, storedHash)) {
                 return ActionResult.fail("Неверный пароль группы.");
             }
             try (var ins = c.prepareStatement(
@@ -202,22 +219,40 @@ public final class GroupStore {
             return CompletableFuture.completedFuture(
                     ActionResult.fail("Название группы обязательно и не должно превышать " + MAX_NAME_LENGTH + " символов."));
         }
-        String newLower = newName.toLowerCase(Locale.ROOT);
+        String plainName = GroupAppearance.plainName(newName);
+        String newLower = plainName.toLowerCase(Locale.ROOT);
         return store.submit(c -> {
             GroupDetails details = loadDetails(c, groupId);
             if (details == null) return ActionResult.fail("Группа не найдена.");
-            if (!details.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может переименовать группу.");
+            if (!details.canManage(actorUuid)) return ActionResult.fail("Только владелец или модератор может переименовать группу.");
             if (nameExists(c, newLower, groupId)) {
                 return ActionResult.fail("Группа с названием «" + newName + "» уже существует.");
             }
-            try (var upd = c.prepareStatement("UPDATE chat_groups SET name = ?, name_lower = ? WHERE id = ?")) {
-                upd.setString(1, newName);
+            try (var upd = c.prepareStatement("UPDATE chat_groups SET name = ?, name_lower = ?, display_name = ? WHERE id = ?")) {
+                upd.setString(1, plainName);
                 upd.setString(2, newLower);
-                upd.setLong(3, groupId);
+                upd.setString(3, newName);
+                upd.setLong(4, groupId);
                 upd.executeUpdate();
             }
             return ActionResult.success("Группа переименована в «" + newName + "».",
                     loadDetails(c, groupId), loadMemberUuids(c, groupId));
+        });
+    }
+
+    public CompletableFuture<ActionResult> setChatColor(long groupId, UUID actorUuid, String rawColor) {
+        Integer color = GroupAppearance.parseColor(rawColor);
+        if (color == null) return CompletableFuture.completedFuture(ActionResult.fail("Укажите цвет в формате #RRGGBB."));
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null) return ActionResult.fail("Группа не найдена.");
+            if (!details.canManage(actorUuid)) return ActionResult.fail("Только владелец или модератор может менять цвет группы.");
+            try (var update = c.prepareStatement("UPDATE chat_groups SET chat_color = ? WHERE id = ?")) {
+                update.setInt(1, color);
+                update.setLong(2, groupId);
+                update.executeUpdate();
+            }
+            return ActionResult.success("Цвет группы обновлён.", loadDetails(c, groupId), loadMemberUuids(c, groupId));
         });
     }
 
@@ -253,12 +288,35 @@ public final class GroupStore {
         });
     }
 
+    public CompletableFuture<ActionResult> setModerator(long groupId, UUID actorUuid, UUID targetUuid, boolean moderator) {
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null) return ActionResult.fail("Группа не найдена.");
+            if (!details.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может менять роли участников.");
+            if (details.ownerUuid().equals(targetUuid)) return ActionResult.fail("Нельзя изменить роль владельца группы.");
+            if (!isMember(c, groupId, targetUuid)) return ActionResult.fail("Игрок не состоит в этой группе.");
+            try (var update = c.prepareStatement("UPDATE chat_group_members SET moderator = ? WHERE group_id = ? AND player_uuid = ?")) {
+                update.setInt(1, moderator ? 1 : 0);
+                update.setLong(2, groupId);
+                update.setString(3, targetUuid.toString());
+                update.executeUpdate();
+            }
+            return ActionResult.success(moderator ? "Участник повышен до модератора." : "Роль модератора снята.",
+                    loadDetails(c, groupId), loadMemberUuids(c, groupId));
+        });
+    }
+
     public CompletableFuture<ActionResult> kickMember(long groupId, UUID actorUuid, UUID targetUuid) {
         return store.submit(c -> {
             GroupDetails details = loadDetails(c, groupId);
             if (details == null) return ActionResult.fail("Группа не найдена.");
-            if (!details.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может исключать участников.");
+            if (!details.canManage(actorUuid)) return ActionResult.fail("Только владелец или модератор может исключать участников.");
             if (actorUuid.equals(targetUuid)) return ActionResult.fail("Нельзя исключить самого себя.");
+            if (details.ownerUuid().equals(targetUuid)) return ActionResult.fail("Нельзя исключить владельца группы.");
+            if (!details.ownerUuid().equals(actorUuid) && details.members().stream()
+                    .anyMatch(m -> m.playerUuid().equals(targetUuid) && m.moderator())) {
+                return ActionResult.fail("Модератор не может исключать других модераторов.");
+            }
             if (!isMember(c, groupId, targetUuid)) return ActionResult.fail("Игрок не состоит в этой группе.");
             try (var del = c.prepareStatement("DELETE FROM chat_group_members WHERE group_id = ? AND player_uuid = ?")) {
                 del.setLong(1, groupId);
@@ -320,7 +378,7 @@ public final class GroupStore {
 
     private List<GroupInfo> queryGroups(Connection c, UUID viewerUuid, String query, boolean onlyMember, int limit) throws SQLException {
         StringBuilder sql = new StringBuilder(
-                "SELECT g.id, g.name, g.owner_uuid, g.owner_name, (g.password_hash IS NOT NULL) AS has_pw, "
+                "SELECT g.id, COALESCE(g.display_name, g.name) AS name, g.chat_color, g.owner_uuid, g.owner_name, (g.password_hash IS NOT NULL) AS has_pw, "
                         + "(SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) AS cnt, "
                         + "EXISTS(SELECT 1 FROM chat_group_members m2 WHERE m2.group_id = g.id AND m2.player_uuid = ?) AS is_mem "
                         + "FROM chat_groups g WHERE 1=1 ");
@@ -338,7 +396,8 @@ public final class GroupStore {
             ps.setString(idx++, viewerUuid.toString());
             if (onlyMember) ps.setString(idx++, viewerUuid.toString());
             if (query != null && !query.isBlank()) {
-                ps.setString(idx++, "%" + query.trim().toLowerCase(Locale.ROOT) + "%");
+                String plainQuery = GroupAppearance.plainName(query.trim()).toLowerCase(Locale.ROOT);
+                ps.setString(idx++, "%" + plainQuery + "%");
             }
             ps.setInt(idx, limit);
             try (var rs = ps.executeQuery()) {
@@ -350,7 +409,8 @@ public final class GroupStore {
                             rs.getString("owner_name"),
                             rs.getInt("has_pw") != 0,
                             rs.getInt("cnt"),
-                            rs.getInt("is_mem") != 0));
+                            rs.getInt("is_mem") != 0,
+                            rs.getInt("chat_color")));
                 }
             }
         }
@@ -361,8 +421,9 @@ public final class GroupStore {
         String name, ownerUuid, ownerName;
         boolean hasPassword;
         boolean voiceEnabled;
+        int chatColor;
         try (var ps = c.prepareStatement(
-                "SELECT name, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw, voice_enabled FROM chat_groups WHERE id = ?")) {
+                "SELECT COALESCE(display_name, name) AS name, chat_color, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw, voice_enabled FROM chat_groups WHERE id = ?")) {
             ps.setLong(1, groupId);
             try (var rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
@@ -371,22 +432,23 @@ public final class GroupStore {
                 ownerName = rs.getString("owner_name");
                 hasPassword = rs.getInt("has_pw") != 0;
                 voiceEnabled = rs.getInt("voice_enabled") != 0;
+                chatColor = rs.getInt("chat_color");
             }
         }
         List<GroupMember> members = new ArrayList<>();
         try (var ps = c.prepareStatement(
-                "SELECT player_uuid, player_name, joined_at FROM chat_group_members WHERE group_id = ? ORDER BY joined_at ASC")) {
+                "SELECT player_uuid, player_name, joined_at, moderator FROM chat_group_members WHERE group_id = ? ORDER BY joined_at ASC")) {
             ps.setLong(1, groupId);
             try (var rs = ps.executeQuery()) {
                 while (rs.next()) {
                     members.add(new GroupMember(
                             UUID.fromString(rs.getString("player_uuid")),
                             rs.getString("player_name"),
-                            rs.getLong("joined_at")));
+                            rs.getLong("joined_at"), rs.getInt("moderator") != 0));
                 }
             }
         }
-        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, voiceEnabled, members);
+        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, voiceEnabled, chatColor, members);
     }
 
     private List<UUID> loadMemberUuids(Connection c, long groupId) throws SQLException {
@@ -432,7 +494,10 @@ public final class GroupStore {
     private static String normalizeName(String raw) {
         if (raw == null) return null;
         String trimmed = raw.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_LENGTH) return null;
+        if (trimmed.isEmpty() || trimmed.length() > GroupAppearance.MAX_RAW_NAME_LENGTH) return null;
+        String visible = GroupAppearance.plainName(trimmed);
+        if (visible.isBlank() || visible.codePoints().anyMatch(Character::isISOControl)
+                || GroupAppearance.visibleNameLength(trimmed) > MAX_NAME_LENGTH) return null;
         return trimmed;
     }
 

@@ -103,4 +103,70 @@ class GroupStoreTest {
             assertEquals(1, groups.getGroupDetails(id).join().members().size());
         }
     }
+
+    @Test
+    void formattedNamesUseVisibleLengthSearchAndUniqueness() {
+        UUID owner = UUID.randomUUID();
+        String decorated = "<gradient:#680CC3:#D200FF>Дисонька</gradient>";
+        try (var db = open()) {
+            GroupStore groups = new GroupStore(db);
+            var created = groups.createGroup(owner, "Owner", decorated, "").join();
+            assertTrue(created.ok());
+            assertEquals(decorated, created.details().name());
+            assertEquals(GroupAppearance.DEFAULT_COLOR, created.details().chatColor());
+            assertEquals(1, groups.searchGroups(owner, "дисон", 10).join().size());
+            assertFalse(groups.createGroup(owner, "Owner", "ДИСОНЬКА", "").join().ok());
+            assertFalse(groups.createGroup(owner, "Owner", "<red></red>", "").join().ok());
+            assertFalse(groups.createGroup(owner, "Owner", "<bold>" + "x".repeat(17) + "</bold>", "").join().ok());
+            assertFalse(groups.createGroup(owner, "Owner", "<red>".repeat(110) + "x", "").join().ok());
+            assertTrue(groups.renameGroup(created.details().id(), owner, "<bold>" + "я".repeat(16) + "</bold>").join().ok());
+        }
+    }
+
+    @Test
+    void groupColorIsOwnerControlledAndPersists() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        long id;
+        try (var db = open()) {
+            GroupStore groups = new GroupStore(db);
+            id = groups.createGroup(owner, "Owner", "Colors", "").join().details().id();
+            assertTrue(groups.joinGroup(id, member, "Member", "").join().ok());
+            assertFalse(groups.setChatColor(id, member, "#680CC3").join().ok());
+            assertFalse(groups.setChatColor(id, owner, "#XYZ123").join().ok());
+            assertTrue(groups.setChatColor(id, owner, "#680CC3").join().ok());
+            assertEquals(0x680CC3, groups.listPlayerGroups(member).join().getFirst().chatColor());
+        }
+        try (var reopened = open()) {
+            assertEquals(0x680CC3, new GroupStore(reopened).getGroupDetails(id).join().chatColor());
+        }
+    }
+
+    @Test
+    void appearanceMigrationPreservesExistingGroupAndMembers() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        long id;
+        try (var db = open()) {
+            GroupStore groups = new GroupStore(db);
+            id = groups.createGroup(owner, "Owner", "Existing", "pw").join().details().id();
+            assertTrue(groups.joinGroup(id, member, "Member", "pw").join().ok());
+            db.submit(c -> {
+                try (var statement = c.createStatement()) {
+                    statement.execute("ALTER TABLE chat_groups DROP COLUMN display_name");
+                    statement.execute("ALTER TABLE chat_groups DROP COLUMN chat_color");
+                    statement.execute("ALTER TABLE chat_group_members DROP COLUMN moderator");
+                    statement.execute("DELETE FROM schema_migrations WHERE version>=7");
+                }
+                return null;
+            }).join();
+        }
+        try (var reopened = open()) {
+            var migrated = new GroupStore(reopened).getGroupDetails(id).join();
+            assertEquals("Existing", migrated.name());
+            assertEquals(2, migrated.members().size());
+            assertTrue(migrated.hasPassword());
+            assertEquals(GroupAppearance.DEFAULT_COLOR, migrated.chatColor());
+        }
+    }
 }
