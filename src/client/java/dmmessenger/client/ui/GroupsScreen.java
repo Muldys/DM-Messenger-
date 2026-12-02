@@ -1,5 +1,7 @@
 package dmmessenger.client.ui;
 
+import static dmmessenger.client.ui.ModText.tr;
+
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -59,7 +61,7 @@ public final class GroupsScreen extends Screen {
     private MessengerScreen.ThemePalette palette;
 
     public GroupsScreen() {
-        super(Text.literal("Группы DM Messenger"));
+        super(Text.literal(tr("Группы DM Messenger", "DM Messenger Groups")));
     }
 
     public void onServerUpdated() {
@@ -113,43 +115,44 @@ public final class GroupsScreen extends Screen {
 
         switch (this.view) {
             case CREATE -> {
-                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 18, py + 62, PANEL_W - 36, 18, Text.literal("Название"));
+                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 18, py + 62, PANEL_W - 36, 18, Text.literal(tr("Название", "Name")));
                 this.primaryInput.setMaxLength(MAX_NAME_LEN);
-                this.primaryInput.setPlaceholder(Text.literal("Введите название группы..."));
+                this.primaryInput.setPlaceholder(Text.literal(tr("Введите название группы...", "Enter group name...")));
                 this.addDrawableChild(this.primaryInput);
 
-                this.secondaryInput = new TextFieldWidget(this.textRenderer, px + 18, py + 132, PANEL_W - 36, 18, Text.literal("Пароль"));
+                this.secondaryInput = new TextFieldWidget(this.textRenderer, px + 18, py + 132, PANEL_W - 36, 18, Text.literal(tr("Пароль", "Password")));
                 this.secondaryInput.setMaxLength(32);
-                this.secondaryInput.setPlaceholder(Text.literal("Введите пароль..."));
+                this.secondaryInput.setPlaceholder(Text.literal(tr("Введите пароль...", "Enter password...")));
                 this.secondaryInput.visible = this.createPrivate;
                 this.addDrawableChild(this.secondaryInput);
                 this.setInitialFocus(this.primaryInput);
             }
             case BROWSE -> {
-                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 38, PANEL_W - 116, 18, Text.literal("Поиск"));
+                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 38, PANEL_W - 116, 18,
+                        Text.literal(tr("Поиск", "Search")));
                 this.primaryInput.setMaxLength(MAX_NAME_LEN);
-                this.primaryInput.setPlaceholder(Text.literal("Поиск по названию..."));
+                this.primaryInput.setPlaceholder(Text.literal(tr("Поиск по названию...", "Search by name...")));
                 this.addDrawableChild(this.primaryInput);
                 this.setInitialFocus(this.primaryInput);
             }
             case PASSWORD_PROMPT -> {
-                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 56, py + 114, PANEL_W - 112, 18, Text.literal("Пароль"));
+                this.primaryInput = new TextFieldWidget(this.textRenderer, px + 56, py + 114, PANEL_W - 112, 18, Text.literal(tr("Пароль", "Password")));
                 this.primaryInput.setMaxLength(32);
-                this.primaryInput.setPlaceholder(Text.literal("Пароль группы..."));
+                this.primaryInput.setPlaceholder(Text.literal(tr("Пароль группы...", "Group password...")));
                 this.addDrawableChild(this.primaryInput);
                 this.setInitialFocus(this.primaryInput);
             }
             case MANAGE -> {
                 GroupDetailsPayload details = ClientGroupsStore.get().currentDetails();
                 if (details != null && details.groupId() == activeManageGroupId && isSelfOwner(details)) {
-                    this.primaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 58, 126, 16, Text.literal("Новое имя"));
+                    this.primaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 58, 126, 16, Text.literal(tr("Новое имя", "New name")));
                     this.primaryInput.setMaxLength(MAX_NAME_LEN);
                     this.primaryInput.setText(details.name());
                     this.addDrawableChild(this.primaryInput);
 
-                    this.secondaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 94, 126, 16, Text.literal("Пароль"));
+                    this.secondaryInput = new TextFieldWidget(this.textRenderer, px + 16, py + 94, 126, 16, Text.literal(tr("Пароль", "Password")));
                     this.secondaryInput.setMaxLength(32);
-                    this.secondaryInput.setPlaceholder(Text.literal("Новый пароль..."));
+                    this.secondaryInput.setPlaceholder(Text.literal(tr("Новый пароль...", "New password...")));
                     this.addDrawableChild(this.secondaryInput);
                 }
             }
@@ -246,7 +249,7 @@ public final class GroupsScreen extends Screen {
         int count = myGroups.size();
         int max = store.maxGroups();
 
-        drawText(ctx, "Групповые чаты", px + 16, py + 11, palette.text());
+        drawText(ctx, tr("Групповые чаты", "Group Chats"), px + 16, py + 11, palette.text());
         String counter = count + "/" + max;
         int cw = this.textRenderer.getWidth(counter) + 12;
         int cx = px + PANEL_W - cw - 30;
@@ -261,9 +264,9 @@ public final class GroupsScreen extends Screen {
         int listH = 160;
         if (myGroups.isEmpty()) {
             drawCenteredText(ctx,
-                    "Вы пока не состоите ни в одной группе", px + PANEL_W / 2, listTop + 62, secondaryText());
+                    tr("Вы пока не состоите ни в одной группе", "You are not in any group yet"), px + PANEL_W / 2, listTop + 62, secondaryText());
             drawCenteredText(ctx,
-                    "Создайте новую или найдите существующую", px + PANEL_W / 2, listTop + 76, secondaryText());
+                    tr("Создайте новую или найдите существующую", "Create a new one or find an existing group"), px + PANEL_W / 2, listTop + 76, secondaryText());
         } else {
             int rowH = 30;
             int visible = listH / rowH;
@@ -273,7 +276,7 @@ public final class GroupsScreen extends Screen {
                 var g = myGroups.get(i + listScroll);
                 int ry = listTop + i * rowH;
                 renderGroupRow(ctx, px + 14, ry, PANEL_W - 28, rowH - 4, 78, g, mouseX, mouseY);
-                addBtn(px + PANEL_W - 88, ry + 4, 68, 18, "Управление", STYLE_SECONDARY, true, () -> {
+                addBtn(px + PANEL_W - 88, ry + 4, 68, 18, tr("Управление", "Manage"), STYLE_SECONDARY, true, () -> {
                     activeManageGroupId = g.id();
                     ClientGroupsStore.get().clearStatus();
                     sendAction("GET_DETAILS", g.id(), "", "");
@@ -283,12 +286,12 @@ public final class GroupsScreen extends Screen {
         }
 
         boolean canCreate = count < max;
-        addBtn(px + 16, py + PANEL_H - 30, 158, 20, "Создать группу", STYLE_PRIMARY, canCreate, () -> {
+        addBtn(px + 16, py + PANEL_H - 30, 158, 20, tr("Создать группу", "Create Group"), STYLE_PRIMARY, canCreate, () -> {
             ClientGroupsStore.get().clearStatus();
             this.createPrivate = false;
             switchView(View.CREATE);
         });
-        addBtn(px + 186, py + PANEL_H - 30, 158, 20, "Найти группу", STYLE_SECONDARY, true, () -> {
+        addBtn(px + 186, py + PANEL_H - 30, 158, 20, tr("Найти группу", "Find Group"), STYLE_SECONDARY, true, () -> {
             ClientGroupsStore.get().clearStatus();
             sendAction("SEARCH", 0, "", "");
             switchView(View.BROWSE);
@@ -296,36 +299,36 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderCreate(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        drawText(ctx, "Создание группы", px + 16, py + 11, palette.text());
+        drawText(ctx, tr("Создание группы", "Create Group"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
         int len = this.primaryInput != null ? this.primaryInput.getText().length() : 0;
-        drawText(ctx, "Название группы", px + 18, py + 48, palette.text());
+        drawText(ctx, tr("Название группы", "Group Name"), px + 18, py + 48, palette.text());
         String counter = len + "/" + MAX_NAME_LEN;
         int counterColor = len == 0 ? secondaryText() : (len >= MAX_NAME_LEN ? 0xFFF2C964 : palette.online());
         drawText(ctx, counter,
                 px + PANEL_W - 18 - this.textRenderer.getWidth(counter), py + 48, counterColor);
 
-        drawText(ctx, "Тип доступа", px + 18, py + 90, palette.text());
-        addBtn(px + 18, py + 102, 156, 18, "Открытая",
+        drawText(ctx, tr("Тип доступа", "Access Type"), px + 18, py + 90, palette.text());
+        addBtn(px + 18, py + 102, 156, 18, tr("Открытая", "Open"),
                 !createPrivate ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
                     createPrivate = false;
                     if (secondaryInput != null) secondaryInput.visible = false;
                 });
-        addBtn(px + 184, py + 102, 158, 18, "Закрытая (пароль)",
+        addBtn(px + 184, py + 102, 158, 18, tr("Закрытая (пароль)", "Private (password)"),
                 createPrivate ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
                     createPrivate = true;
                     if (secondaryInput != null) secondaryInput.visible = true;
                 });
 
         if (this.createPrivate) {
-            drawText(ctx, "Пароль группы", px + 18, py + 121, palette.text());
+            drawText(ctx, tr("Пароль группы", "Group Password"), px + 18, py + 121, palette.text());
         }
 
         boolean validName = this.primaryInput != null && !this.primaryInput.getText().trim().isEmpty() && len <= MAX_NAME_LEN;
         boolean validPw = !this.createPrivate || (this.secondaryInput != null && !this.secondaryInput.getText().isBlank());
-        addBtn(px + 16, py + PANEL_H - 30, 158, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
-        addBtn(px + 186, py + PANEL_H - 30, 158, 20, "Создать", STYLE_PRIMARY, validName && validPw, () -> {
+        addBtn(px + 16, py + PANEL_H - 30, 158, 20, tr("Назад", "Back"), STYLE_SECONDARY, true, () -> switchView(View.MAIN));
+        addBtn(px + 186, py + PANEL_H - 30, 158, 20, tr("Создать", "Create"), STYLE_PRIMARY, validName && validPw, () -> {
             String name = this.primaryInput.getText().trim();
             String pw = this.createPrivate && this.secondaryInput != null ? this.secondaryInput.getText() : "";
             sendAction("CREATE", 0, name, pw);
@@ -333,25 +336,25 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderBrowse(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        drawText(ctx, "Поиск групп", px + 16, py + 11, palette.text());
+        drawText(ctx, tr("Поиск групп", "Search Groups"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
-        addBtn(px + PANEL_W - 94, py + 38, 78, 18, "Обновить", STYLE_SECONDARY, true, () -> {
+        addBtn(px + PANEL_W - 94, py + 38, 78, 18, tr("Обновить", "Refresh"), STYLE_SECONDARY, true, () -> {
             String q = primaryInput != null ? primaryInput.getText().trim() : "";
             sendAction("SEARCH", 0, q, "");
         });
 
         int fx = px + 14;
         int fy = py + 60;
-        addBtn(fx, fy, 56, 16, "Все", browseFilter == BrowseFilter.ALL ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+        addBtn(fx, fy, 56, 16, tr("Все", "All"), browseFilter == BrowseFilter.ALL ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
             browseFilter = BrowseFilter.ALL;
             listScroll = 0;
         });
-        addBtn(fx + 60, fy, 74, 16, "Открытые", browseFilter == BrowseFilter.OPEN ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+        addBtn(fx + 60, fy, 74, 16, tr("Открытые", "Open"), browseFilter == BrowseFilter.OPEN ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
             browseFilter = BrowseFilter.OPEN;
             listScroll = 0;
         });
-        addBtn(fx + 138, fy, 74, 16, "Закрытые", browseFilter == BrowseFilter.CLOSED ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
+        addBtn(fx + 138, fy, 74, 16, tr("Закрытые", "Closed"), browseFilter == BrowseFilter.CLOSED ? STYLE_PRIMARY : STYLE_SECONDARY, true, () -> {
             browseFilter = BrowseFilter.CLOSED;
             listScroll = 0;
         });
@@ -368,7 +371,7 @@ public final class GroupsScreen extends Screen {
         int listH = 112;
         if (results.isEmpty()) {
             drawCenteredText(ctx,
-                    "Группы не найдены", px + PANEL_W / 2, listTop + 44, secondaryText());
+                    tr("Группы не найдены", "No groups found"), px + PANEL_W / 2, listTop + 44, secondaryText());
         } else {
             int rowH = 28;
             int visible = listH / rowH;
@@ -381,17 +384,17 @@ public final class GroupsScreen extends Screen {
                         canAdminDel ? 126 : 72, g, mouseX, mouseY);
                 int actionRight = px + PANEL_W - 20;
                 if (canAdminDel) {
-                    addBtn(actionRight - 54, ry + 3, 54, 18, "Удалить", STYLE_DANGER, true, () -> {
+                    addBtn(actionRight - 54, ry + 3, 54, 18, tr("Удалить", "Delete"), STYLE_DANGER, true, () -> {
                         pendingAdminDeleteId = g.id();
                         pendingAdminDeleteName = g.name();
                     });
                     actionRight -= 58;
                 }
                 if (g.isMember()) {
-                    drawText(ctx, "Участник", actionRight - 54, ry + 8, palette.online());
+                    drawText(ctx, tr("Участник", "Member"), actionRight - 54, ry + 8, palette.online());
                 } else {
                     boolean canJoin = ClientGroupsStore.get().myGroups().size() < ClientGroupsStore.get().maxGroups();
-                    addBtn(actionRight - 62, ry + 3, 62, 18, "Вступить", STYLE_PRIMARY, canJoin, () -> {
+                    addBtn(actionRight - 62, ry + 3, 62, 18, tr("Вступить", "Join"), STYLE_PRIMARY, canJoin, () -> {
                         ClientGroupsStore.get().clearStatus();
                         if (g.hasPassword()) {
                             pendingJoinGroupId = g.id();
@@ -405,7 +408,7 @@ public final class GroupsScreen extends Screen {
             }
         }
 
-        addBtn(px + 16, py + PANEL_H - 30, 120, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
+        addBtn(px + 16, py + PANEL_H - 30, 120, 20, tr("Назад", "Back"), STYLE_SECONDARY, true, () -> switchView(View.MAIN));
     }
 
     private void renderAdminDeleteModal(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
@@ -416,71 +419,71 @@ public final class GroupsScreen extends Screen {
         ctx.fill(px + 1, py + 1, px + PANEL_W - 1, py + PANEL_H - 1, background(0xB0000000));
         ctx.fill(mx - 2, my - 2, mx + mw + 2, my + mh + 2, 0xFFE05252);
         ctx.fill(mx, my, mx + mw, my + mh, background(palette.panelBar()));
-        drawCenteredText(ctx, "Удалить группу?", mx + mw / 2, my + 12, palette.text());
+        drawCenteredText(ctx, tr("Удалить группу?", "Delete group?"), mx + mw / 2, my + 12, palette.text());
         drawCenteredText(ctx, "«" + pendingAdminDeleteName + "»", mx + mw / 2, my + 26, palette.accent());
-        renderButton(ctx, new UiButton(mx + 20, my + 50, 92, 20, "Подтвердить", STYLE_DANGER, true, () -> {}), mouseX, mouseY);
-        renderButton(ctx, new UiButton(mx + mw - 112, my + 50, 92, 20, "Отмена", STYLE_SECONDARY, true, () -> {}), mouseX, mouseY);
+        renderButton(ctx, new UiButton(mx + 20, my + 50, 92, 20, tr("Подтвердить", "Confirm"), STYLE_DANGER, true, () -> {}), mouseX, mouseY);
+        renderButton(ctx, new UiButton(mx + mw - 112, my + 50, 92, 20, tr("Отмена", "Cancel"), STYLE_SECONDARY, true, () -> {}), mouseX, mouseY);
     }
 
     private void renderPasswordPrompt(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
-        drawText(ctx, "Вход в закрытую группу", px + 16, py + 11, palette.text());
+        drawText(ctx, tr("Вход в закрытую группу", "Join Private Group"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
-        drawCenteredText(ctx, "Группа: " + pendingJoinGroupName,
+        drawCenteredText(ctx, tr("Группа: ", "Group: ") + pendingJoinGroupName,
                 px + PANEL_W / 2, py + 74, palette.accent());
-        drawCenteredText(ctx, "Введите пароль для подключения:",
+        drawCenteredText(ctx, tr("Введите пароль для подключения:", "Enter password to join:"),
                 px + PANEL_W / 2, py + 94, palette.text());
 
         boolean hasInput = this.primaryInput != null && !this.primaryInput.getText().isBlank();
-        addBtn(px + 56, py + 148, 118, 20, "Отмена", STYLE_SECONDARY, true, () -> switchView(View.BROWSE));
-        addBtn(px + 186, py + 148, 118, 20, "Вступить", STYLE_PRIMARY, hasInput, () ->
+        addBtn(px + 56, py + 148, 118, 20, tr("Отмена", "Cancel"), STYLE_SECONDARY, true, () -> switchView(View.BROWSE));
+        addBtn(px + 186, py + 148, 118, 20, tr("Вступить", "Join"), STYLE_PRIMARY, hasInput, () ->
                 sendAction("JOIN", pendingJoinGroupId, primaryInput.getText(), ""));
     }
 
     private void renderManage(DrawContext ctx, int px, int py, int mouseX, int mouseY) {
         GroupDetailsPayload d = ClientGroupsStore.get().currentDetails();
         if (d == null || d.groupId() != activeManageGroupId) {
-            drawCenteredText(ctx, "Загрузка данных группы...",
+            drawCenteredText(ctx, tr("Загрузка данных группы...", "Loading group data..."),
                     px + PANEL_W / 2, py + 110, secondaryText());
-            addBtn(px + 16, py + PANEL_H - 30, 110, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
+            addBtn(px + 16, py + PANEL_H - 30, 110, 20, tr("Назад", "Back"), STYLE_SECONDARY, true, () -> switchView(View.MAIN));
             return;
         }
 
         boolean isOwner = isSelfOwner(d);
-        drawText(ctx, "Группа: " + d.name(), px + 16, py + 11, palette.text());
+        drawText(ctx, tr("Группа: ", "Group: ") + d.name(), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
-        String access = d.hasPassword() ? "Закрытая (пароль)" : "Открытая";
+        String access = d.hasPassword() ? tr("Закрытая (пароль)", "Private (password)") : tr("Открытая", "Open");
         drawText(ctx,
-                "Владелец: " + d.ownerName() + "  •  " + access, px + 16, py + 34, secondaryText());
+                tr("Владелец: ", "Owner: ") + d.ownerName() + "  •  " + access, px + 16, py + 34, secondaryText());
 
         if (isOwner) {
             int len = this.primaryInput != null ? this.primaryInput.getText().length() : 0;
-            drawText(ctx, "Имя (" + len + "/16)", px + 16, py + 47, secondaryText());
-            addBtn(px + 148, py + 57, 86, 18, "Переимен.", STYLE_SECONDARY,
+            drawText(ctx, tr("Имя (", "Name (") + len + "/16)", px + 16, py + 47, secondaryText());
+            addBtn(px + 148, py + 57, 86, 18, tr("Переимен.", "Rename"), STYLE_SECONDARY,
                     this.primaryInput != null && !this.primaryInput.getText().trim().isEmpty() && len <= MAX_NAME_LEN,
                     () -> sendAction("RENAME", d.groupId(), this.primaryInput.getText().trim(), ""));
 
-            drawText(ctx, "Пароль", px + 16, py + 83, secondaryText());
-            addBtn(px + 148, py + 93, 86, 18, "Задать", STYLE_SECONDARY,
+            drawText(ctx, tr("Пароль", "Password"), px + 16, py + 83, secondaryText());
+            addBtn(px + 148, py + 93, 86, 18, tr("Задать", "Set"), STYLE_SECONDARY,
                     this.secondaryInput != null && !this.secondaryInput.getText().isBlank(),
                     () -> sendAction("SET_PASSWORD", d.groupId(), this.secondaryInput.getText(), ""));
             if (d.hasPassword()) {
-                addBtn(px + 240, py + 93, 104, 18, "Удалить пароль", STYLE_WARN, true,
+                addBtn(px + 240, py + 93, 104, 18, tr("Удалить пароль", "Remove password"), STYLE_WARN, true,
                         () -> sendAction("SET_PASSWORD", d.groupId(), "", ""));
             }
-            drawText(ctx, "Голосовые сообщения", px + 16, py + 119, secondaryText());
+            drawText(ctx, tr("Голосовые сообщения", "Voice messages"), px + 16, py + 119, secondaryText());
             addBtn(px + 240, py + 116, 104, 18,
-                    d.voiceEnabled() ? "Разрешены" : "Запрещены", STYLE_SECONDARY, true,
+                    d.voiceEnabled() ? tr("Разрешены", "Allowed") : tr("Запрещены", "Disabled"), STYLE_SECONDARY, true,
                     () -> sendAction("SET_VOICE", d.groupId(), Boolean.toString(!d.voiceEnabled()), ""));
         } else {
-            drawText(ctx, "Голосовые: " + (d.voiceEnabled() ? "разрешены" : "запрещены"),
+            drawText(ctx, tr("Голосовые: ", "Voice: ") + (d.voiceEnabled() ? tr("разрешены", "allowed") : tr("запрещены", "disabled")),
                     px + 16, py + 49, secondaryText());
         }
 
         int membersTop = isOwner ? py + 142 : py + 64;
         int membersH = isOwner ? 70 : 146;
-        drawText(ctx, "Участники (" + d.members().size() + ")",
+        drawText(ctx, tr("Участники (", "Members (") + d.members().size() + ")",
                 px + 16, membersTop, palette.text());
 
         int listTop = membersTop + 12;
@@ -502,17 +505,17 @@ public final class GroupsScreen extends Screen {
                     memberIsOwner ? 0xFFF2C964 : palette.text());
 
             if (isOwner && !m.uuid().equals(selfUuid)) {
-                addBtn(px + PANEL_W - 142, ry + 2, 62, 14, "Передать", STYLE_WARN, true,
+                addBtn(px + PANEL_W - 142, ry + 2, 62, 14, tr("Передать", "Transfer"), STYLE_WARN, true,
                         () -> sendAction("TRANSFER", d.groupId(), m.uuid(), ""));
-                addBtn(px + PANEL_W - 76, ry + 2, 56, 14, "Кикнуть", STYLE_DANGER, true,
+                addBtn(px + PANEL_W - 76, ry + 2, 56, 14, tr("Кикнуть", "Kick"), STYLE_DANGER, true,
                         () -> sendAction("KICK", d.groupId(), m.uuid(), ""));
             }
         }
 
-        addBtn(px + 16, py + PANEL_H - 30, 100, 20, "Назад", STYLE_SECONDARY, true, () -> switchView(View.MAIN));
+        addBtn(px + 16, py + PANEL_H - 30, 100, 20, tr("Назад", "Back"), STYLE_SECONDARY, true, () -> switchView(View.MAIN));
         if (isOwner) {
             addBtn(px + PANEL_W - 146, py + PANEL_H - 30, 130, 20,
-                    confirmDelete ? "Точно удалить?" : "Удалить группу", STYLE_DANGER, true, () -> {
+                    confirmDelete ? tr("Точно удалить?", "Confirm delete?") : tr("Удалить группу", "Delete group"), STYLE_DANGER, true, () -> {
                         if (!confirmDelete) {
                             confirmDelete = true;
                         } else {
@@ -520,7 +523,7 @@ public final class GroupsScreen extends Screen {
                         }
                     });
         } else {
-            addBtn(px + PANEL_W - 146, py + PANEL_H - 30, 130, 20, "Выйти из группы", STYLE_DANGER, true,
+            addBtn(px + PANEL_W - 146, py + PANEL_H - 30, 130, 20, tr("Выйти из группы", "Leave group"), STYLE_DANGER, true,
                     () -> sendAction("LEAVE", d.groupId(), "", ""));
         }
     }
@@ -541,7 +544,7 @@ public final class GroupsScreen extends Screen {
         }
         int maxTextWidth = Math.max(60, x + w - reservedRight - textX - 4);
         drawText(ctx, clipText(g.name(), maxTextWidth), textX, y + 4, palette.text());
-        String meta = "Участников: " + g.memberCount() + "  •  Владелец: " + g.ownerName();
+        String meta = tr("Участников: ", "Members: ") + g.memberCount() + "  •  Владелец: " + g.ownerName();
         drawText(ctx, clipText(meta, maxTextWidth), textX, y + 14, secondaryText());
     }
 
