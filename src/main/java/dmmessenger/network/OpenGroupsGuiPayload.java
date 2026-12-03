@@ -22,7 +22,7 @@ public record OpenGroupsGuiPayload(int nonce) implements CustomPayload {
         return new Messages.OpenGroupsGui(nonce);
     }
 
-    private static OpenGroupsGuiPayload fromProtocol(Messages.OpenGroupsGui value) {
+    public static OpenGroupsGuiPayload fromProtocol(Messages.OpenGroupsGui value) {
         return new OpenGroupsGuiPayload(value.nonce());
     }
 

@@ -2,7 +2,7 @@ package dmmessenger.client.ui;
 
 import static dmmessenger.client.ui.ModText.tr;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import dmmessenger.client.network.ClientTransport;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.PlayerSkinDrawer;
 import net.minecraft.client.gui.screen.Screen;
@@ -216,8 +216,8 @@ public final class MessengerScreen extends Screen {
 
     public void markActiveRead() {
         String peer = ClientMessengerStore.get().activePeerUuid();
-        if (!peer.isEmpty() && ClientPlayNetworking.canSend(MessengerActionPayload.ID)) {
-            ClientPlayNetworking.send(new MessengerActionPayload("MARK_READ", peer, 0L, ""));
+        if (!peer.isEmpty() && ClientTransport.canSend(MessengerActionPayload.ID)) {
+            ClientTransport.send(new MessengerActionPayload("MARK_READ", peer, 0L, ""));
         }
     }
 
@@ -482,7 +482,7 @@ public final class MessengerScreen extends Screen {
                     && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
-            int count = this.ctxMenuIsDialog ? 2 : (showDeleteAll ? 2 : 1);
+            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
             int mh = count * itemH + 6;
             int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
             int my = Math.min(this.ctxMenuY, this.height - mh - 4);
@@ -703,7 +703,7 @@ public final class MessengerScreen extends Screen {
                     && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
-            int count = this.ctxMenuIsDialog ? 2 : (showDeleteAll ? 2 : 1);
+            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
             int mh = count * itemH + 6;
             int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
             int my = Math.min(this.ctxMenuY, this.height - mh - 4);
@@ -990,7 +990,7 @@ public final class MessengerScreen extends Screen {
                     && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
-            int count = this.ctxMenuIsDialog ? 2 : (showDeleteAll ? 2 : 1);
+            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
             int mh = count * itemH + 6;
             int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
             int my = Math.min(this.ctxMenuY, this.height - mh - 4);
@@ -1088,7 +1088,7 @@ public final class MessengerScreen extends Screen {
                         && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
                 int mw = 152;
                 int itemH = 18;
-                int count = this.ctxMenuIsDialog ? 2 : (showDeleteAll ? 2 : 1);
+                int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
                 int mh = count * itemH + 6;
                 int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
                 int my = Math.min(this.ctxMenuY, this.height - mh - 4);
@@ -1303,8 +1303,8 @@ public final class MessengerScreen extends Screen {
                     if (mouseX >= sendX && mouseX <= sendX + 24 && mouseY >= barY && mouseY <= barY + 18) {
                         playClick();
                         String peer = ClientMessengerStore.get().activePeerUuid();
-                        if (!peer.isEmpty() && ClientPlayNetworking.canSend(VoiceSendPayload.ID)) {
-                            ClientPlayNetworking.send(new VoiceSendPayload(
+                        if (!peer.isEmpty() && ClientTransport.canSend(VoiceSendPayload.ID)) {
+                            ClientTransport.send(new VoiceSendPayload(
                                     "general".equals(peer) ? (generalVoiceGlobal ? "general:global" : "general:local") : peer,
                                     audio.previewDurationMs(), audio.previewEncoded()));
                         }
@@ -1632,10 +1632,10 @@ public final class MessengerScreen extends Screen {
             audio.prepareWaveform(voiceId, cached);
         } else if (!audio.isPending(voiceId) && audio.pendingCount() < 2
                 && System.nanoTime() >= this.nextWaveformPrefetch
-                && ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+                && ClientTransport.canSend(VoiceRequestPayload.ID)) {
             this.nextWaveformPrefetch = System.nanoTime() + 250_000_000L;
             audio.markPending(voiceId, false);
-            ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
+            ClientTransport.send(new VoiceRequestPayload(voiceId));
         }
     }
 
@@ -1645,11 +1645,11 @@ public final class MessengerScreen extends Screen {
         if (cached != null) {
             if (fraction == null) audio.play(voiceId, cached);
             else audio.seek(voiceId, cached, fraction, this.resumeAfterSeek);
-        } else if (voiceId > 0 && ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+        } else if (voiceId > 0 && ClientTransport.canSend(VoiceRequestPayload.ID)) {
             boolean alreadyPending = audio.isPending(voiceId);
             if (fraction == null) audio.markPending(voiceId);
             else audio.markPendingSeek(voiceId, fraction, this.resumeAfterSeek);
-            if (!alreadyPending) ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
+            if (!alreadyPending) ClientTransport.send(new VoiceRequestPayload(voiceId));
         }
     }
 
@@ -1723,8 +1723,8 @@ public final class MessengerScreen extends Screen {
     }
 
     private static void sendAction(String action, String targetUuid, long beforeId, String text) {
-        if (ClientPlayNetworking.canSend(MessengerActionPayload.ID)) {
-            ClientPlayNetworking.send(new MessengerActionPayload(action, targetUuid, beforeId, text));
+        if (ClientTransport.canSend(MessengerActionPayload.ID)) {
+            ClientTransport.send(new MessengerActionPayload(action, targetUuid, beforeId, text));
         }
     }
 

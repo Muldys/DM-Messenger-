@@ -57,7 +57,7 @@ public record GroupsSnapshotPayload(
                 searchResults.stream().map(GroupEntry::toProtocol).toList(), statusMessage, isError, canAdminDelete);
     }
 
-    private static GroupsSnapshotPayload fromProtocol(Messages.GroupsSnapshot value) {
+    public static GroupsSnapshotPayload fromProtocol(Messages.GroupsSnapshot value) {
         return new GroupsSnapshotPayload(value.maxGroups(),
                 value.myGroups().stream().map(GroupEntry::fromProtocol).toList(),
                 value.searchResults().stream().map(GroupEntry::fromProtocol).toList(), value.statusMessage(),

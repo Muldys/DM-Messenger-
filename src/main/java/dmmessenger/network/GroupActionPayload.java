@@ -18,7 +18,7 @@ public record GroupActionPayload(String action, long groupId, String arg1, Strin
             V4Codecs.GROUP_ACTION, GroupActionPayload::toProtocol, GroupActionPayload::fromProtocol
     );
 
-    private Messages.GroupAction toProtocol() {
+    public Messages.GroupAction toProtocol() {
         return new Messages.GroupAction(action, groupId, arg1, arg2);
     }
 

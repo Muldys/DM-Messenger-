@@ -23,6 +23,8 @@ public interface ModerationRepository extends AutoCloseable {
             java.util.UUID authorUuid, String authorName, String body,
             String dimensionId, double x, double y, double z);
     CompletableFuture<java.util.List<ReportSummary>> listReports(java.util.UUID authorFilterOrNull, int limit);
+    /** Finds any report by its stable ID, including reports outside the latest list page. */
+    CompletableFuture<ReportSummary> getReport(long reportId);
     CompletableFuture<Boolean> updateReportStatus(
             long reportId, java.util.UUID actorUuid, String actorName, String toStatus);
     CompletableFuture<Boolean> toggleIgnore(java.util.UUID ownerUuid, java.util.UUID ignoredUuid);

@@ -1,0 +1,49 @@
+plugins {
+    id 'java-library'
+    id 'com.gradleup.shadow' version '8.3.6'
+}
+
+group = rootProject.group
+version = rootProject.version
+base { archivesName = 'DM-Messenger-Paper-mc1.21.1' }
+repositories {
+    mavenCentral()
+    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+}
+dependencies {
+    implementation project(':dm-core')
+    implementation project(':dm-storage-sqlite')
+    implementation project(':dm-protocol')
+    implementation project(':dm-audio')
+    implementation 'org.xerial:sqlite-jdbc:3.54.1.0'
+    compileOnly 'io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT'
+    compileOnly 'net.luckperms:api:5.4'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('plugin.yml') { expand version: project.version }
+}
+test { useJUnitPlatform() }
+
+// Isolate YAML. SQLite keeps its original JNI package; the adapter selects its JDBC driver explicitly.
+tasks.named('jar') { archiveClassifier = 'thin' }
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    archiveFileName = "DM-Messenger-${project.version}-paper.jar"
+    mergeServiceFiles()
+    relocate 'org.yaml.snakeyaml', 'dmmessenger.internal.snakeyaml'
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class'
+}
+tasks.named('assemble') { dependsOn tasks.named('shadowJar') }

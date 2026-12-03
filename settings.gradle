@@ -7,3 +7,4 @@ pluginManagement {
 }
 rootProject.name = 'DM-Messenger'
 include 'dm-core', 'dm-storage-sqlite', 'dm-protocol', 'dm-audio'
+include 'dm-server-paper'

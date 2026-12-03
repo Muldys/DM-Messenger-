@@ -8,15 +8,20 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import dmmessenger.DMMessenger;
 import dmmessenger.chat.ChatRouter;
-import dmmessenger.chat.EmojiCatalog;
+import dmmessenger.chat.PlayerSnapshot;
 import dmmessenger.config.ConfigLoader;
 import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.config.TabDefinition;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.groups.GroupActionService;
 import dmmessenger.groups.GroupStore;
 import dmmessenger.messenger.MessengerStore;
+import dmmessenger.messenger.PrivateMessagePlatform;
+import dmmessenger.messenger.PrivateMessageService;
 import dmmessenger.messenger.VoiceStorage;
 import dmmessenger.messenger.VoiceMessageCodec;
+import dmmessenger.messenger.VoiceRoutingPolicy;
+import dmmessenger.messenger.VoiceRoutingPolicy.Route;
 import dmmessenger.moderation.MuteDurationParser;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
@@ -61,11 +66,10 @@ public final class ServerRuntime implements AutoCloseable {
     private final MessengerStore messenger;
     private final PermissionService permissions;
     private final ChatRouter chat;
+    private final PrivateMessageService privateMessages;
     private final Map<UUID, Integer> clientSessions = new HashMap<>();
     private final Map<UUID, SqliteStore.ActiveMute> activeMutes = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<UUID, String> customNicknames = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<UUID, String> lastPmPeer = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<UUID, Boolean> pmEnabledMap = new java.util.concurrent.ConcurrentHashMap<>();
     private final RequestGuard requestGuard;
     private final Map<Path, VoiceStorage> voiceStorages = new java.util.concurrent.ConcurrentHashMap<>();
     private final dmmessenger.security.InFlightGate voiceDownloads = new dmmessenger.security.InFlightGate();
@@ -91,6 +95,8 @@ public final class ServerRuntime implements AutoCloseable {
                 this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups);
         this.chat.setChannelListener(this::onChannelMessage);
         this.chat.setRequestGuard(this.requestGuard);
+        this.privateMessages = new PrivateMessageService(config::get, messenger, database, requestGuard,
+                new FabricPrivateMessagePlatform());
     }
 
     public static ServerRuntime start(MinecraftServer server, Path directory) {
@@ -107,7 +113,7 @@ public final class ServerRuntime implements AutoCloseable {
             ServerRuntime runtime = new ServerRuntime(server, directory, loader, snapshot, database);
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
-            runtime.pmEnabledMap.putAll(runtime.messenger.loadPmSettings().join());
+            runtime.privateMessages.loadSettings(runtime.messenger.loadPmSettings().join());
             DMMessenger.LOGGER.info("{} SQLite {}, схема V008; {} каналов, {} вкладок, {} активных мутов",
                     snapshot.message("system.ready"), database.engineVersion(),
                     snapshot.channels().size(), snapshot.tabs().size(), runtime.activeMutes.size());
@@ -133,7 +139,11 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void notifyThrottled(ServerPlayerEntity player) {
-        if (requestGuard.shouldNotify(player.getUuid())) player.sendMessage(Text.translatableWithFallback(
+        if (requestGuard.shouldNotify(player.getUuid())) sendThrottled(player);
+    }
+
+    private void sendThrottled(ServerPlayerEntity player) {
+        player.sendMessage(Text.translatableWithFallback(
                 "dmmessenger.security.throttled", "[DM] Слишком много запросов. Повторите позже."), false);
     }
 
@@ -175,100 +185,37 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void handleGroupAction(ServerPlayerEntity player, GroupActionPayload payload) {
-        if (closed.get() || !permissions.allowed(player, "dmmessenger.groups.use")) return;
-        if (!InputRules.text(payload.action(), InputRules.MAX_ACTION, false)
-                || !InputRules.text(payload.arg1(), 512, true)
-                || !InputRules.text(payload.arg2(), InputRules.MAX_PASSWORD, true)) return;
-        RequestGuard.Action budget = switch (payload.action()) {
-            case "LIST_MY", "SEARCH", "GET_DETAILS" -> READ;
-            case "CREATE" -> GROUP_CREATE;
-            case "JOIN", "SET_PASSWORD" -> PASSWORD_TRY;
-            case "ADMIN_JOIN", "LEAVE", "RENAME", "SET_COLOR", "SET_MODERATOR", "SET_VOICE", "KICK", "TRANSFER", "DELETE", "ADMIN_DELETE" -> GROUP_WRITE;
-            default -> null;
-        };
-        if (budget == null || !allowRequest(player, budget)) return;
-        if (("SET_PASSWORD".equals(payload.action()) || "JOIN".equals(payload.action()))
-                && payload.arg1().length() > config.get().security().passwords().maxLength()) return;
-        if ("SEARCH".equals(payload.action()) && payload.arg1().length() > config.get().security().limits().maxSearchLength()) return;
-        if (("CREATE".equals(payload.action()) || "RENAME".equals(payload.action()))
-                && payload.arg1().length() > config.get().security().limits().maxGroupNameRawLength()) return;
-        String action = payload.action();
+        if (closed.get() || player.isDisconnected() || server.getPlayerManager().getPlayer(player.getUuid()) != player
+                || !permissions.allowed(player, "dmmessenger.groups.use")) return;
+        String action = payload.action(), arg1 = payload.arg1(), arg2 = payload.arg2();
         long groupId = payload.groupId();
-        String arg1 = payload.arg1() != null ? payload.arg1() : "";
-        String arg2 = payload.arg2() != null ? payload.arg2() : "";
-
+        if (!GroupActionService.valid(action, groupId, arg1, arg2, config.get().security())
+                || !allowRequest(player, GroupActionService.budget(action))) return;
+        if (GroupActionService.privileged(action)
+                && !permissions.allowed(player, "dmmessenger.group.admin.delete")) {
+            sendGroupsSnapshot(player, "", "Нет прав (dmmessenger.group.admin.delete).", true);
+            return;
+        }
         switch (action) {
             case "LIST_MY" -> sendGroupsSnapshot(player, "", "", false);
             case "SEARCH" -> sendGroupsSnapshot(player, arg1, "", false);
-            case "CREATE" -> groups.createGroup(player.getUuid(), player.getName().getString(), arg1, arg2)
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
-            case "JOIN" -> groups.joinGroup(groupId, player.getUuid(), player.getName().getString(), arg1)
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
-            case "ADMIN_JOIN" -> {
-                if (!permissions.allowed(player, "dmmessenger.group.admin.delete")) {
-                    sendGroupsSnapshot(player, "", "Нет прав (dmmessenger.group.admin.delete).", true);
-                    return;
-                }
-                groups.adminJoinGroup(groupId, player.getUuid(), player.getName().getString())
-                        .whenComplete((res, err) -> {
-                            if (err == null && res != null && res.ok()) {
-                                DMMessenger.LOGGER.info("[Admin] {} joined group {}", player.getName().getString(), groupId);
-                            }
-                            finishGroupMutation(player, res, err, "", false);
-                        });
-            }
-            case "LEAVE" -> groups.leaveGroup(groupId, player.getUuid())
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
             case "GET_DETAILS" -> groups.getGroupDetails(groupId).whenComplete((details, err) -> server.execute(() -> {
-                if (closed.get() || player.isDisconnected() || err != null || details == null) return;
+                if (closed.get() || player.isDisconnected() || server.getPlayerManager().getPlayer(player.getUuid()) != player
+                        || !permissions.allowed(player, "dmmessenger.groups.use") || err != null || details == null) return;
                 if (details.members().stream().noneMatch(m -> m.playerUuid().equals(player.getUuid()))) return;
                 sendGroupDetails(player, details);
             }));
-            case "RENAME" -> groups.renameGroup(groupId, player.getUuid(), arg1)
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            case "SET_PASSWORD" -> groups.setPassword(groupId, player.getUuid(), arg1)
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            case "SET_COLOR" -> groups.setChatColor(groupId, player.getUuid(), arg1)
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            case "SET_MODERATOR" -> {
-                UUID targetUuid = parseUuidSafe(arg1);
-                if (targetUuid == null || (!"true".equals(arg2) && !"false".equals(arg2))) return;
-                groups.setModerator(groupId, player.getUuid(), targetUuid, Boolean.parseBoolean(arg2))
-                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
+            default -> {
+                String actorName = player.getName().getString();
+                GroupActionService.mutate(groups, player.getUuid(), actorName, action, groupId, arg1, arg2)
+                        .whenComplete((result, error) -> {
+                            if (error == null && result != null && result.ok()
+                                    && GroupActionService.privileged(action))
+                                DMMessenger.LOGGER.info("[Admin] {} performed {} on group {}", actorName, action, groupId);
+                            finishGroupMutation(player, result, error, "ADMIN_DELETE".equals(action) ? arg1 : "",
+                                    GroupActionService.sendsDetails(action));
+                        });
             }
-            case "SET_VOICE" -> {
-                if (!"true".equals(arg1) && !"false".equals(arg1)) return;
-                groups.setVoiceEnabled(groupId, player.getUuid(), Boolean.parseBoolean(arg1))
-                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            }
-            case "KICK" -> {
-                UUID targetUuid = parseUuidSafe(arg1);
-                if (targetUuid == null) return;
-                groups.kickMember(groupId, player.getUuid(), targetUuid)
-                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            }
-            case "TRANSFER" -> {
-                UUID targetUuid = parseUuidSafe(arg1);
-                if (targetUuid == null) return;
-                groups.transferOwnership(groupId, player.getUuid(), targetUuid)
-                        .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", true));
-            }
-            case "DELETE" -> groups.deleteGroup(groupId, player.getUuid())
-                    .whenComplete((res, err) -> finishGroupMutation(player, res, err, "", false));
-            case "ADMIN_DELETE" -> {
-                if (!permissions.allowed(player, "dmmessenger.group.admin.delete")) {
-                    sendGroupsSnapshot(player, "", "Нет прав (dmmessenger.group.admin.delete).", true);
-                    return;
-                }
-                groups.adminDeleteGroup(groupId).whenComplete((res, err) -> {
-                    if (err == null && res != null && res.ok() && res.details() != null) {
-                        DMMessenger.LOGGER.info("[Admin] {} deleted group {} ({})",
-                                player.getName().getString(), groupId, res.details().name());
-                    }
-                    finishGroupMutation(player, res, err, arg1, false);
-                });
-            }
-            default -> { }
         }
     }
 
@@ -556,7 +503,11 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void onPlayerJoin(ServerPlayerEntity player) {
-        if (closed.get() || !config.get().messenger().noticeOnJoin()) return;
+        if (closed.get()) return;
+        messenger.rememberPlayer(player.getUuid(), player.getName().getString()).exceptionally(error -> {
+            DMMessenger.LOGGER.warn("Cannot remember connected player", error); return null;
+        });
+        if (!config.get().messenger().noticeOnJoin()) return;
         messenger.countTotalUnread(player.getUuid()).whenComplete((count, err) -> server.execute(() -> {
             if (closed.get() || player.isDisconnected() || err != null || count == null || count <= 0) return;
             player.sendMessage(Text.literal("§6[DM] §fУ вас §e" + count
@@ -599,128 +550,108 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public int togglePrivateMessages(ServerCommandSource source) {
-        if (closed.get()) return 0;
         ServerPlayerEntity player = source.getPlayer();
-        if (player == null) return 0;
-        boolean currentlyEnabled = pmEnabledMap.getOrDefault(player.getUuid(), true);
-        boolean next = !currentlyEnabled;
-        pmEnabledMap.put(player.getUuid(), next);
-        messenger.setPmEnabled(player.getUuid(), player.getName().getString(), next)
-                .whenComplete((v, err) -> server.execute(() -> {
-                    if (closed.get()) return;
-                    if (err != null) {
-                        source.sendError(Text.literal("§c[DM] Ошибка сохранения настройки ЛС."));
-                    } else if (next) {
-                        source.sendFeedback(() -> Text.literal("§6[DM] §fЛичные сообщения §aвключены§f."), false);
-                    } else {
-                        source.sendFeedback(() -> Text.literal("§6[DM] §fЛичные сообщения §cвыключены§f."), false);
-                    }
-                }));
-        return 1;
+        return player == null ? 0 : privateMessages.toggleMessages(player.getUuid());
     }
 
     public int replyPrivateMessage(ServerCommandSource source, String message) {
-        if (closed.get() || message == null || message.isBlank()) return 0;
         ServerPlayerEntity sender = source.getPlayer();
-        if (sender == null) return 0;
-        String peer = lastPmPeer.get(sender.getUuid());
-        if (peer == null || peer.isBlank()) {
-            source.sendError(Text.literal("§c[DM] Некому отвечать — у вас ещё не было диалогов."));
-            return 0;
-        }
-        return sendPrivateMessage(source, peer, message);
+        return sender == null ? 0 : privateMessages.reply(sender.getUuid(), message);
     }
 
     public int sendPrivateMessage(ServerCommandSource source, String targetName, String message) {
-        if (closed.get() || message == null || message.isBlank()) return 0;
         ServerPlayerEntity sender = source.getPlayer();
         if (sender == null) {
             source.sendError(Text.literal("Команда доступна только игроку."));
             return 0;
         }
-        var resolved = resolvePlayerIdentity(targetName);
-        if (resolved == null) {
-            source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден."));
-            return 0;
-        }
-        return deliverPrivateAndPersist(sender, resolved.id(), resolved.name(), message, false);
+        return privateMessages.send(sender.getUuid(), targetName, message);
     }
 
-    private int deliverPrivateAndPersist(
-            ServerPlayerEntity sender, UUID targetUuid, String targetName, String message, boolean fromGui) {
-        if (!InputRules.text(message, Math.min(config.get().messenger().maxMessageLength(),
-                        config.get().security().limits().maxTextLength()), false)
-                || !allowRequest(sender, CHAT)) return 0;
-        var privateChannel = config.get().channels().get("private");
-        if (privateChannel != null && !privateChannel.enabled()) {
-            sender.sendMessage(Text.literal("§c[DM] Личные сообщения отключены."), false);
-            return 0;
-        }
-        SqliteStore.ActiveMute mute = activeMute(sender.getUuid());
-        if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
-            chat.sendMuteNotice(sender, mute);
-            return 0;
-        }
-        if (targetUuid.equals(sender.getUuid())) {
-            sender.sendMessage(Text.literal("§c[DM] Нельзя отправить личное сообщение самому себе."), false);
-            return 0;
-        }
-        int maxLen = config.get().messenger().maxMessageLength();
-        String trimmed = EmojiCatalog.replaceAliases(message).trim();
-        if (trimmed.isEmpty()) return 0;
-        if (trimmed.length() > maxLen) {
-            trimmed = trimmed.substring(0, maxLen);
-        }
-        String finalMsg = trimmed;
-
-        if (!pmEnabledMap.getOrDefault(targetUuid, true)
-                && !permissions.allowed(sender, "dmmessenger.private.bypass.toggle")) {
-            sender.sendMessage(Text.literal("§c" + config.get().message("private.disabled")), false);
-            return 0;
+    private final class FabricPrivateMessagePlatform implements PrivateMessagePlatform {
+        @Override public Session player(UUID uuid) {
+            return snapshot(server.getPlayerManager().getPlayer(uuid));
         }
 
-        database.isIgnored(targetUuid, sender.getUuid()).whenComplete((ignored, error) -> server.execute(() -> {
-            if (closed.get() || sender.isDisconnected()) return;
-            if (error != null) {
-                DMMessenger.LOGGER.error("Ошибка проверки чёрного списка", error);
-                sender.sendMessage(Text.literal("§c[DM] Не удалось отправить сообщение."), false);
+        @Override public Session onlinePlayer(String name) {
+            return snapshot(server.getPlayerManager().getPlayer(name));
+        }
+
+        private Session snapshot(ServerPlayerEntity player) {
+            return player == null || player.isDisconnected() ? null
+                    : new Session(player.getUuid(), player.getName().getString(), player.getId());
+        }
+
+        @Override public MessengerStore.KnownPlayer cachedPlayer(UUID uuid) {
+            if (server.getUserCache() == null) return null;
+            return server.getUserCache().getByUuid(uuid)
+                    .map(profile -> new MessengerStore.KnownPlayer(profile.getId(), profile.getName())).orElse(null);
+        }
+
+        @Override public MessengerStore.KnownPlayer cachedPlayer(String name) {
+            var profile = resolvePlayerIdentity(name);
+            return profile == null ? null : new MessengerStore.KnownPlayer(profile.id(), profile.name());
+        }
+
+        @Override public boolean active() { return !closed.get(); }
+
+        @Override public boolean allowed(UUID uuid, String permission) {
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
+            return player != null && permissions.allowed(player, permission);
+        }
+
+        @Override public SqliteStore.ActiveMute activeMute(UUID uuid) { return ServerRuntime.this.activeMute(uuid); }
+
+        @Override public void execute(Runnable action) { if (active()) server.execute(action); }
+
+        @Override public void notice(UUID uuid, Notice notice, String targetName, Throwable error) {
+            if (error != null) DMMessenger.LOGGER.error("Ошибка операции с личными сообщениями: {}", notice, error);
+            var player = server.getPlayerManager().getPlayer(uuid);
+            if (player == null || player.isDisconnected()) return;
+            if (notice == Notice.THROTTLED) {
+                sendThrottled(player);
                 return;
             }
-            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "dmmessenger.private.bypass.ignore")) {
-                sender.sendMessage(Text.literal("§cВы в чёрном списке у игрока " + targetName), false);
-                return;
+            String message = switch (notice) {
+                case NO_PERMISSION -> config.get().message("command.no_permission");
+                case CHANNEL_DISABLED -> "§c[DM] Личные сообщения отключены.";
+                case PLAYER_NOT_FOUND -> "§c[DM] Игрок " + targetName + " не найден.";
+                case PLAYER_OFFLINE -> "§cИгрок " + targetName + " не найден в сети.";
+                case SELF_MESSAGE -> "§c[DM] Нельзя отправить личное сообщение самому себе.";
+                case SELF_IGNORE -> "§cНельзя игнорировать самого себя.";
+                case TARGET_DISABLED -> "§c" + config.get().message("private.disabled");
+                case IGNORED -> "§c" + config.get().message("private.ignored").replace("{player}", targetName);
+                case NO_REPLY -> "§c[DM] Некому отвечать — у вас ещё не было диалогов.";
+                case SEND_FAILED -> "§c[DM] Не удалось отправить сообщение.";
+                case SAVE_FAILED -> "§c[DM] Ошибка сохранения сообщения.";
+                case TOGGLE_ENABLED -> "§6[DM] §fЛичные сообщения §aвключены§f.";
+                case TOGGLE_DISABLED -> "§6[DM] §fЛичные сообщения §cвыключены§f.";
+                case TOGGLE_FAILED -> "§c[DM] Ошибка сохранения настройки ЛС.";
+                case IGNORE_ADDED -> "§6[DM] §fИгрок §e" + targetName + " §fдобавлен в чёрный список.";
+                case IGNORE_REMOVED -> "§6[DM] §fИгрок §e" + targetName + " §fудалён из чёрного списка.";
+                case IGNORE_FAILED -> "§cОшибка обновления чёрного списка.";
+                case THROTTLED -> throw new IllegalStateException("Throttle notice already handled");
+            };
+            player.sendMessage(Text.literal(message), false);
+        }
+
+        @Override public void muted(UUID uuid, SqliteStore.ActiveMute mute) {
+            var player = server.getPlayerManager().getPlayer(uuid);
+            if (player != null && !player.isDisconnected()) chat.sendMuteNotice(player, mute);
+        }
+
+        @Override public void delivered(Session sender, Session receiver, MessengerStore.SavedMessage message, boolean fromGui) {
+            ServerPlayerEntity outgoing = server.getPlayerManager().getPlayer(sender.uuid());
+            ServerPlayerEntity incoming = receiver == null ? null : server.getPlayerManager().getPlayer(receiver.uuid());
+            if (incoming != null) {
+                chat.deliverPrivateMessage(outgoing, incoming, message.body());
+                pushMessengerEvent(incoming, sender.uuid(), sender.name(), message, false);
+            } else {
+                chat.deliverOfflinePrivateMessage(outgoing, message.receiverName(), message.body());
             }
-
-            ServerPlayerEntity onlineTarget = server.getPlayerManager().getPlayer(targetUuid);
-            String exactTargetName = onlineTarget != null ? onlineTarget.getName().getString() : targetName;
-            String senderName = sender.getName().getString();
-
-            lastPmPeer.put(sender.getUuid(), exactTargetName);
-            lastPmPeer.put(targetUuid, senderName);
-
-            messenger.saveMessage(sender.getUuid(), senderName, targetUuid, exactTargetName, finalMsg, null, false)
-                    .whenComplete((saved, saveErr) -> server.execute(() -> {
-                        if (closed.get() || sender.isDisconnected()) return;
-                        if (saveErr != null) {
-                            DMMessenger.LOGGER.error("Ошибка сохранения ЛС в SQLite", saveErr);
-                            sender.sendMessage(Text.literal("§c[DM] Ошибка сохранения сообщения."), false);
-                            return;
-                        }
-                        if (onlineTarget != null) {
-                            chat.deliverPrivateMessage(sender, onlineTarget, finalMsg);
-                        } else {
-                            chat.deliverOfflinePrivateMessage(sender, exactTargetName, finalMsg);
-                        }
-                        pushMessengerEvent(sender, targetUuid, exactTargetName, saved, true);
-                        if (onlineTarget != null) {
-                            pushMessengerEvent(onlineTarget, sender.getUuid(), senderName, saved, false);
-                        }
-                        if (fromGui) {
-                            sendMessengerDialogs(sender, "");
-                        }
-                    }));
-        }));
-        return 1;
+            pushMessengerEvent(outgoing, message.receiverUuid(), message.receiverName(), message, true);
+            if (fromGui) sendMessengerDialogs(outgoing, "");
+        }
     }
 
     public void handleMessengerAction(ServerPlayerEntity player, MessengerActionPayload payload) {
@@ -780,7 +711,7 @@ public final class ServerRuntime implements AutoCloseable {
                 } else {
                     UUID peerUuid = parseUuidSafe(target);
                     if (peerUuid == null) return;
-                    deliverPrivateAndPersist(player, peerUuid, resolveNameByUuid(peerUuid), text, true);
+                    privateMessages.send(player.getUuid(), peerUuid, resolveNameByUuid(peerUuid), text, true);
                 }
             }
             case "OPEN_BY_NAME" -> openMessenger(player.getCommandSource(), text);
@@ -911,13 +842,15 @@ public final class ServerRuntime implements AutoCloseable {
             if (closed.get() || player.isDisconnected() || err != null) return;
             List<MessengerDialogsPayload.DialogEntry> dialogEntries = new ArrayList<>();
             var gen = generalFuture.join();
-            if (gen != null && !gen.hidden()) {
+            if (gen != null) {
                 dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
                         "general", "Общий чат", "", true,
                         gen.lastPreview(), gen.lastMessageAt(), gen.unreadCount()));
             }
             var adm = adminFuture.join();
-            if (adm != null && !adm.hidden()) {
+            var currentAdmin = config.get().channels().get("admin");
+            if (adm != null && currentAdmin != null && currentAdmin.enabled()
+                    && permissions.allowed(player, currentAdmin.readPermission())) {
                 dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
                         "admin", "Модерация", "", true,
                         adm.lastPreview(), adm.lastMessageAt(), adm.unreadCount()));
@@ -959,6 +892,8 @@ public final class ServerRuntime implements AutoCloseable {
                     }
                 }
             }
+            dialogEntries.sort((left, right) -> dmmessenger.messenger.DialogOrder.compare(left.peerUuid(), left.lastMessageAt(),
+                    right.peerUuid(), right.lastMessageAt()));
             ServerPlayNetworking.send(player, new MessengerDialogsPayload(dialogEntries, searchEntries));
         }));
     }
@@ -1037,67 +972,27 @@ public final class ServerRuntime implements AutoCloseable {
         }
         if (!validVoiceData(payload.audioData(), payload.durationMs(), opts.maxVoiceSeconds())) return;
         String target = payload.targetUuid();
-        if ("general".equals(target) || "general:local".equals(target)
-                || "general:global".equals(target) || "admin".equals(target)
-                || (target != null && target.startsWith("group:"))) {
+        if (VoiceRoutingPolicy.isChannelTarget(target)) {
             handleChannelVoiceSend(sender, payload, target);
             return;
         }
-        if (!permissions.allowed(sender, "dmmessenger.private.send")) return;
         UUID targetUuid = parseUuidSafe(payload.targetUuid());
         if (targetUuid == null || targetUuid.equals(sender.getUuid())) return;
+        UUID senderUuid = sender.getUuid();
+        String senderName = sender.getName().getString();
         byte[] data = payload.audioData();
         int durationMs = payload.durationMs();
-        if (!pmEnabledMap.getOrDefault(targetUuid, true)
-                && !permissions.allowed(sender, "dmmessenger.private.bypass.toggle")) {
-            sender.sendMessage(Text.literal("§c" + config.get().message("private.disabled")), false);
-            return;
-        }
         String targetName = resolveNameByUuid(targetUuid);
-        String uploadSenderName = sender.getName().getString();
-        database.isIgnored(targetUuid, sender.getUuid()).whenComplete((ignored, err) -> server.execute(() -> {
-            if (closed.get() || sender.isDisconnected() || err != null) return;
-            if (Boolean.TRUE.equals(ignored) && !permissions.allowed(sender, "dmmessenger.private.bypass.ignore")) {
-                sender.sendMessage(Text.literal("§cВы в чёрном списке у игрока " + targetName), false);
-                return;
+        privateMessages.sendVoice(senderUuid, targetUuid, targetName, peer -> submitFile(() -> {
+            try {
+                return voiceStorage(opts.voiceStorageDir()).save(senderUuid, data, opts.maxVoiceStorageMb());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
-            submitFile(() -> {
-                try {
-                    VoiceStorage storage = voiceStorage(opts.voiceStorageDir());
-                    return storage.save(sender.getUuid(), data, opts.maxVoiceStorageMb());
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            }).thenCompose(fileName -> messenger.saveVoiceNote(sender.getUuid(), fileName, durationMs, data.length)
-                    .thenCompose(voiceId -> {
-                        String secText = String.format("Голосовое (%d:%02d)", (durationMs / 1000) / 60, (durationMs / 1000) % 60);
-                        return messenger.saveMessage(sender.getUuid(), uploadSenderName, targetUuid, targetName,
-                                secText, voiceId, durationMs, false);
-                    }))
-                    .whenComplete((saved, saveErr) -> server.execute(() -> {
-                        if (closed.get() || sender.isDisconnected()) return;
-                        if (saveErr != null || saved == null) {
-                            DMMessenger.LOGGER.error("Ошибка сохранения голосового сообщения", saveErr);
-                            sender.sendMessage(Text.literal("§c[DM] Не удалось сохранить голосовое сообщение."), false);
-                            return;
-                        }
-                        ServerPlayerEntity onlineTarget = server.getPlayerManager().getPlayer(targetUuid);
-                        String exactTarget = onlineTarget != null ? onlineTarget.getName().getString() : targetName;
-                        String senderName = sender.getName().getString();
-                        lastPmPeer.put(sender.getUuid(), exactTarget);
-                        lastPmPeer.put(targetUuid, senderName);
-                        if (onlineTarget != null) {
-                            chat.deliverPrivateMessage(sender, onlineTarget, saved.body());
-                        } else {
-                            chat.deliverOfflinePrivateMessage(sender, exactTarget, saved.body());
-                        }
-                        pushMessengerEvent(sender, targetUuid, exactTarget, saved, true);
-                        if (onlineTarget != null) {
-                            pushMessengerEvent(onlineTarget, sender.getUuid(), senderName, saved, false);
-                        }
-                        sendMessengerDialogs(sender, "");
-                    }));
-        }));
+        }).thenCompose(fileName -> messenger.saveVoiceNote(senderUuid, fileName, durationMs, data.length))
+                .thenCompose(voiceId -> messenger.saveMessage(senderUuid, senderName, peer.uuid(), peer.name(),
+                        String.format("Голосовое (%d:%02d)", (durationMs / 1000) / 60, (durationMs / 1000) % 60),
+                        voiceId, durationMs, false)));
     }
 
     private static boolean validVoiceData(byte[] data, int durationMs, int maxSeconds) {
@@ -1127,126 +1022,136 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void handleChannelVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload, String target) {
-        var opts = config.get().messenger();
-        byte[] data = payload.audioData();
-        int durationMs = payload.durationMs();
-
+        PlayerSnapshot original = voiceSnapshot(sender);
         if (target.startsWith("group:")) {
-            if (!opts.groupsChatsVoice()) {
-                sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_groups",
-                        "[DM] Голосовые сообщения в групповых чатах отключены."), false);
-                return;
-            }
             long groupId;
             try { groupId = Long.parseLong(target.substring(6)); }
             catch (NumberFormatException e) { return; }
+            if (groupId <= 0) return;
             groups.getGroupDetails(groupId).whenComplete((details, error) -> server.execute(() -> {
-                if (closed.get() || sender.isDisconnected() || error != null || details == null) return;
-                if (!details.members().stream().anyMatch(m -> m.playerUuid().equals(sender.getUuid()))) return;
-                if (!details.voiceEnabled()) {
-                    sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_group",
-                            "[DM] В этой группе голосовые сообщения отключены."), false);
-                    return;
-                }
-                List<ServerPlayerEntity> recipients = new ArrayList<>();
-                for (var member : details.members()) {
-                    ServerPlayerEntity online = server.getPlayerManager().getPlayer(member.playerUuid());
-                    if (online != null && hasClient(online.getUuid())) recipients.add(online);
-                }
-                persistChannelVoice(sender, "group:" + groupId, "group", String.valueOf(groupId),
-                        "group", recipients, data, durationMs);
+                ServerPlayerEntity current = currentVoiceSender(original);
+                if (current == null || error != null) return;
+                var route = VoiceRoutingPolicy.group(config.get(), details, voiceSnapshot(current), voicePlayers(), this::hasClient);
+                startChannelVoice(current, route, payload);
             }));
             return;
         }
-
-        String subType;
-        String dialogId;
-        if ("admin".equals(target)) {
-            subType = "admin";
-            dialogId = "admin";
-        } else {
-            subType = "general:global".equals(target) ? "global"
-                    : ("general:local".equals(target) ? "local"
-                    : (globalDefaultPlayers.contains(sender.getUuid()) ? "global" : "local"));
-            dialogId = "general";
-        }
-        if (("local".equals(subType) && !opts.localChatVoice())
-                || ("global".equals(subType) && !opts.globalChatVoice())
-                || ("admin".equals(subType) && !opts.adminChatVoice())) {
-            sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_chat",
-                    "[DM] В этом чате голосовые сообщения отключены."), false);
-            return;
-        }
-        var channel = config.get().channels().get(subType);
-        if (channel == null || !channel.enabled() || !permissions.allowed(sender, channel.sendPermission())) {
-            sender.sendMessage(Text.literal("[DM] You cannot send voice messages in this chat."), false);
-            return;
-        }
-        List<ServerPlayerEntity> recipients = new ArrayList<>();
-        for (ServerPlayerEntity candidate : server.getPlayerManager().getPlayerList()) {
-            if (!hasClient(candidate.getUuid())) continue;
-            if (!candidate.getUuid().equals(sender.getUuid())
-                    && !permissions.allowed(candidate, channel.readPermission())) continue;
-            if ("local".equals(subType)) {
-                if (!candidate.getServerWorld().getRegistryKey().equals(sender.getServerWorld().getRegistryKey())) continue;
-                if (!ChatRouter.inLocalRange(sender.getX(), sender.getZ(), candidate.getX(), candidate.getZ(), channel.radius())) continue;
-            } else if ("global".equals(subType) && !channel.allDimensions()
-                    && !candidate.getServerWorld().getRegistryKey().equals(sender.getServerWorld().getRegistryKey())) {
-                continue;
-            }
-            recipients.add(candidate);
-        }
-        persistChannelVoice(sender, dialogId, dialogId, dialogId, subType, recipients, data, durationMs);
+        startChannelVoice(sender, voiceRoute(target, original), payload);
     }
 
-    private void persistChannelVoice(ServerPlayerEntity sender, String dialogId, String channelType,
-            String channelKey, String subType, List<ServerPlayerEntity> recipients, byte[] data, int durationMs) {
+    private void startChannelVoice(ServerPlayerEntity sender, Route route, VoiceSendPayload payload) {
+        if (route.denial() == null) {
+            persistChannelVoice(voiceSnapshot(sender), route, payload.audioData(), payload.durationMs());
+            return;
+        }
+        Text notice = switch (route.denial()) {
+            case CHAT_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_chat",
+                    "[DM] В этом чате голосовые сообщения отключены.");
+            case GROUPS_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_groups",
+                    "[DM] Голосовые сообщения в групповых чатах отключены.");
+            case GROUP_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_group",
+                    "[DM] В этой группе голосовые сообщения отключены.");
+            case NOT_ALLOWED -> Text.literal("[DM] You cannot send voice messages in this chat.");
+        };
+        sender.sendMessage(notice, false);
+    }
+
+    private Route voiceRoute(String target, PlayerSnapshot sender) {
+        return VoiceRoutingPolicy.channel(config.get(), target, globalDefaultPlayers.contains(sender.uuid()),
+                sender, voicePlayers(), this::hasClient, this::voicePermission);
+    }
+
+    private static PlayerSnapshot voiceSnapshot(ServerPlayerEntity player) {
+        return new PlayerSnapshot(player.getUuid(), player.getName().getString(),
+                player.getServerWorld().getRegistryKey().getValue().toString(), player.getX(), player.getZ(), player.getId());
+    }
+
+    private List<PlayerSnapshot> voicePlayers() {
+        return server.getPlayerManager().getPlayerList().stream().filter(player -> !player.isDisconnected())
+                .map(ServerRuntime::voiceSnapshot).toList();
+    }
+
+    private boolean voicePermission(UUID uuid, String permission) {
+        ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
+        return player != null && !player.isDisconnected() && permissions.allowed(player, permission);
+    }
+
+    private ServerPlayerEntity currentVoiceSender(PlayerSnapshot original) {
+        if (closed.get() || !hasClient(original.uuid())) return null;
+        ServerPlayerEntity player = server.getPlayerManager().getPlayer(original.uuid());
+        if (player == null || player.isDisconnected() || player.getId() != original.sessionId()
+                || (activeMute(original.uuid()) != null && !permissions.allowed(player, "dmmessenger.mute.bypass"))) return null;
+        return player;
+    }
+
+    private void persistChannelVoice(PlayerSnapshot sender, Route route, byte[] data, int durationMs) {
         var opts = config.get().messenger();
-        List<UUID> viewers = recipients.stream().map(ServerPlayerEntity::getUuid).toList();
+        List<UUID> viewers = route.recipients().stream().map(PlayerSnapshot::uuid).toList();
         submitFile(() -> {
             try {
                 return voiceStorage(opts.voiceStorageDir())
-                        .save(sender.getUuid(), data, opts.maxVoiceStorageMb());
+                        .save(sender.uuid(), data, opts.maxVoiceStorageMb());
             } catch (Exception e) { throw new RuntimeException(e); }
-        }).thenCompose(fileName -> messenger.saveVoiceNote(sender.getUuid(), fileName, durationMs, data.length)
-                .thenCompose(voiceId -> messenger.saveChannelMessage(channelType, channelKey, subType,
-                        sender.getUuid(), sender.getName().getString(), "Voice message", voiceId,
+        }).thenCompose(fileName -> messenger.saveVoiceNote(sender.uuid(), fileName, durationMs, data.length)
+                .thenCompose(voiceId -> messenger.saveChannelMessage(route.channelType(), route.channelKey(), route.subType(),
+                        sender.uuid(), sender.name(), "Voice message", voiceId,
                         durationMs, viewers))).whenComplete((saved, error) -> server.execute(() -> {
-            if (closed.get()) return;
+            ServerPlayerEntity current = currentVoiceSender(sender);
+            if (current == null) return;
             if (error != null || saved == null) {
                 DMMessenger.LOGGER.error("Failed to save channel voice message", error);
-                if (!sender.isDisconnected()) sender.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
+                current.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
                 return;
             }
-            String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
-            Text voice = Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).styled(style -> style
-                            .withColor(0x75B7FF)
-                            .withClickEvent(new net.minecraft.text.ClickEvent(
-                                    net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND,
-                                    "__dm_voice:" + saved.voiceId())));
-            Text line = "group".equals(channelType)
-                    ? Text.literal(sender.getName().getString() + ": ").append(voice)
-                    : chat.formatVoiceMessage(sender, subType, voice);
-            String body = line.getString();
-            boolean hasListener = false;
-            for (ServerPlayerEntity recipient : recipients) {
-                if (recipient.isDisconnected() || !hasClient(recipient.getUuid())) continue;
-                if (!recipient.getUuid().equals(sender.getUuid())) hasListener = true;
-                ServerPlayNetworking.send(recipient, new TabMessagePayload(
-                        "group".equals(channelType) ? dialogId : ("admin".equals(channelType) ? "admin" : "general"), line));
-                if (ServerPlayNetworking.canSend(recipient, MessengerEventPayload.ID)) {
-                    ServerPlayNetworking.send(recipient, new MessengerEventPayload(
-                            dialogId, dialogTitle(dialogId), "", true,
-                            new MessengerHistoryPayload.MessageEntry(saved.id(),
-                                    recipient.getUuid().equals(sender.getUuid()), body,
-                                    saved.voiceId(), durationMs, saved.createdAt(), true)));
-                }
-            }
-            if ("local".equals(subType) && !hasListener && !sender.isDisconnected() && hasClient(sender.getUuid())) {
-                ServerPlayNetworking.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
-                        "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
+            if ("group".equals(route.channelType())) {
+                groups.getGroupDetails(Long.parseLong(route.channelKey())).whenComplete((details, groupError) -> server.execute(() -> {
+                    ServerPlayerEntity groupSender = currentVoiceSender(sender);
+                    if (groupSender == null || groupError != null) return;
+                    var refreshed = VoiceRoutingPolicy.group(config.get(), details, voiceSnapshot(groupSender),
+                            voicePlayers(), this::hasClient);
+                    deliverChannelVoice(groupSender, route, refreshed, saved);
+                }));
+            } else {
+                String target = "admin".equals(route.subType()) ? "admin" : "general:" + route.subType();
+                deliverChannelVoice(current, route, voiceRoute(target, voiceSnapshot(current)), saved);
             }
         }));
+    }
+
+    private void deliverChannelVoice(ServerPlayerEntity sender, Route original, Route current,
+                                     MessengerStore.ChannelMessage saved) {
+        if (current.denial() != null) return;
+        int durationMs = saved.voiceDurationMs();
+        String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
+        Text voice = Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).styled(style -> style
+                .withColor(0x75B7FF)
+                .withClickEvent(new net.minecraft.text.ClickEvent(
+                        net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND, "__dm_voice:" + saved.voiceId())));
+        Text line = "group".equals(current.channelType()) ? Text.literal(sender.getName().getString() + ": ").append(voice)
+                : chat.formatVoiceMessage(sender, current.subType(), voice);
+        String body = line.getString();
+        String dialogId = current.dialogId();
+        Map<UUID, Integer> originalSessions = new HashMap<>();
+        original.recipients().forEach(recipient -> originalSessions.put(recipient.uuid(), recipient.sessionId()));
+        boolean hasListener = false;
+        for (PlayerSnapshot recipient : current.recipients()) {
+            if (!Integer.valueOf(recipient.sessionId()).equals(originalSessions.get(recipient.uuid()))) continue;
+            ServerPlayerEntity player = server.getPlayerManager().getPlayer(recipient.uuid());
+            if (player == null || player.isDisconnected()) continue;
+            boolean outgoing = recipient.uuid().equals(sender.getUuid());
+            if (!outgoing) hasListener = true;
+            ServerPlayNetworking.send(player, new TabMessagePayload(dialogId, line));
+            if (ServerPlayNetworking.canSend(player, MessengerEventPayload.ID)) {
+                ServerPlayNetworking.send(player, new MessengerEventPayload(
+                        dialogId, dialogTitle(dialogId), "", true,
+                        new MessengerHistoryPayload.MessageEntry(saved.id(), outgoing, body,
+                                saved.voiceId(), durationMs, saved.createdAt(), true)));
+            }
+        }
+        if ("local".equals(current.subType()) && !hasListener) {
+            ServerPlayNetworking.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
+                    "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
+        }
     }
 
     public void handleVoiceRequest(ServerPlayerEntity player, VoiceRequestPayload payload) {
@@ -1292,9 +1197,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private boolean canReadVoice(ServerPlayerEntity player, MessengerStore.VoiceMeta meta) {
-        if (!"admin".equals(meta.channelType())) return true;
-        var admin = config.get().channels().get("admin");
-        return admin != null && admin.enabled() && permissions.allowed(player, admin.readPermission());
+        return VoiceRoutingPolicy.canRead(config.get(), meta.channelType(), player.getUuid(), this::voicePermission);
     }
 
     private String resolveNameByUuid(UUID uuid) {
@@ -1308,29 +1211,8 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public int toggleIgnore(ServerCommandSource source, String targetName) {
-        if (closed.get()) return 0;
         ServerPlayerEntity player = source.getPlayer();
-        if (player == null) return 0;
-        ServerPlayerEntity target = server.getPlayerManager().getPlayer(targetName);
-        if (target == null) {
-            source.sendError(Text.literal("Игрок " + targetName + " не найден в сети."));
-            return 0;
-        }
-        if (target.getUuid().equals(player.getUuid())) {
-            source.sendError(Text.literal("Нельзя игнорировать самого себя."));
-            return 0;
-        }
-        database.toggleIgnore(player.getUuid(), target.getUuid()).whenComplete((added, error) -> server.execute(() -> {
-            if (closed.get()) return;
-            if (error != null) {
-                source.sendError(Text.literal("Ошибка обновления чёрного списка."));
-            } else if (Boolean.TRUE.equals(added)) {
-                source.sendFeedback(() -> Text.literal("§6[DM] §fИгрок §e" + target.getName().getString() + " §fдобавлен в чёрный список."), false);
-            } else {
-                source.sendFeedback(() -> Text.literal("§6[DM] §fИгрок §e" + target.getName().getString() + " §fудалён из чёрного списка."), false);
-            }
-        }));
-        return 1;
+        return player == null ? 0 : privateMessages.toggleIgnore(player.getUuid(), targetName);
     }
 
     public SqliteStore.ActiveMute activeMute(UUID player) {

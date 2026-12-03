@@ -152,6 +152,26 @@ class SqliteStoreTest {
         }
     }
 
+    @Test void findsOldReportByIdOutsideTheLatestListAndPreservesLocationAndStatus() {
+        UUID author = UUID.randomUUID();
+        try (var store = open()) {
+            long first = store.createReport(author, "Author", "old report", "minecraft:the_nether", 12.5, 75.0, -3.25).join();
+            assertTrue(store.updateReportStatus(first, author, "Author", "IN_PROGRESS").join());
+            long latest = store.createReport(author, "Author", "latest report", "minecraft:overworld", 0, 64, 0).join();
+            assertEquals(latest, store.listReports(null, 1).join().getFirst().id());
+            var old = store.getReport(first).join();
+            assertEquals(first, old.id());
+            assertEquals(author.toString(), old.authorUuid());
+            assertEquals("old report", old.body());
+            assertEquals("IN_PROGRESS", old.status());
+            assertEquals("minecraft:the_nether", old.dimensionId());
+            assertEquals(12.5, old.x());
+            assertEquals(75.0, old.y());
+            assertEquals(-3.25, old.z());
+            assertNull(store.getReport(latest + 1).join());
+        }
+    }
+
     @Test void customNicknamePersistsAcrossReopenAndCanBeReset() {
         UUID player = UUID.randomUUID();
         try (var store = open()) {

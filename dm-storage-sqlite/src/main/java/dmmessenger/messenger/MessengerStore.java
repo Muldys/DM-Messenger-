@@ -93,7 +93,8 @@ public final class MessengerStore implements MessengerRepository {
 
             Map<UUID, DialogSummary> dialogs = new LinkedHashMap<>();
             try (var ps = c.prepareStatement(
-                    "SELECT id, sender_uuid, sender_name, receiver_uuid, receiver_name, body, voice_id, created_at "
+                    "SELECT id, sender_uuid, COALESCE((SELECT last_known_name FROM player_settings WHERE player_uuid = sender_uuid), sender_name) AS sender_name, "
+                            + "receiver_uuid, COALESCE((SELECT last_known_name FROM player_settings WHERE player_uuid = receiver_uuid), receiver_name) AS receiver_name, body, voice_id, created_at "
                             + "FROM private_messages WHERE sender_uuid = ? OR receiver_uuid = ? "
                             + "ORDER BY id DESC LIMIT ?")) {
                 ps.setString(1, viewer);
@@ -201,6 +202,35 @@ public final class MessengerStore implements MessengerRepository {
                 ps.setString(1, receiverUuid.toString());
                 try (var rs = ps.executeQuery()) {
                     return rs.next() ? rs.getInt(1) : 0;
+                }
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<KnownPlayer> findKnownPlayer(UUID uuid) {
+        return store.submit(c -> {
+            try (var ps = c.prepareStatement("SELECT last_known_name FROM player_settings WHERE player_uuid = ?")) {
+                ps.setString(1, uuid.toString());
+                try (var rows = ps.executeQuery()) { return rows.next() ? new KnownPlayer(uuid, rows.getString(1)) : null; }
+            }
+        });
+    }
+
+    @Override
+    public CompletableFuture<Void> rememberPlayer(UUID uuid, String name) {
+        return store.submit(c -> { upsertKnownPlayer(c, uuid, name, Instant.now().toEpochMilli()); return null; });
+    }
+
+    @Override
+    public CompletableFuture<KnownPlayer> findKnownPlayer(String name) {
+        return store.submit(c -> {
+            try (var ps = c.prepareStatement(
+                    "SELECT player_uuid, last_known_name FROM player_settings "
+                            + "WHERE last_known_name = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 1")) {
+                ps.setString(1, name);
+                try (var rs = ps.executeQuery()) {
+                    return rs.next() ? new KnownPlayer(UUID.fromString(rs.getString(1)), rs.getString(2)) : null;
                 }
             }
         });
