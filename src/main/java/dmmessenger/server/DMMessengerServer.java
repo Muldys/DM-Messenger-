@@ -52,6 +52,11 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
                 dispatcher.register(CommandManager.literal(alias)
                         .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.reload"))
                         .then(CommandManager.literal("status").executes(context -> runtime.status(context.getSource())))
+                        .then(CommandManager.literal("config-language")
+                                .then(CommandManager.argument("language", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> CommandSource.suggestMatching(java.util.List.of("ru", "en", "auto"), builder))
+                                        .executes(context -> runtime.setConfigLanguage(context.getSource(),
+                                                StringArgumentType.getString(context, "language")))))
                         .then(CommandManager.literal("reload").executes(context -> runtime.reload(context.getSource()))));
             }
             dispatcher.register(CommandManager.literal("ac")
@@ -180,6 +185,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(HelloPayload.ID, (payload, context) -> {
             if (runtime == null) return;
             var player = context.player();
+            if (!runtime.acceptHandshake(player.getUuid())) return;
             runtime.unregisterClient(player.getUuid());
             if (payload.protocol() != HelloPayload.PROTOCOL || payload.capabilities() < 0) return;
             if (!ServerPlayNetworking.canSend(player, WelcomePayload.ID)) return;

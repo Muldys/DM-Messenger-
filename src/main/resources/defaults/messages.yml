@@ -1,16 +1,16 @@
 # ==============================================================================
-# DM Messenger — Системные сообщения и тексты команд (config/dmmessenger/messages.yml)
+# DM Messenger — System messages and command text (config/dmmessenger/messages.yml)
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-messages:
-  system.ready: "DM Messenger: фундамент запущен."
-  command.status: "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."
-  command.reload.ok: "DM Messenger: конфигурация перезагружена."
-  command.reload.failed: "DM Messenger: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."
-  command.reload.restart: "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена."
-  command.no_permission: "DM Messenger: недостаточно прав."
-  local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"
-  private.disabled: "У данного игрока выключен ЛС"
-  private.ignored: "Вы в чёрном списке у игрока {player}"
-  report.admin_notification: "[SoT] Создан новый репорт"
+messages:  # Server response and notification texts; preserve placeholders.
+  system.ready: "DM Messenger: фундамент запущен."  # Server-ready log text.
+  command.status: "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."  # Status command response; preserve its placeholders.
+  command.reload.ok: "DM Messenger: конфигурация перезагружена."  # Successful reload response.
+  command.reload.failed: "DM Messenger: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."  # Reload failure response; previous runtime settings remain active.
+  command.reload.restart: "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена."  # Shown when SQLite changes require a restart.
+  command.no_permission: "DM Messenger: недостаточно прав."  # Access-denied response.
+  local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"  # Notice when nobody can hear the local message.
+  private.disabled: "У данного игрока выключен ЛС"  # Shown when the recipient disabled private messages.
+  private.ignored: "Вы в чёрном списке у игрока {player}"  # Reserved ignore notice; current refusals use built-in text.
+  report.admin_notification: "[SoT] Создан новый репорт"  # Notification sent to moderation when a report is created.

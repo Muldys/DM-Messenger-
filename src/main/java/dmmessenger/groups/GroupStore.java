@@ -1,30 +1,30 @@
 package dmmessenger.groups;
 
+import dmmessenger.config.PasswordPolicy;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.security.InputRules;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Persistence and validation logic for user-created chat groups stored in SQLite.
  */
-public final class GroupStore {
+public final class GroupStore implements AutoCloseable {
     public static final int MAX_GROUPS_PER_PLAYER = 5;
     public static final int MAX_NAME_LENGTH = 16;
 
-    private static final SecureRandom RANDOM = new SecureRandom();
     private final SqliteStore store;
+    private final GroupPasswordService passwords;
 
     public record GroupInfo(
             long id,
@@ -71,8 +71,25 @@ public final class GroupStore {
         }
     }
 
+    private record GroupAccess(String name, UUID ownerUuid, String passwordHash) {
+    }
+
     public GroupStore(SqliteStore store) {
+        this(store, new GroupPasswordService());
+    }
+
+    GroupStore(SqliteStore store, GroupPasswordService passwords) {
         this.store = store;
+        this.passwords = passwords;
+    }
+
+    public void configurePasswords(PasswordPolicy policy) {
+        passwords.configure(policy);
+    }
+
+    @Override
+    public void close() {
+        passwords.close();
     }
 
     public CompletableFuture<List<GroupInfo>> listPlayerGroups(UUID playerUuid) {
@@ -93,65 +110,78 @@ public final class GroupStore {
 
     public CompletableFuture<ActionResult> createGroup(
             UUID ownerUuid, String ownerName, String rawName, String rawPassword) {
+        PasswordPolicy policy = passwords.policy();
+        if (!validPassword(rawPassword, policy)) return invalidPassword(policy);
         String name = normalizeName(rawName);
         if (name == null) {
             return CompletableFuture.completedFuture(
                     ActionResult.fail("Название группы обязательно и не должно превышать " + MAX_NAME_LENGTH + " символов."));
         }
-        String passwordHash = isBlank(rawPassword) ? null : hashPassword(rawPassword);
         String plainName = GroupAppearance.plainName(name);
         String nameLower = plainName.toLowerCase(Locale.ROOT);
 
         return store.submit(c -> {
-            if (countPlayerGroups(c, ownerUuid) >= MAX_GROUPS_PER_PLAYER) {
-                return ActionResult.fail("Достигнут лимит групп (" + MAX_GROUPS_PER_PLAYER + "/" + MAX_GROUPS_PER_PLAYER + ").");
+            ActionResult failure = checkCreate(c, ownerUuid, name, nameLower);
+            if (failure != null) return CompletableFuture.completedFuture(failure);
+            if (isBlank(rawPassword)) {
+                return CompletableFuture.completedFuture(insertGroup(c, ownerUuid, ownerName, name, plainName, nameLower, null));
             }
-            if (nameExists(c, nameLower, -1)) {
-                return ActionResult.fail("Группа с названием «" + name + "» уже существует.");
+            return runPasswordOperation(() -> PasswordHasher.hash(rawPassword, policy.iterations()), hash -> store.submit(write -> {
+                ActionResult rejected = checkCreate(write, ownerUuid, name, nameLower);
+                if (rejected != null) return rejected;
+                return insertGroup(write, ownerUuid, ownerName, name, plainName, nameLower, hash);
+            }));
+        }).thenCompose(Function.identity());
+    }
+
+    private ActionResult checkCreate(Connection c, UUID ownerUuid, String name, String nameLower) throws SQLException {
+        if (countPlayerGroups(c, ownerUuid) >= MAX_GROUPS_PER_PLAYER) {
+            return ActionResult.fail("Достигнут лимит групп (" + MAX_GROUPS_PER_PLAYER + "/" + MAX_GROUPS_PER_PLAYER + ").");
+        }
+        if (nameExists(c, nameLower, -1)) {
+            return ActionResult.fail("Группа с названием «" + name + "» уже существует.");
+        }
+        return null;
+    }
+
+    private ActionResult insertGroup(Connection c, UUID ownerUuid, String ownerName, String name,
+                                     String plainName, String nameLower, String passwordHash) throws SQLException {
+        long now = Instant.now().toEpochMilli();
+        c.setAutoCommit(false);
+        try {
+            long groupId;
+            try (var ins = c.prepareStatement(
+                    "INSERT INTO chat_groups(name, name_lower, owner_uuid, owner_name, password_hash, created_at, display_name) "
+                            + "VALUES(?,?,?,?,?,?,?)")) {
+                ins.setString(1, plainName);
+                ins.setString(2, nameLower);
+                ins.setString(3, ownerUuid.toString());
+                ins.setString(4, ownerName);
+                ins.setString(5, passwordHash);
+                ins.setLong(6, now);
+                ins.setString(7, name);
+                ins.executeUpdate();
             }
-            long now = Instant.now().toEpochMilli();
-            c.setAutoCommit(false);
-            try {
-                long groupId;
-                try (var ins = c.prepareStatement(
-                        "INSERT INTO chat_groups(name, name_lower, owner_uuid, owner_name, password_hash, created_at, display_name) "
-                                + "VALUES(?,?,?,?,?,?,?)")) {
-                    ins.setString(1, plainName);
-                    ins.setString(2, nameLower);
-                    ins.setString(3, ownerUuid.toString());
-                    ins.setString(4, ownerName);
-                    if (passwordHash != null) ins.setString(5, passwordHash);
-                    else ins.setNull(5, java.sql.Types.VARCHAR);
-                    ins.setLong(6, now);
-                    ins.setString(7, name);
-                    ins.executeUpdate();
-                }
-                try (var idStmt = c.createStatement();
-                     var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
-                    if (!keys.next()) throw new SQLException("Не получен ID новой группы");
-                    groupId = keys.getLong(1);
-                }
-                try (var mem = c.prepareStatement(
-                        "INSERT INTO chat_group_members(group_id, player_uuid, player_name, joined_at) VALUES(?,?,?,?)")) {
-                    mem.setLong(1, groupId);
-                    mem.setString(2, ownerUuid.toString());
-                    mem.setString(3, ownerName);
-                    mem.setLong(4, now);
-                    mem.executeUpdate();
-                }
-                c.commit();
-                return ActionResult.success("Группа «" + name + "» создана.", loadDetails(c, groupId), List.of(ownerUuid));
-            } catch (Exception e) {
-                try { c.rollback(); } catch (SQLException rb) { e.addSuppressed(rb); }
-                throw e;
-            } finally {
-                c.setAutoCommit(true);
+            try (var idStmt = c.createStatement();
+                 var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                if (!keys.next()) throw new SQLException("Не получен ID новой группы");
+                groupId = keys.getLong(1);
             }
-        });
+            insertMember(c, groupId, ownerUuid, ownerName, now);
+            c.commit();
+            return ActionResult.success("Группа «" + name + "» создана.", loadDetails(c, groupId), List.of(ownerUuid));
+        } catch (Exception e) {
+            try { c.rollback(); } catch (SQLException rb) { e.addSuppressed(rb); }
+            throw e;
+        } finally {
+            c.setAutoCommit(true);
+        }
     }
 
     public CompletableFuture<ActionResult> joinGroup(
             long groupId, UUID playerUuid, String playerName, String rawPassword) {
+        PasswordPolicy policy = passwords.policy();
+        if (!validPassword(rawPassword, policy)) return invalidPassword(policy);
         return joinGroup(groupId, playerUuid, playerName, rawPassword, false);
     }
 
@@ -163,36 +193,61 @@ public final class GroupStore {
     private CompletableFuture<ActionResult> joinGroup(
             long groupId, UUID playerUuid, String playerName, String rawPassword, boolean administrator) {
         return store.submit(c -> {
-            if (isMember(c, groupId, playerUuid)) {
-                return ActionResult.fail("Вы уже состоите в этой группе.");
+            ActionResult failure = checkJoin(c, groupId, playerUuid, administrator);
+            if (failure != null) return CompletableFuture.completedFuture(failure);
+            GroupAccess group = loadAccess(c, groupId);
+            if (group == null) return CompletableFuture.completedFuture(ActionResult.fail("Группа не найдена."));
+            String storedHash = group.passwordHash();
+            if (administrator || storedHash == null) {
+                return CompletableFuture.completedFuture(joinMember(c, groupId, group.name(), playerUuid, playerName));
             }
-            if (!administrator && countPlayerGroups(c, playerUuid) >= MAX_GROUPS_PER_PLAYER) {
-                return ActionResult.fail("Вы уже состоите в максимуме групп (" + MAX_GROUPS_PER_PLAYER + "/" + MAX_GROUPS_PER_PLAYER + ").");
+            if (!PasswordHasher.hasSupportedFormat(storedHash)) {
+                return CompletableFuture.completedFuture(
+                        ActionResult.fail("Владелец группы должен задать пароль заново."));
             }
-            String storedHash;
-            String groupName;
-            try (var ps = c.prepareStatement("SELECT name, password_hash FROM chat_groups WHERE id = ?")) {
-                ps.setLong(1, groupId);
-                try (var rs = ps.executeQuery()) {
-                    if (!rs.next()) return ActionResult.fail("Группа не найдена.");
-                    groupName = rs.getString("name");
-                    storedHash = rs.getString("password_hash");
-                }
+            if (isBlank(rawPassword)) {
+                return CompletableFuture.completedFuture(ActionResult.fail("Неверный пароль группы."));
             }
-            if (!administrator && storedHash != null && !verifyPassword(rawPassword, storedHash)) {
-                return ActionResult.fail("Неверный пароль группы.");
-            }
-            try (var ins = c.prepareStatement(
-                    "INSERT INTO chat_group_members(group_id, player_uuid, player_name, joined_at) VALUES(?,?,?,?)")) {
-                ins.setLong(1, groupId);
-                ins.setString(2, playerUuid.toString());
-                ins.setString(3, playerName);
-                ins.setLong(4, Instant.now().toEpochMilli());
-                ins.executeUpdate();
-            }
-            return ActionResult.success("Вы вступили в группу «" + groupName + "».",
-                    loadDetails(c, groupId), List.of(playerUuid));
-        });
+            return runPasswordOperation(() -> PasswordHasher.verify(rawPassword, storedHash), valid -> {
+                if (!valid) return CompletableFuture.completedFuture(ActionResult.fail("Неверный пароль группы."));
+                return store.submit(write -> {
+                    ActionResult rejected = checkJoin(write, groupId, playerUuid, false);
+                    if (rejected != null) return rejected;
+                    GroupAccess current = loadAccess(write, groupId);
+                    if (current == null) return ActionResult.fail("Группа не найдена.");
+                    if (!storedHash.equals(current.passwordHash())) return passwordChanged();
+                    return joinMember(write, groupId, current.name(), playerUuid, playerName);
+                });
+            });
+        }).thenCompose(Function.identity());
+    }
+
+    private ActionResult checkJoin(Connection c, long groupId, UUID playerUuid, boolean administrator) throws SQLException {
+        if (isMember(c, groupId, playerUuid)) {
+            return ActionResult.fail("Вы уже состоите в этой группе.");
+        }
+        if (!administrator && countPlayerGroups(c, playerUuid) >= MAX_GROUPS_PER_PLAYER) {
+            return ActionResult.fail("Вы уже состоите в максимуме групп (" + MAX_GROUPS_PER_PLAYER + "/" + MAX_GROUPS_PER_PLAYER + ").");
+        }
+        return null;
+    }
+
+    private ActionResult joinMember(Connection c, long groupId, String name, UUID playerUuid, String playerName)
+            throws SQLException {
+        insertMember(c, groupId, playerUuid, playerName, Instant.now().toEpochMilli());
+        return ActionResult.success("Вы вступили в группу «" + name + "».",
+                loadDetails(c, groupId), List.of(playerUuid));
+    }
+
+    private void insertMember(Connection c, long groupId, UUID playerUuid, String playerName, long joinedAt) throws SQLException {
+        try (var ins = c.prepareStatement(
+                "INSERT INTO chat_group_members(group_id, player_uuid, player_name, joined_at) VALUES(?,?,?,?)")) {
+            ins.setLong(1, groupId);
+            ins.setString(2, playerUuid.toString());
+            ins.setString(3, playerName);
+            ins.setLong(4, joinedAt);
+            ins.executeUpdate();
+        }
     }
 
     public CompletableFuture<ActionResult> leaveGroup(long groupId, UUID playerUuid) {
@@ -257,20 +312,50 @@ public final class GroupStore {
     }
 
     public CompletableFuture<ActionResult> setPassword(long groupId, UUID actorUuid, String rawNewPassword) {
-        String hash = isBlank(rawNewPassword) ? null : hashPassword(rawNewPassword);
+        PasswordPolicy policy = passwords.policy();
+        if (!validPassword(rawNewPassword, policy)) return invalidPassword(policy);
         return store.submit(c -> {
-            GroupDetails details = loadDetails(c, groupId);
-            if (details == null) return ActionResult.fail("Группа не найдена.");
-            if (!details.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может менять пароль.");
-            try (var upd = c.prepareStatement("UPDATE chat_groups SET password_hash = ? WHERE id = ?")) {
-                if (hash != null) upd.setString(1, hash);
-                else upd.setNull(1, java.sql.Types.VARCHAR);
-                upd.setLong(2, groupId);
-                upd.executeUpdate();
+            GroupAccess group = loadAccess(c, groupId);
+            ActionResult failure = checkPasswordOwner(group, actorUuid);
+            if (failure != null) return CompletableFuture.completedFuture(failure);
+            if (isBlank(rawNewPassword)) {
+                return CompletableFuture.completedFuture(updatePassword(c, groupId, actorUuid, null));
             }
-            String msg = hash != null ? "Пароль группы обновлён." : "Пароль удалён: группа теперь открытая.";
-            return ActionResult.success(msg, loadDetails(c, groupId), List.of(actorUuid));
-        });
+            return runPasswordOperation(() -> PasswordHasher.hash(rawNewPassword, policy.iterations()), hash -> store.submit(write -> {
+                GroupAccess current = loadAccess(write, groupId);
+                ActionResult rejected = checkPasswordOwner(current, actorUuid);
+                if (rejected != null) return rejected;
+                if (!Objects.equals(group.passwordHash(), current.passwordHash())) return passwordChanged();
+                return updatePassword(write, groupId, actorUuid, hash);
+            }));
+        }).thenCompose(Function.identity());
+    }
+
+    private ActionResult checkPasswordOwner(GroupAccess group, UUID actorUuid) {
+        if (group == null) return ActionResult.fail("Группа не найдена.");
+        if (!group.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может менять пароль.");
+        return null;
+    }
+
+    private ActionResult updatePassword(Connection c, long groupId, UUID actorUuid, String hash) throws SQLException {
+        try (var upd = c.prepareStatement("UPDATE chat_groups SET password_hash = ? WHERE id = ?")) {
+            upd.setString(1, hash);
+            upd.setLong(2, groupId);
+            upd.executeUpdate();
+        }
+        String msg = hash != null ? "Пароль группы обновлён." : "Пароль удалён: группа теперь открытая.";
+        return ActionResult.success(msg, loadDetails(c, groupId), List.of(actorUuid));
+    }
+
+    private GroupAccess loadAccess(Connection c, long groupId) throws SQLException {
+        try (var ps = c.prepareStatement("SELECT name, owner_uuid, password_hash FROM chat_groups WHERE id = ?")) {
+            ps.setLong(1, groupId);
+            try (var rs = ps.executeQuery()) {
+                if (!rs.next()) return null;
+                return new GroupAccess(rs.getString("name"), UUID.fromString(rs.getString("owner_uuid")),
+                        rs.getString("password_hash"));
+            }
+        }
     }
 
     public CompletableFuture<ActionResult> setVoiceEnabled(long groupId, UUID actorUuid, boolean enabled) {
@@ -505,30 +590,24 @@ public final class GroupStore {
         return s == null || s.isBlank();
     }
 
-    private static String hashPassword(String password) {
-        byte[] salt = new byte[16];
-        RANDOM.nextBytes(salt);
-        String saltHex = HexFormat.of().formatHex(salt);
-        return saltHex + ":" + sha256(saltHex + ":" + password);
+    private static boolean validPassword(String password, PasswordPolicy policy) {
+        return password == null || InputRules.text(password, policy.maxLength(), true);
     }
 
-    private static boolean verifyPassword(String rawPassword, String stored) {
-        if (rawPassword == null || stored == null) return false;
-        int sep = stored.indexOf(':');
-        if (sep <= 0) return false;
-        String saltHex = stored.substring(0, sep);
-        String expected = stored.substring(sep + 1);
-        return MessageDigest.isEqual(
-                expected.getBytes(StandardCharsets.UTF_8),
-                sha256(saltHex + ":" + rawPassword).getBytes(StandardCharsets.UTF_8));
+    private static CompletableFuture<ActionResult> invalidPassword(PasswordPolicy policy) {
+        return CompletableFuture.completedFuture(ActionResult.fail(
+                "Пароль должен содержать не более " + policy.maxLength() + " символов без недопустимых знаков."));
     }
 
-    private static String sha256(String input) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+    private <T> CompletableFuture<ActionResult> runPasswordOperation(
+            Supplier<T> operation, Function<T, CompletableFuture<ActionResult>> onSuccess) {
+        return passwords.submit(operation).thenCompose(result -> {
+            if (result.isPresent()) return onSuccess.apply(result.get());
+            return CompletableFuture.completedFuture(ActionResult.fail("Проверка паролей занята. Попробуйте ещё раз."));
+        });
+    }
+
+    private static ActionResult passwordChanged() {
+        return ActionResult.fail("Пароль группы изменился. Попробуйте ещё раз.");
     }
 }

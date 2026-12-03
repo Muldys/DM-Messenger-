@@ -1,61 +1,61 @@
 # ==============================================================================
-# DM Messenger — Значения прав по умолчанию (config/dmmessenger/permissions.yml)
-# Используется, когда право в LuckPerms не задано (UNDEFINED).
-# Явное TRUE или FALSE в LuckPerms всегда имеет приоритет.
-# Административные права по умолчанию отключены (false) даже для OP.
+# DM Messenger — Default permission values (config/dmmessenger/permissions.yml)
+# Used when the permission is not set in LuckPerms (UNDEFINED).
+# An explicit TRUE or FALSE in LuckPerms always takes precedence.
+# Admin permissions default to false even for OP.
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-defaults:
-  # --- Базовые права игроков ---
-  dmmessenger.general: true
-  dmmessenger.local.send: true
-  dmmessenger.global.send: true
-  dmmessenger.private.send: true
-  dmmessenger.private.toggle: true
-  dmmessenger.ignore.use: true
-  dmmessenger.report.create: true
-  dmmessenger.report.view.own: true
-  dmmessenger.groups.use: true
+defaults:  # Fallback values when LuckPerms is UNDEFINED; explicit LuckPerms values win.
+  # --- Basic player permissions ---
+  dmmessenger.general: true  # Read general chat and access /ch and its tab.
+  dmmessenger.local.send: true  # Send local chat messages.
+  dmmessenger.global.send: true  # Send global chat messages, including the ! prefix.
+  dmmessenger.private.send: true  # Send private messages and use the messenger.
+  dmmessenger.private.toggle: true  # Enable or disable incoming private messages with /msgt.
+  dmmessenger.ignore.use: true  # Manage the personal ignore list with /ignore.
+  dmmessenger.report.create: true  # Create reports with /report.
+  dmmessenger.report.view.own: true  # View own reports with /myreports.
+  dmmessenger.groups.use: true  # Open the group menu and perform permitted group actions.
 
-  # Вход в любые группы без пароля и лимита, удаление любых групп.
-  dmmessenger.group.admin.delete: false
+  # Join any group without a password or limit, and delete any group.
+  dmmessenger.group.admin.delete: false  # Enter any group without its password or group-count limit; delete any group.
 
-  # --- Обход ограничений ЛС ---
-  dmmessenger.private.bypass.toggle: false
-  dmmessenger.private.bypass.ignore: false
+  # --- Bypass private message restrictions ---
+  dmmessenger.private.bypass.toggle: false  # Send private messages even if the recipient disabled them.
+  dmmessenger.private.bypass.ignore: false  # Send private messages despite being on the recipient ignore list.
 
-  # --- Админ-чат и Spy ---
-  dmmessenger.admin: false
-  dmmessenger.admin.read: false
-  dmmessenger.admin.send: false
-  dmmessenger.admin.history: false
-  dmmessenger.spy.local: false
-  dmmessenger.spy.private: false
+  # --- Admin chat and Spy ---
+  dmmessenger.admin: false  # Show the moderation tab; reading and sending require separate permissions.
+  dmmessenger.admin.read: false  # Read moderation messages and their history.
+  dmmessenger.admin.send: false  # Send moderation messages using /ac or the tab.
+  dmmessenger.admin.history: false  # Reserved; history currently uses dmmessenger.admin.read.
+  dmmessenger.spy.local: false  # Reserved for local-chat monitoring; not currently implemented.
+  dmmessenger.spy.private: false  # Reserved for private-message monitoring; not currently implemented.
 
-  # --- Управление репортами (/reports) ---
-  dmmessenger.report.view.all: false
-  dmmessenger.report.status: false
-  dmmessenger.report.reply: false
-  dmmessenger.report.teleport: false
+  # --- Report management (/reports) ---
+  dmmessenger.report.view.all: false  # View reports from every player.
+  dmmessenger.report.status: false  # Change report status in the report menu.
+  dmmessenger.report.reply: false  # Reserved for replies to reports; not currently implemented.
+  dmmessenger.report.teleport: false  # Teleport to the location recorded in a report.
 
-  # --- Модерация и муты (/mute, /unmute) ---
-  dmmessenger.mute: false
-  dmmessenger.unmute: false
-  dmmessenger.mute.bypass: false
+  # --- Moderation and mutes (/mute, /unmute) ---
+  dmmessenger.mute: false  # Mute players with /mute.
+  dmmessenger.unmute: false  # Remove player mutes with /unmute.
+  dmmessenger.mute.bypass: false  # Send messages despite a DM Messenger mute.
 
-  # --- Форматирование в сообщениях игроков ---
-  dmmessenger.format.color: false      # &0-&f
-  dmmessenger.format.hex: false        # &#RRGGBB
-  dmmessenger.format.gradient: false   # <gradient:#RRGGBB:#RRGGBB>...</gradient>
-  dmmessenger.format.style: false      # &l, &o, &n, &m, &k, &r
+  # --- Formatting in player messages ---
+  dmmessenger.format.color: false  # Reserved permission for &0-&f; formatting is currently available to everyone.
+  dmmessenger.format.hex: false  # Reserved permission for &#RRGGBB; formatting is currently available to everyone.
+  dmmessenger.format.gradient: false  # Reserved permission for <gradient:#A:#B>; formatting is currently available to everyone.
+  dmmessenger.format.style: false  # Reserved permission for &l, &o, &n, &m, &k, &r; formatting is currently available to everyone.
 
-  # --- Кнопки в контекстном меню по клику на ник ---
-  dmmessenger.context.mute: false
-  dmmessenger.context.kick: false
-  dmmessenger.context.ban: false
+  # --- Context menu buttons when clicking a player name ---
+  dmmessenger.context.mute: false  # Reserved menu flag; /mute currently checks dmmessenger.mute.
+  dmmessenger.context.kick: false  # Reserved context-menu flag; does not grant server kick permissions.
+  dmmessenger.context.ban: false  # Reserved context-menu flag; does not grant server ban permissions.
 
-  # --- Администрирование мода (/dmmessenger status | reload) ---
-  dmmessenger.reload: false
-  dmmessenger.customnickname: false
-  dmmessenger.murestart: false
+  # --- Mod administration (/dmmessenger status | reload) ---
+  dmmessenger.reload: false  # Use /dmmessenger status, reload and config-language.
+  dmmessenger.customnickname: false  # Set a display nickname with /customnickname.
+  dmmessenger.murestart: false  # Schedule or cancel a server restart with /murestart.
