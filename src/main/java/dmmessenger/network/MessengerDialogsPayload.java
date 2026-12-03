@@ -66,7 +66,7 @@ public record MessengerDialogsPayload(
                 searchResults.stream().map(PlayerSearchEntry::toProtocol).toList());
     }
 
-    private static MessengerDialogsPayload fromProtocol(Messages.MessengerDialogs value) {
+    public static MessengerDialogsPayload fromProtocol(Messages.MessengerDialogs value) {
         return new MessengerDialogsPayload(value.dialogs().stream().map(DialogEntry::fromProtocol).toList(),
                 value.searchResults().stream().map(PlayerSearchEntry::fromProtocol).toList());
     }

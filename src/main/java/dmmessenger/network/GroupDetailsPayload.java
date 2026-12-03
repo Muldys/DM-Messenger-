@@ -52,7 +52,7 @@ public record GroupDetailsPayload(
                 members.stream().map(MemberEntry::toProtocol).toList());
     }
 
-    private static GroupDetailsPayload fromProtocol(Messages.GroupDetails value) {
+    public static GroupDetailsPayload fromProtocol(Messages.GroupDetails value) {
         return new GroupDetailsPayload(value.groupId(), value.name(), value.ownerUuid(), value.ownerName(),
                 value.hasPassword(), value.voiceEnabled(), value.chatColor(),
                 value.members().stream().map(MemberEntry::fromProtocol).toList());

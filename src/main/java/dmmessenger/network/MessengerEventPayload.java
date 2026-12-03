@@ -28,7 +28,7 @@ public record MessengerEventPayload(
         return new Messages.MessengerEvent(peerUuid, peerName, peerPrefix, online, message.toProtocol());
     }
 
-    private static MessengerEventPayload fromProtocol(Messages.MessengerEvent value) {
+    public static MessengerEventPayload fromProtocol(Messages.MessengerEvent value) {
         return new MessengerEventPayload(value.peerUuid(), value.peerName(), value.peerPrefix(), value.online(),
                 MessengerHistoryPayload.MessageEntry.fromProtocol(value.message()));
     }

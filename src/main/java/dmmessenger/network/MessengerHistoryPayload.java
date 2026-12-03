@@ -55,7 +55,7 @@ public record MessengerHistoryPayload(
                 messages.stream().map(MessageEntry::toProtocol).toList());
     }
 
-    private static MessengerHistoryPayload fromProtocol(Messages.MessengerHistory value) {
+    public static MessengerHistoryPayload fromProtocol(Messages.MessengerHistory value) {
         return new MessengerHistoryPayload(value.peerUuid(), value.peerName(), value.peerPrefix(), value.online(),
                 value.hasMore(), value.messages().stream().map(MessageEntry::fromProtocol).toList());
     }

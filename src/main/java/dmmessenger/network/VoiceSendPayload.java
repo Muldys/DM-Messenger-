@@ -21,7 +21,7 @@ public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioDa
             V4Codecs.VOICE_SEND, VoiceSendPayload::toProtocol, VoiceSendPayload::fromProtocol
     );
 
-    private Messages.VoiceSend toProtocol() {
+    public Messages.VoiceSend toProtocol() {
         return new Messages.VoiceSend(targetUuid, durationMs, audioData);
     }
 

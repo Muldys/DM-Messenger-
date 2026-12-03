@@ -18,7 +18,7 @@ public record VoiceRequestPayload(long voiceId) implements CustomPayload {
             V4Codecs.VOICE_REQUEST, VoiceRequestPayload::toProtocol, VoiceRequestPayload::fromProtocol
     );
 
-    private Messages.VoiceRequest toProtocol() {
+    public Messages.VoiceRequest toProtocol() {
         return new Messages.VoiceRequest(voiceId);
     }
 

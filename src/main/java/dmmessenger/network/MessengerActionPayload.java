@@ -18,7 +18,7 @@ public record MessengerActionPayload(String action, String targetUuid, long befo
             V4Codecs.MESSENGER_ACTION, MessengerActionPayload::toProtocol, MessengerActionPayload::fromProtocol
     );
 
-    private Messages.MessengerAction toProtocol() {
+    public Messages.MessengerAction toProtocol() {
         return new Messages.MessengerAction(action, targetUuid, beforeId, text);
     }
 

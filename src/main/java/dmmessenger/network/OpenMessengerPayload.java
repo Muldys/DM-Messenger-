@@ -22,7 +22,7 @@ public record OpenMessengerPayload(String initialPeerUuid, String initialPeerNam
         return new Messages.OpenMessenger(initialPeerUuid, initialPeerName);
     }
 
-    private static OpenMessengerPayload fromProtocol(Messages.OpenMessenger value) {
+    public static OpenMessengerPayload fromProtocol(Messages.OpenMessenger value) {
         return new OpenMessengerPayload(value.initialPeerUuid(), value.initialPeerName());
     }
 

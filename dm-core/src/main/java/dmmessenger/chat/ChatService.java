@@ -122,7 +122,7 @@ public final class ChatService<T> {
             T formatted = platform.format(sender, tabId, config.get().groupChatFormat(), body, details);
             List<UUID> recipients = details.members().stream().map(GroupRepository.GroupMember::playerUuid).toList();
             for (UUID member : recipients) {
-                if (platform.player(member) != null && platform.hasModClient(member)) platform.deliver(member, tabId, formatted);
+                if (platform.player(member) != null) platform.deliver(member, tabId, formatted);
             }
             platform.log("Group:" + details.name(), sender.name(), body);
             emit(tabId, "group", sender, body, recipients);

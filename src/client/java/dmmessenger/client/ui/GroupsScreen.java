@@ -2,7 +2,7 @@ package dmmessenger.client.ui;
 
 import static dmmessenger.client.ui.ModText.tr;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import dmmessenger.client.network.ClientTransport;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.TextFieldWidget;
@@ -105,8 +105,8 @@ public final class GroupsScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        if (ClientPlayNetworking.canSend(GroupActionPayload.ID)) {
-            ClientPlayNetworking.send(new GroupActionPayload("LIST_MY", 0, "", ""));
+        if (ClientTransport.canSend(GroupActionPayload.ID)) {
+            ClientTransport.send(new GroupActionPayload("LIST_MY", 0, "", ""));
         }
         rebuildWidgetsForView();
     }
@@ -888,8 +888,8 @@ public final class GroupsScreen extends Screen {
 
     private static void sendAction(String action, long groupId, String arg1, String arg2) {
         if ("GET_DETAILS".equals(action)) ClientGroupsStore.get().expectDetails(groupId);
-        if (ClientPlayNetworking.canSend(GroupActionPayload.ID)) {
-            ClientPlayNetworking.send(new GroupActionPayload(action, groupId, arg1, arg2));
+        if (ClientTransport.canSend(GroupActionPayload.ID)) {
+            ClientTransport.send(new GroupActionPayload(action, groupId, arg1, arg2));
         }
     }
 }

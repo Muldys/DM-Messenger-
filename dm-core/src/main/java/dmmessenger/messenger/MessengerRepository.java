@@ -72,6 +72,9 @@ public interface MessengerRepository {
     CompletableFuture<List<SavedMessage>> loadHistory(UUID viewerUuid, UUID peerUuid, long beforeId, int limit);
     CompletableFuture<Integer> markDialogRead(UUID readerUuid, UUID peerUuid);
     CompletableFuture<Integer> countTotalUnread(UUID receiverUuid);
+    CompletableFuture<KnownPlayer> findKnownPlayer(String name);
+    CompletableFuture<KnownPlayer> findKnownPlayer(UUID uuid);
+    CompletableFuture<Void> rememberPlayer(UUID uuid, String name);
     CompletableFuture<List<KnownPlayer>> searchKnownPlayers(String query, UUID excludeUuid, int limit);
     CompletableFuture<Void> setPmEnabled(UUID playerUuid, String name, boolean enabled);
     CompletableFuture<Map<UUID, Boolean>> loadPmSettings();

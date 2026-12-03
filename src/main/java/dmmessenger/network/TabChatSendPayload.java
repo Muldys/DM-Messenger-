@@ -18,7 +18,7 @@ public record TabChatSendPayload(String tabId, String message) implements Custom
             V4Codecs.TAB_CHAT_SEND, TabChatSendPayload::toProtocol, TabChatSendPayload::fromProtocol
     );
 
-    private Messages.TabChatSend toProtocol() {
+    public Messages.TabChatSend toProtocol() {
         return new Messages.TabChatSend(tabId, message);
     }
 

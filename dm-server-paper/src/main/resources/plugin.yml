@@ -1,0 +1,41 @@
+name: DMMessenger
+version: '${version}'
+main: dmmessenger.paper.DMMessengerPlugin
+api-version: '1.21'
+description: DM Messenger server adapter for Paper 1.21.1 (alpha)
+authors: [ItsDisa, Muldys]
+depend: [LuckPerms]
+commands:
+  dmmessenger:
+    aliases: [dm]
+    description: DM Messenger administration
+  chatmode:
+    aliases: [ch]
+    description: Select local or global chat
+  ac:
+    description: Moderation chat
+  msg:
+    aliases: [tell, w]
+    description: Private message
+  r:
+    description: Reply to private message
+  msgt:
+    description: Toggle private messages
+  ignore:
+    description: Toggle ignoring a player
+  messenger:
+    description: Open messenger (optional client mod)
+  groups:
+    description: Groups and membership
+  report:
+    description: Create report
+  reports:
+    description: Manage reports
+  myreports:
+    description: View your reports
+  mute:
+    description: Mute player
+  unmute:
+    description: Unmute player
+  customnickname:
+    description: Set formatted nickname

@@ -1,0 +1,178 @@
+package dmmessenger.paper;
+
+import dmmessenger.config.ConfigSnapshot;
+import dmmessenger.moderation.ModerationRepository;
+import dmmessenger.security.InputRules;
+import dmmessenger.security.RequestGuard;
+import org.bukkit.Location;
+import org.bukkit.NamespacedKey;
+import org.bukkit.World;
+import org.bukkit.entity.Player;
+import org.bukkit.event.player.PlayerTeleportEvent;
+
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.UUID;
+
+/** Native commands remain available to clients without the companion mod. */
+public final class ReportActions {
+    private static final String OWN = "dmmessenger.report.view.own", ALL = "dmmessenger.report.view.all";
+    private static final String STATUS = "dmmessenger.report.status", TELEPORT = "dmmessenger.report.teleport";
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault());
+
+    public interface Context {
+        ConfigSnapshot config();
+        ModerationRepository moderation();
+        RequestGuard guard();
+        boolean allowed(Player player, String permission);
+        void execute(Runnable task);
+        boolean current(Player player);
+        void notice(Player player, String text);
+        void notifyReports(String text);
+    }
+
+    private final Context context;
+    public ReportActions(Context context) { this.context = context; }
+
+    public boolean command(Player player, String command, String[] args) {
+        if (!context.current(player)) return true;
+        switch (command.toLowerCase(Locale.ROOT)) {
+            case "report" -> create(player, args);
+            case "myreports" -> { if (permitted(player, OWN)) list(player, true); }
+            case "reports" -> {
+                if (args.length == 0 || ("list".equalsIgnoreCase(args[0]) && args.length == 1)) list(player, false);
+                else if ("status".equalsIgnoreCase(args[0]) && args.length == 3) status(player, args[1], args[2]);
+                else if (("teleport".equalsIgnoreCase(args[0]) || "tp".equalsIgnoreCase(args[0])) && args.length == 2)
+                    teleport(player, args[1]);
+                else usage(player);
+            }
+            default -> { return false; }
+        }
+        return true;
+    }
+
+    private void create(Player player, String[] args) {
+        if (!permitted(player, "dmmessenger.report.create")) return;
+        int from = args.length > 0 && "create".equalsIgnoreCase(args[0]) ? 1 : 0;
+        String text = String.join(" ", Arrays.copyOfRange(args, from, args.length)).trim();
+        if (!InputRules.text(text, context.config().security().limits().maxTextLength(), false)) {
+            context.notice(player, "§6[DM] /report [create] <текст обращения>");
+            return;
+        }
+        if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
+        Location position = player.getLocation();
+        context.moderation().createReport(player.getUniqueId(), player.getName(), text,
+                player.getWorld().getKey().toString(), position.getX(), position.getY(), position.getZ())
+                .whenComplete((id, error) -> context.execute(() -> {
+                    if (error == null && id != null) context.notifyReports(context.config().message("report.admin_notification"));
+                    if (!context.current(player)) return;
+                    context.notice(player, error == null && id != null ? "§6[DM] §fРепорт #" + id + " создан (статус: Открыт)."
+                            : "§c[DM] Не удалось сохранить репорт.");
+                }));
+    }
+
+    private void list(Player player, boolean ownOnly) {
+        boolean all = !ownOnly && context.allowed(player, ALL);
+        if (!all && !permitted(player, OWN)) return;
+        if (!budget(player, RequestGuard.Action.READ)) return;
+        UUID filter = all ? null : player.getUniqueId();
+        context.moderation().listReports(filter, 20).whenComplete((reports, error) -> context.execute(() -> {
+            if (!context.current(player) || !context.allowed(player, all ? ALL : OWN)) return;
+            if (error != null) { failure(player); return; }
+            if (reports.isEmpty()) { context.notice(player, "§7[DM] Репортов пока нет."); return; }
+            context.notice(player, "§6[DM] " + (all ? "Репорты" : "Ваши репорты") + " (последние " + reports.size() + "):");
+            for (var report : reports) context.notice(player, "§e#" + report.id() + " §7[" + title(report.status()) + "] "
+                    + DATE.format(Instant.ofEpochMilli(report.createdAt())) + " §f" + report.authorName() + ": " + preview(report.body()));
+        }));
+    }
+
+    private void status(Player player, String rawId, String rawStatus) {
+        if (!permitted(player, STATUS)) return;
+        Long id = reportId(player, rawId);
+        String status = rawStatus.toUpperCase(Locale.ROOT);
+        if (id == null) return;
+        if (!status.equals("OPEN") && !status.equals("IN_PROGRESS") && !status.equals("RESOLVED")) { usage(player); return; }
+        if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
+        context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
+            if (!context.current(player) || !context.allowed(player, STATUS)) return;
+            if (error != null) { failure(player); return; }
+            if (!visible(player, report)) { unavailable(player); return; }
+            // Recheck the permission after the asynchronous lookup, immediately before mutation.
+            context.moderation().updateReportStatus(id, player.getUniqueId(), player.getName(), status)
+                    .whenComplete((updated, failure) -> context.execute(() -> {
+                        if (!context.current(player) || !context.allowed(player, STATUS)) return;
+                        context.notice(player, failure == null && Boolean.TRUE.equals(updated)
+                                ? "§6[DM] Репорт #" + id + ": " + title(status) + "." : "§c[DM] Не удалось изменить статус репорта.");
+                    }));
+        }));
+    }
+
+    private void teleport(Player player, String rawId) {
+        if (!permitted(player, TELEPORT)) return;
+        Long id = reportId(player, rawId);
+        if (id == null || !budget(player, RequestGuard.Action.READ)) return;
+        context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
+            if (!context.current(player) || !context.allowed(player, TELEPORT)) return;
+            if (error != null) { failure(player); return; }
+            if (!visible(player, report)) { unavailable(player); return; }
+            World world = reportWorld(player, report.dimensionId());
+            if (world == null || !Double.isFinite(report.x()) || !Double.isFinite(report.y()) || !Double.isFinite(report.z())) {
+                context.notice(player, "§c[DM] Мир или координаты репорта недоступны."); return;
+            }
+            Location target = new Location(world, report.x(), report.y(), report.z(), player.getYaw(), player.getPitch());
+            boolean moved = player.teleport(target, PlayerTeleportEvent.TeleportCause.COMMAND);
+            if (context.current(player)) context.notice(player, moved ? "§6[DM] Телепортация к репорту #" + id + "."
+                    : "§c[DM] Телепортация отменена.");
+        }));
+    }
+
+    private static World reportWorld(Player player, String dimension) {
+        NamespacedKey key = dimension == null ? null : NamespacedKey.fromString(dimension);
+        if (key == null) return null;
+        World exact = player.getServer().getWorld(key);
+        if (exact != null) return exact;
+        // Shared Fabric databases store vanilla dimension IDs; resolve Paper's default worlds too.
+        World.Environment environment = switch (dimension) {
+            case "minecraft:overworld" -> World.Environment.NORMAL;
+            case "minecraft:the_nether" -> World.Environment.NETHER;
+            case "minecraft:the_end" -> World.Environment.THE_END;
+            default -> null;
+        };
+        return environment == null ? null : player.getServer().getWorlds().stream()
+                .filter(world -> world.getEnvironment() == environment).findFirst().orElse(null);
+    }
+
+    private boolean visible(Player player, ModerationRepository.ReportSummary report) {
+        return report != null && (context.allowed(player, ALL) || (context.allowed(player, OWN)
+                && player.getUniqueId().toString().equals(report.authorUuid())));
+    }
+    private boolean permitted(Player player, String permission) {
+        if (!context.current(player)) return false;
+        if (context.allowed(player, permission)) return true;
+        context.notice(player, context.config().message("command.no_permission"));
+        return false;
+    }
+    private boolean budget(Player player, RequestGuard.Action action) {
+        if (context.guard().allow(player.getUniqueId(), action)) return true;
+        if (context.guard().shouldNotify(player.getUniqueId())) context.notice(player, "§c[DM] Слишком много запросов. Попробуйте позже.");
+        return false;
+    }
+    private Long reportId(Player player, String raw) {
+        try { long id = Long.parseLong(raw); if (id > 0) return id; }
+        catch (NumberFormatException ignored) { }
+        context.notice(player, "§c[DM] Укажите положительный ID репорта.");
+        return null;
+    }
+    private static String title(String status) {
+        return switch (status) { case "IN_PROGRESS" -> "В работе"; case "RESOLVED" -> "Решён"; default -> "Открыт"; };
+    }
+    private static String preview(String text) { return text.length() <= 160 ? text : text.substring(0, 157) + "..."; }
+    private void unavailable(Player player) { context.notice(player, "§c[DM] Репорт недоступен."); }
+    private void failure(Player player) { context.notice(player, "§c[DM] Ошибка чтения репортов."); }
+    private void usage(Player player) {
+        context.notice(player, "§6[DM] /reports list; /reports status <id> <OPEN|IN_PROGRESS|RESOLVED>; /reports teleport <id>");
+    }
+}
