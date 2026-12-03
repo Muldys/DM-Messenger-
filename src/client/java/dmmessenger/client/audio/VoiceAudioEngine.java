@@ -1,9 +1,11 @@
 package dmmessenger.client.audio;
 
-import net.fabricmc.loader.api.FabricLoader;
 import dmmessenger.DMMessenger;
 import dmmessenger.messenger.PcmResampler;
 import dmmessenger.messenger.VoiceMessageCodec;
+import dmmessenger.messenger.VoicePlaybackPcm;
+import dmmessenger.network.VoiceSendPayload;
+import net.fabricmc.loader.api.FabricLoader;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
@@ -13,23 +15,49 @@ import javax.sound.sampled.Mixer;
 import javax.sound.sampled.SourceDataLine;
 import javax.sound.sampled.TargetDataLine;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 /** Push-to-record audio. Encoding, decoding and resampling never run on the render thread. */
 public final class VoiceAudioEngine {
+    public static final long PREVIEW_ID = -999L;
     private static final List<Integer> SAMPLE_RATES = List.of(16_000, 24_000, 44_100, 48_000);
+    private static final int CACHED_VOICES = 64;
+    private static final int CACHED_VOICE_BYTES = 16 * 1024 * 1024;
+    private static final int PENDING_VOICES = 64;
+    private static final long PENDING_TTL_NS = TimeUnit.SECONDS.toNanos(10);
+    private static final int CACHED_WAVEFORMS = 256;
+    private static final int WAVEFORM_BINS = 128;
+    private static final int QUEUED_WAVEFORMS = 8;
+    private static final float[] EMPTY_WAVEFORM = new float[0];
+    private static final long OUTPUT_POLL_NS = TimeUnit.MILLISECONDS.toNanos(5);
+    private static final long OUTPUT_STALL_NS = TimeUnit.SECONDS.toNanos(1);
     private static final VoiceAudioEngine INSTANCE = new VoiceAudioEngine();
-    private final Map<Long, byte[]> voiceCache = new ConcurrentHashMap<>();
-    private final Map<Long, Boolean> pendingRequests = new ConcurrentHashMap<>();
+
+    private final Map<Long, byte[]> voiceCache = new LinkedHashMap<>(16, 0.75F, true);
+    private final LinkedHashMap<Long, Long> pendingRequests = new LinkedHashMap<>();
+    private final LinkedHashMap<Long, float[]> waveformCache = new LinkedHashMap<>(16, 0.75F, true);
+    private final Map<Long, WaveformJob> waveformJobs = new LinkedHashMap<>();
+    private final ThreadPoolExecutor waveformWorker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(QUEUED_WAVEFORMS), work -> daemon(work, "dm-messenger-voice-waveform"));
+    private int cachedVoiceBytes;
+    private PendingPlayback pendingPlayback;
+    private Thread playbackWorker;
+    private volatile long cacheGeneration;
 
     private static final class Recording {
         final TargetDataLine line;
@@ -49,17 +77,74 @@ public final class VoiceAudioEngine {
 
     private static final class Playback {
         final long voiceId;
-        volatile boolean stopped;
+        final byte[] encoded;
+        final String device;
+        final int rate;
         volatile boolean paused;
-        volatile SourceDataLine line;
-        volatile int totalBytes;
-        volatile int playedBytes;
+        volatile Seek seek;
+        volatile Position position;
 
-        Playback(long voiceId) { this.voiceId = voiceId; }
+        Playback(long voiceId, byte[] encoded, String device, int rate, float fraction) {
+            this.voiceId = voiceId;
+            this.encoded = encoded;
+            this.device = device;
+            this.rate = rate;
+            this.seek = new Seek(fraction);
+        }
+    }
+
+    private record Seek(float fraction) { }
+    private record PendingPlayback(long voiceId, float fraction, boolean resumeAfterSeek) { }
+    private record CompletedPlayback(long voiceId, int durationMs) { }
+
+    private record Position(Seek seek, int frame, int totalFrames, int rate) {
+        int frameAt(Seek requested) {
+            return seek == requested ? frame : VoicePlaybackPcm.seekFrame(totalFrames, requested.fraction());
+        }
+
+        int millisecondsAt(Seek requested) {
+            int currentFrame = frameAt(requested);
+            long numerator = currentFrame * 1000L;
+            if (currentFrame == totalFrames) numerator += rate - 1;
+            return (int) (numerator / rate);
+        }
+    }
+
+    private final class WaveformJob implements Runnable {
+        final long voiceId;
+        final byte[] encoded;
+        final long generation = cacheGeneration;
+        volatile boolean cancelled;
+
+        WaveformJob(long voiceId, byte[] encoded) {
+            this.voiceId = voiceId;
+            this.encoded = encoded;
+        }
+
+        private boolean obsolete() {
+            return cancelled || generation != cacheGeneration;
+        }
+
+        @Override
+        public void run() {
+            try {
+                byte[] pcm = VoiceMessageCodec.decode(encoded, this::obsolete).pcm();
+                if (obsolete()) return;
+                float[] peaks = VoicePlaybackPcm.waveform(pcm, WAVEFORM_BINS);
+                synchronized (VoiceAudioEngine.this) {
+                    if (!obsolete()) storeWaveform(voiceId, peaks);
+                }
+            } finally {
+                synchronized (VoiceAudioEngine.this) {
+                    waveformJobs.remove(voiceId, this);
+                }
+            }
+        }
     }
 
     private volatile Recording recording;
     private volatile Playback playback;
+    private volatile CompletedPlayback completedPlayback;
     private volatile byte[] previewEncoded;
     private volatile int previewDurationMs;
     private volatile String lastError = "";
@@ -67,6 +152,7 @@ public final class VoiceAudioEngine {
     private volatile String selectedOutputDevice = "";
     private volatile int inputSampleRate = 48_000;
     private volatile int outputSampleRate = 48_000;
+    private volatile int outputVolume = 100;
     private volatile int actualInputSampleRate;
     private volatile int actualOutputSampleRate;
     private volatile String selectedTheme = "DARK";
@@ -80,11 +166,16 @@ public final class VoiceAudioEngine {
     private VoiceAudioEngine() { loadDevicePrefs(); }
     public static VoiceAudioEngine get() { return INSTANCE; }
 
+    private static Thread daemon(Runnable work, String name) {
+        Thread thread = new Thread(work, name);
+        thread.setDaemon(true);
+        return thread;
+    }
+
     public synchronized boolean startRecording(int maxSeconds) {
         if (recording != null) return false;
         stopPlayback();
-        previewEncoded = null;
-        previewDurationMs = 0;
+        discardPreview();
         lastError = "";
         try {
             TargetDataLine mic = (TargetDataLine) openLine(true, selectedInputDevice, inputSampleRate);
@@ -92,9 +183,7 @@ public final class VoiceAudioEngine {
             recording = session;
             actualInputSampleRate = session.rate;
             mic.start();
-            Thread worker = new Thread(() -> record(session), "dm-messenger-voice-rec");
-            worker.setDaemon(true);
-            worker.start();
+            daemon(() -> record(session), "dm-messenger-voice-rec").start();
             return true;
         } catch (Exception e) {
             Recording session = recording;
@@ -132,12 +221,16 @@ public final class VoiceAudioEngine {
             if (session.cancelled || pcm.size() < 2) return;
             byte[] raw = pcm.toByteArray();
             int codecRate = session.rate == 44_100 ? 48_000 : session.rate;
-            if (codecRate != session.rate) raw = PcmResampler.resample(raw, session.rate, codecRate);
+            if (codecRate != session.rate) {
+                raw = PcmResampler.resample(raw, session.rate, codecRate, () -> session.cancelled);
+            }
+            if (session.cancelled) return;
             byte[] encoded = VoiceMessageCodec.encode(raw, codecRate);
             if (encoded.length == 0) throw new IllegalArgumentException("Empty encoded recording");
+            int durationMs = VoiceMessageCodec.durationMs(encoded);
             synchronized (this) {
                 if (recording == session && !session.cancelled) {
-                    previewDurationMs = VoiceMessageCodec.durationMs(encoded);
+                    previewDurationMs = durationMs;
                     previewEncoded = encoded;
                 }
             }
@@ -169,75 +262,227 @@ public final class VoiceAudioEngine {
             session.line.close();
             recording = null;
         }
-        previewEncoded = null;
-        previewDurationMs = 0;
+        if (isPlaying(PREVIEW_ID)) stopPlayback();
+        discardPreview();
     }
 
-    public void clearPreview() {
+    public synchronized void clearPreview() {
         stopPlayback();
-        previewEncoded = null;
-        previewDurationMs = 0;
+        discardPreview();
     }
 
-    public void cacheVoice(long voiceId, byte[] audio) {
-        pendingRequests.remove(voiceId);
-        if (audio != null && audio.length > 0) voiceCache.put(voiceId, audio);
+    private void discardPreview() {
+        previewEncoded = null;
+        previewDurationMs = 0;
+        if (completedPlayback != null && completedPlayback.voiceId() == PREVIEW_ID) completedPlayback = null;
+        waveformCache.remove(PREVIEW_ID);
+        cancelWaveform(PREVIEW_ID);
     }
-    public byte[] cachedVoice(long voiceId) { return voiceCache.get(voiceId); }
-    public boolean isPending(long voiceId) { return pendingRequests.containsKey(voiceId); }
-    public void markPending(long voiceId) { pendingRequests.put(voiceId, Boolean.TRUE); }
+
+    private static boolean usableAudio(byte[] audio) {
+        return audio != null && audio.length > 0 && audio.length <= VoiceSendPayload.MAX_BYTES;
+    }
+
+    public synchronized void cacheVoice(long voiceId, byte[] audio) {
+        expireRequests();
+        pendingRequests.remove(voiceId);
+        if (pendingPlayback != null && pendingPlayback.voiceId() == voiceId) pendingPlayback = null;
+        if (!usableAudio(audio)) return;
+        byte[] previous = voiceCache.put(voiceId, audio);
+        if (previous != null) cachedVoiceBytes -= previous.length;
+        cachedVoiceBytes += audio.length;
+        while (voiceCache.size() > CACHED_VOICES || cachedVoiceBytes > CACHED_VOICE_BYTES) {
+            var oldest = voiceCache.entrySet().iterator();
+            cachedVoiceBytes -= oldest.next().getValue().length;
+            oldest.remove();
+        }
+    }
+
+    public synchronized void receiveVoice(long voiceId, byte[] audio) {
+        expireRequests();
+        PendingPlayback requested = pendingPlayback;
+        cacheVoice(voiceId, audio);
+        if (requested != null && requested.voiceId() == voiceId) {
+            if (Float.isNaN(requested.fraction())) play(voiceId, audio);
+            else seek(voiceId, audio, requested.fraction(), requested.resumeAfterSeek());
+        } else {
+            prepareWaveform(voiceId, audio);
+        }
+    }
+
+    public synchronized byte[] cachedVoice(long voiceId) {
+        return voiceCache.get(voiceId);
+    }
+
+    public synchronized boolean isPending(long voiceId) {
+        expireRequests();
+        return pendingRequests.containsKey(voiceId);
+    }
+
+    public synchronized int pendingCount() {
+        expireRequests();
+        return pendingRequests.size();
+    }
+
+    public void markPending(long voiceId) {
+        markPending(voiceId, true);
+    }
+
+    public synchronized void markPending(long voiceId, boolean playOnArrival) {
+        trackRequest(voiceId);
+        if (playOnArrival) pendingPlayback = new PendingPlayback(voiceId, Float.NaN, true);
+    }
+
+    public synchronized void markPendingSeek(long voiceId, float fraction) {
+        markPendingSeek(voiceId, fraction, isPlaying(voiceId) && !isPaused(voiceId));
+    }
+
+    public synchronized void markPendingSeek(long voiceId, float fraction, boolean resumeAfterSeek) {
+        trackRequest(voiceId);
+        pendingPlayback = new PendingPlayback(voiceId, VoicePlaybackPcm.seekFraction(fraction), resumeAfterSeek);
+    }
+
+    private void trackRequest(long voiceId) {
+        expireRequests();
+        pendingRequests.putIfAbsent(voiceId, System.nanoTime());
+        if (pendingRequests.size() > PENDING_VOICES) pendingRequests.pollFirstEntry();
+        expirePlaybackRequest();
+    }
+
+    private void expireRequests() {
+        long now = System.nanoTime();
+        var oldest = pendingRequests.entrySet().iterator();
+        while (oldest.hasNext() && now - oldest.next().getValue() >= PENDING_TTL_NS) {
+            oldest.remove();
+        }
+        expirePlaybackRequest();
+    }
+
+    private void expirePlaybackRequest() {
+        if (pendingPlayback != null && !pendingRequests.containsKey(pendingPlayback.voiceId())) {
+            pendingPlayback = null;
+        }
+    }
+
+    public synchronized void prepareWaveform(long voiceId, byte[] encoded) {
+        if (!usableAudio(encoded) || (voiceId == PREVIEW_ID && previewEncoded != encoded)
+                || waveformCache.containsKey(voiceId) || waveformJobs.containsKey(voiceId)
+                || isPlaying(voiceId) || waveformWorker.getQueue().remainingCapacity() == 0) return;
+        WaveformJob job = new WaveformJob(voiceId, encoded);
+        waveformJobs.put(voiceId, job);
+        try {
+            waveformWorker.execute(job);
+        } catch (RejectedExecutionException e) {
+            waveformJobs.remove(voiceId);
+        }
+    }
+
+    /** Returns cached peaks which callers should treat as read-only. */
+    public synchronized float[] waveform(long voiceId) {
+        return waveformCache.getOrDefault(voiceId, EMPTY_WAVEFORM);
+    }
+
+    private void storeWaveform(long voiceId, float[] peaks) {
+        waveformCache.put(voiceId, peaks);
+        if (waveformCache.size() > CACHED_WAVEFORMS) waveformCache.pollFirstEntry();
+    }
+
+    private void cancelWaveform(long voiceId) {
+        WaveformJob job = waveformJobs.remove(voiceId);
+        if (job != null) {
+            job.cancelled = true;
+            waveformWorker.remove(job);
+        }
+    }
 
     public synchronized void play(long voiceId, byte[] encoded) {
-        if (encoded == null || encoded.length == 0) return;
+        if (!usableAudio(encoded)) return;
+        pendingPlayback = null;
         Playback current = playback;
-        if (current != null && current.voiceId == voiceId && !current.stopped) {
+        if (current != null && current.voiceId == voiceId) {
             current.paused = !current.paused;
-            SourceDataLine line = current.line;
-            if (line != null && line.isOpen()) {
-                if (current.paused) line.stop(); else line.start();
-            }
-            return;
+        } else {
+            startPlayback(voiceId, encoded, 0F, false);
         }
-        stopPlayback();
-        Playback session = new Playback(voiceId);
-        playback = session;
-        lastError = "";
-        String device = selectedOutputDevice;
-        int rate = outputSampleRate;
-        Thread worker = new Thread(() -> play(session, encoded, device, rate), "dm-messenger-voice-play");
-        worker.setDaemon(true);
-        worker.start();
+        LockSupport.unpark(playbackWorker);
     }
 
-    private void play(Playback session, byte[] encoded, String device, int rate) {
+    public synchronized void seek(long voiceId, byte[] encoded, float fraction) {
+        seek(voiceId, encoded, fraction, isPlaying(voiceId) && !isPaused(voiceId));
+    }
+
+    /** Keep the playback mode captured when the user began scrubbing, even after a download. */
+    public synchronized void seek(long voiceId, byte[] encoded, float fraction, boolean resumeAfterSeek) {
+        float target = VoicePlaybackPcm.seekFraction(fraction);
+        Playback current = playback;
+        if (current != null && current.voiceId == voiceId) {
+            current.paused = !resumeAfterSeek;
+            current.seek = new Seek(target);
+        } else {
+            if (!usableAudio(encoded)) return;
+            startPlayback(voiceId, encoded, target, !resumeAfterSeek);
+        }
+        pendingPlayback = null;
+        LockSupport.unpark(playbackWorker);
+    }
+
+    private void startPlayback(long voiceId, byte[] encoded, float fraction, boolean paused) {
+        cancelWaveform(voiceId);
+        completedPlayback = null;
+        Playback session = new Playback(voiceId, encoded, selectedOutputDevice, outputSampleRate, fraction);
+        session.paused = paused;
+        playback = session;
+        lastError = "";
+        if (playbackWorker == null) {
+            playbackWorker = daemon(this::runPlayback, "dm-messenger-voice-play");
+            playbackWorker.start();
+        }
+    }
+
+    private void runPlayback() {
+        while (true) {
+            Playback session;
+            synchronized (this) {
+                session = playback;
+                if (session == null) {
+                    playbackWorker = null;
+                    return;
+                }
+            }
+            play(session);
+        }
+    }
+
+    private void play(Playback session) {
         try {
-            VoiceMessageCodec.Decoded decoded = VoiceMessageCodec.decode(encoded);
+            VoiceMessageCodec.Decoded decoded = VoiceMessageCodec.decode(session.encoded, () -> playback != session);
+            if (playback != session) return;
+            publishWaveform(session, decoded.pcm());
             if (decoded.pcm().length == 0) throw new IllegalArgumentException("Invalid voice recording");
-            if (session.stopped) return;
-            try (SourceDataLine out = (SourceDataLine) openLine(false, device, rate)) {
-                session.line = out;
-                if (session.stopped) return;
+            int sourceFrames = decoded.pcm().length / 2;
+            Seek initialSeek = session.seek;
+            session.position = new Position(initialSeek, VoicePlaybackPcm.seekFrame(sourceFrames, initialSeek.fraction()),
+                    sourceFrames, decoded.sampleRate());
+            if (initialSeek.fraction() == 1F && completePlayback(session, initialSeek, session.position)) return;
+            if (playback != session) return;
+            try (SourceDataLine out = (SourceDataLine) openLine(false, session.device, session.rate)) {
+                if (playback != session) return;
                 int actualRate = Math.round(out.getFormat().getSampleRate());
                 actualOutputSampleRate = actualRate;
-                byte[] pcm = PcmResampler.resample(decoded.pcm(), decoded.sampleRate(), actualRate);
-                session.totalBytes = pcm.length;
-                if (!session.paused) out.start();
-                int offset = 0;
-                while (!session.stopped && offset < pcm.length) {
-                    if (session.paused) { Thread.sleep(20); continue; }
-                    int written = out.write(pcm, offset, Math.min(2048, pcm.length - offset));
-                    if (written <= 0) break;
-                    offset += written;
-                    session.playedBytes = (int) Math.min(pcm.length, out.getLongFramePosition() * 2L);
-                }
-                if (!session.stopped) {
-                    // Keep drain interruptible by stopPlayback closing this session's line.
-                    out.drain();
-                    session.playedBytes = pcm.length;
+                byte[] pcm = PcmResampler.resample(decoded.pcm(), decoded.sampleRate(), actualRate, () -> playback != session);
+                if (playback != session) return;
+                // Rate conversion can round a sub-frame recording down to zero output frames.
+                if (pcm.length == 0) pcm = decoded.pcm();
+                try {
+                    stream(session, out, pcm, actualRate);
+                } finally {
+                    out.stop();
+                    out.flush();
                 }
             }
         } catch (Exception e) {
-            if (!session.stopped) {
+            synchronized (this) {
+                if (playback != session) return;
                 lastError = "Не удалось воспроизвести голосовое. Проверьте устройство вывода и частоту.";
                 DMMessenger.LOGGER.warn("Voice playback failed", e);
             }
@@ -248,14 +493,94 @@ public final class VoiceAudioEngine {
         }
     }
 
-    public synchronized void stopPlayback() {
-        Playback session = playback;
-        playback = null;
-        if (session != null) {
-            session.stopped = true;
-            SourceDataLine line = session.line;
-            if (line != null) { line.stop(); line.flush(); line.close(); }
+    private void publishWaveform(Playback session, byte[] pcm) {
+        synchronized (this) {
+            if (playback != session || waveformCache.containsKey(session.voiceId)) return;
         }
+        float[] peaks = VoicePlaybackPcm.waveform(pcm, WAVEFORM_BINS);
+        synchronized (this) {
+            if (playback == session) storeWaveform(session.voiceId, peaks);
+        }
+    }
+
+    private synchronized boolean completePlayback(Playback session, Seek seek, Position position) {
+        if (playback != session || session.seek != seek || session.paused) return false;
+        completedPlayback = new CompletedPlayback(session.voiceId, position.millisecondsAt(seek));
+        playback = null;
+        return true;
+    }
+
+    private void stream(Playback session, SourceDataLine out, byte[] pcm, int rate) throws IOException {
+        byte[] buffer = new byte[rate / 100 * 2];
+        int total = pcm.length / 2;
+        Seek applied = null;
+        boolean running = false;
+        long baseline = 0;
+        int first = 0;
+        int submitted = 0;
+        int heard = 0;
+        long lastAdvance = System.nanoTime();
+        while (playback == session) {
+            Seek requested = session.seek;
+            if (requested != applied) {
+                if (running) out.stop();
+                if (applied != null) out.flush();
+                running = false;
+                baseline = out.getLongFramePosition();
+                first = VoicePlaybackPcm.seekFrame(total, requested.fraction());
+                submitted = heard = first;
+                applied = requested;
+                session.position = new Position(applied, heard, total, rate);
+            }
+            boolean paused = session.paused;
+            if (paused && running) {
+                out.stop();
+                running = false;
+            }
+            int currentFrame = VoicePlaybackPcm.audibleFrame(first, submitted, baseline, out.getLongFramePosition());
+            long now = System.nanoTime();
+            if (currentFrame > heard) {
+                heard = currentFrame;
+                lastAdvance = now;
+                session.position = new Position(applied, heard, total, rate);
+            }
+            if (!paused && heard == total) {
+                if (completePlayback(session, applied, session.position)) return;
+            } else if (!paused) {
+                if (!running) {
+                    out.start();
+                    running = true;
+                    lastAdvance = now;
+                }
+                // Bounded writes keep pause, seek and cancellation responsive even when the line is full.
+                int length = Math.min(Math.min(out.available(), buffer.length) & ~1, (total - submitted) * 2);
+                if (length > 0) {
+                    VoicePlaybackPcm.copyAtVolume(pcm, submitted * 2, buffer, length, outputVolume);
+                    if (playback == session && session.seek == applied && !session.paused) {
+                        int written = out.write(buffer, 0, length);
+                        submitted += written / 2;
+                        if (written > 0) continue;
+                    }
+                }
+                // Waiting on rendered frames also handles the tail while leaving pause and seek interruptible.
+                if (now - lastAdvance > OUTPUT_STALL_NS && playback == session && session.seek == applied && !session.paused) {
+                    if (submitted == total && out.available() >= out.getBufferSize()) {
+                        Position end = new Position(applied, total, total, rate);
+                        if (completePlayback(session, applied, end)) return;
+                    } else {
+                        throw new IOException("Audio output stopped advancing");
+                    }
+                }
+            }
+            LockSupport.parkNanos(OUTPUT_POLL_NS);
+        }
+    }
+
+    public synchronized void stopPlayback() {
+        playback = null;
+        completedPlayback = null;
+        pendingPlayback = null;
+        LockSupport.unpark(playbackWorker);
     }
 
     public boolean isRecording() {
@@ -276,7 +601,7 @@ public final class VoiceAudioEngine {
     public String lastError() { return lastError; }
     public boolean isPlaying(long voiceId) {
         Playback session = playback;
-        return session != null && !session.stopped && session.voiceId == voiceId;
+        return session != null && session.voiceId == voiceId;
     }
     public boolean isPaused(long voiceId) {
         Playback session = playback;
@@ -284,15 +609,34 @@ public final class VoiceAudioEngine {
     }
     public float progress(long voiceId) {
         Playback session = playback;
-        if (session == null || session.voiceId != voiceId || session.totalBytes == 0) return 0;
-        SourceDataLine line = session.line;
-        long played = line != null && line.isOpen() ? line.getLongFramePosition() * 2L : session.playedBytes;
-        return Math.min(1F, (float) played / session.totalBytes);
+        if (session != null && session.voiceId == voiceId) {
+            Position position = session.position;
+            Seek requested = session.seek;
+            return position == null ? requested.fraction() : (float) position.frameAt(requested) / position.totalFrames();
+        }
+        CompletedPlayback completed = completedPlayback;
+        return completed != null && completed.voiceId() == voiceId ? 1F : 0F;
     }
-    public void reset() {
+
+    public int positionMs(long voiceId) {
+        Playback session = playback;
+        if (session != null && session.voiceId == voiceId) {
+            Position position = session.position;
+            return position == null ? 0 : position.millisecondsAt(session.seek);
+        }
+        CompletedPlayback completed = completedPlayback;
+        return completed != null && completed.voiceId() == voiceId ? completed.durationMs() : 0;
+    }
+
+    public synchronized void reset() {
         cancelRecording();
         stopPlayback();
+        cacheGeneration++;
+        waveformWorker.getQueue().clear();
+        waveformJobs.clear();
+        waveformCache.clear();
         voiceCache.clear();
+        cachedVoiceBytes = 0;
         pendingRequests.clear();
         lastError = "";
     }
@@ -324,7 +668,7 @@ public final class VoiceAudioEngine {
                 if (!(mixer == null ? AudioSystem.isLineSupported(info) : mixer.isLineSupported(info))) continue;
                 line = (DataLine) (mixer == null ? AudioSystem.getLine(info) : mixer.getLine(info));
                 if (input) ((TargetDataLine) line).open(format(rate));
-                else ((SourceDataLine) line).open(format(rate));
+                else ((SourceDataLine) line).open(format(rate), rate * 2 * 60 / 1000);
                 return line;
             } catch (Exception e) {
                 last = e;
@@ -370,6 +714,7 @@ public final class VoiceAudioEngine {
     public String selectedOutputDevice() { return selectedOutputDevice; }
     public int selectedInputSampleRate() { return inputSampleRate; }
     public int selectedOutputSampleRate() { return outputSampleRate; }
+    public int outputVolume() { return outputVolume; }
     public int actualInputSampleRate() { return actualInputSampleRate; }
     public int actualOutputSampleRate() { return actualOutputSampleRate; }
     public String selectedTheme() { return selectedTheme; }
@@ -380,6 +725,13 @@ public final class VoiceAudioEngine {
     private static int validRate(int rate) { return rate == 0 || SAMPLE_RATES.contains(rate) ? rate : 48_000; }
     public void setInputSampleRate(int rate) { inputSampleRate = validRate(rate); saveDevicePrefs(); }
     public void setOutputSampleRate(int rate) { outputSampleRate = validRate(rate); saveDevicePrefs(); }
+    public void setOutputVolume(int percent) {
+        previewOutputVolume(percent);
+        saveDevicePrefs();
+    }
+    public void previewOutputVolume(int percent) {
+        outputVolume = VoicePlaybackPcm.clampVolume(percent);
+    }
     public void setMessengerBackgroundTransparency(int percent) {
         messengerBackgroundTransparency = Math.max(0, Math.min(100, percent)); saveDevicePrefs();
     }
@@ -409,6 +761,7 @@ public final class VoiceAudioEngine {
             selectedOutputDevice = props.getProperty("output", "");
             inputSampleRate = validRate(intPref(props, "inputSampleRate", 48_000));
             outputSampleRate = validRate(intPref(props, "outputSampleRate", 48_000));
+            outputVolume = VoicePlaybackPcm.clampVolume(intPref(props, "outputVolume", 100));
             String language = props.getProperty("language", "auto");
             selectedLanguage = List.of("auto", "ru", "en").contains(language) ? language : "auto";
             String storedTheme = props.getProperty("theme", "DARK");
@@ -435,6 +788,7 @@ public final class VoiceAudioEngine {
             props.setProperty("output", selectedOutputDevice);
             props.setProperty("inputSampleRate", Integer.toString(inputSampleRate));
             props.setProperty("outputSampleRate", Integer.toString(outputSampleRate));
+            props.setProperty("outputVolume", Integer.toString(outputVolume));
             props.setProperty("theme", selectedTheme);
             props.setProperty("language", selectedLanguage);
             props.setProperty("themeSchema", "2");
