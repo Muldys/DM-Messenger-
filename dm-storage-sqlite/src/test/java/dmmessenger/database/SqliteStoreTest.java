@@ -3,7 +3,9 @@ package dmmessenger.database;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 
@@ -21,7 +23,7 @@ class SqliteStoreTest {
     @Test void migratesAndLoadsActualJniEngine() {
         try (var store = open()) {
             assertEquals("3.54.1", store.engineVersion());
-            assertEquals(8, store.submit(c -> {
+            assertEquals(9, store.submit(c -> {
                 try (var s = c.createStatement(); var r = s.executeQuery("SELECT COUNT(*) FROM schema_migrations")) {
                     r.next(); return r.getInt(1);
                 }
@@ -114,10 +116,141 @@ class SqliteStoreTest {
             assertEquals("OPEN", summary.status());
             assertEquals("minecraft:overworld", summary.dimensionId());
             assertEquals(12.5, summary.x());
+            assertNull(summary.targetUuid());
+            assertNull(summary.targetName());
 
             assertTrue(store.updateReportStatus(id, author, "muldys", "IN_PROGRESS").join());
             var updated = store.listReports(null, 10).join();
             assertEquals("IN_PROGRESS", updated.getFirst().status());
+        }
+    }
+
+    @Test void playerReportStoresTargetAndCurrentModerationCycleAcrossReopen() {
+        UUID author = UUID.randomUUID();
+        UUID target = UUID.randomUUID();
+        UUID assigned = UUID.randomUUID();
+        UUID resolved = UUID.randomUUID();
+        long id;
+        try (var store = open()) {
+            id = store.createReport(author, "Author", "Spam", "minecraft:overworld", 0, 64, 0,
+                    target, "TargetPlayer").join();
+            assertTrue(store.updateReportStatus(id, assigned, "AssignedMod", "IN_PROGRESS").join());
+            assertTrue(store.updateReportStatus(id, resolved, "ResolvedMod", "RESOLVED").join());
+            assertTrue(store.updateReportStatus(id, assigned, "AssignedMod", "RESOLVED").join());
+        }
+        try (var store = open()) {
+            var report = store.getReport(id).join();
+            assertEquals(report, store.listReports(author, 1).join().getFirst());
+            assertEquals(target.toString(), report.targetUuid());
+            assertEquals("TargetPlayer", report.targetName());
+            assertEquals(assigned.toString(), report.assignedModeratorUuid());
+            assertEquals("AssignedMod", report.assignedModeratorName());
+            assertEquals(resolved.toString(), report.resolvedModeratorUuid());
+            assertEquals("ResolvedMod", report.resolvedModeratorName());
+
+            assertTrue(store.updateReportStatus(id, resolved, "ResolvedMod", "IN_PROGRESS").join());
+            var reassigned = store.getReport(id).join();
+            assertEquals(resolved.toString(), reassigned.assignedModeratorUuid());
+            assertEquals("ResolvedMod", reassigned.assignedModeratorName());
+            assertNull(reassigned.resolvedModeratorUuid());
+            assertNull(reassigned.resolvedModeratorName());
+
+            assertTrue(store.updateReportStatus(id, assigned, "AssignedMod", "RESOLVED").join());
+            assertTrue(store.updateReportStatus(id, assigned, "AssignedMod", "OPEN").join());
+            var reopened = store.getReport(id).join();
+            assertNull(reopened.assignedModeratorUuid());
+            assertNull(reopened.assignedModeratorName());
+            assertNull(reopened.resolvedModeratorUuid());
+            assertNull(reopened.resolvedModeratorName());
+
+            assertTrue(store.updateReportStatus(id, resolved, "ResolvedMod", "RESOLVED").join());
+            var resolvedDirectly = store.getReport(id).join();
+            assertNull(resolvedDirectly.assignedModeratorUuid());
+            assertNull(resolvedDirectly.assignedModeratorName());
+            assertEquals(resolved.toString(), resolvedDirectly.resolvedModeratorUuid());
+            assertEquals("ResolvedMod", resolvedDirectly.resolvedModeratorName());
+        }
+    }
+
+    @Test void onlyTheFirstModeratorClaimsAnOpenReport() {
+        UUID author = UUID.randomUUID();
+        UUID firstMod = UUID.randomUUID();
+        UUID secondMod = UUID.randomUUID();
+        try (var store = open()) {
+            long id = store.createReport(author, "Author", "Spam", "minecraft:overworld", 0, 64, 0).join();
+            var claim = store.updateReportStatus(id, firstMod, "FirstMod", "IN_PROGRESS", "OPEN");
+            var staleClaim = store.updateReportStatus(id, secondMod, "SecondMod", "IN_PROGRESS", "OPEN");
+            assertTrue(claim.join());
+            assertFalse(staleClaim.join());
+            assertTrue(store.updateReportStatus(id, secondMod, "SecondMod", "IN_PROGRESS").join());
+
+            var report = store.getReport(id).join();
+            assertEquals("IN_PROGRESS", report.status());
+            assertEquals(firstMod.toString(), report.assignedModeratorUuid());
+            assertEquals("FirstMod", report.assignedModeratorName());
+            assertEquals(2, store.submit(connection -> {
+                try (var statement = connection.createStatement();
+                     var history = statement.executeQuery("SELECT COUNT(*) FROM report_status_history")) {
+                    history.next();
+                    return history.getInt(1);
+                }
+            }).join());
+        }
+    }
+
+    @Test void migratesExistingReportsUsingOnlyTheLatestModerationCycle() throws Exception {
+        try (var store = open()) {
+            assertEquals("3.54.1", store.engineVersion());
+        }
+        Path legacy = directory.resolve("legacy.db");
+        try (var files = Files.list(directory)) {
+            Path backup = files.filter(path -> path.getFileName().toString().startsWith("dmmessenger.db.before-v009-"))
+                    .findFirst().orElseThrow();
+            Files.copy(backup, legacy);
+        }
+        UUID author = UUID.randomUUID();
+        UUID oldAssignee = UUID.randomUUID();
+        UUID newAssignee = UUID.randomUUID();
+        UUID resolver = UUID.randomUUID();
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + legacy);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    INSERT INTO reports(id, author_uuid, author_name, body, created_at, dimension_id,
+                        x, y, z, status, updated_at)
+                    VALUES (1, '%1$s', 'Author', 'Original report', 1, 'minecraft:the_nether', 5, 64, -1, 'RESOLVED', 1),
+                        (2, '%1$s', 'Author', 'Reopened report', 1, 'minecraft:overworld', 0, 64, 0, 'RESOLVED', 1)
+                    """.formatted(author));
+            statement.executeUpdate("""
+                    INSERT INTO report_status_history(report_id, actor_uuid, actor_name, from_status, to_status, changed_at)
+                    VALUES (1, '%1$s', 'Author', NULL, 'OPEN', 1),
+                        (1, '%2$s', 'OldAssignee', 'OPEN', 'IN_PROGRESS', 1),
+                        (1, '%3$s', 'NewAssignee', 'IN_PROGRESS', 'IN_PROGRESS', 1),
+                        (1, '%4$s', 'Resolver', 'IN_PROGRESS', 'RESOLVED', 1),
+                        (2, '%1$s', 'Author', NULL, 'OPEN', 1),
+                        (2, '%2$s', 'OldAssignee', 'OPEN', 'IN_PROGRESS', 1),
+                        (2, '%2$s', 'OldAssignee', 'IN_PROGRESS', 'RESOLVED', 1),
+                        (2, '%4$s', 'Resolver', 'RESOLVED', 'OPEN', 1),
+                        (2, '%4$s', 'Resolver', 'OPEN', 'RESOLVED', 1)
+                    """.formatted(author, oldAssignee, newAssignee, resolver));
+        }
+        try (var store = new SqliteStore(legacy, 5000, 64)) {
+            store.initialize().join();
+            var report = store.getReport(1).join();
+            assertEquals("Original report", report.body());
+            assertEquals("minecraft:the_nether", report.dimensionId());
+            assertEquals(5, report.x());
+            assertNull(report.targetUuid());
+            assertNull(report.targetName());
+            assertEquals(newAssignee.toString(), report.assignedModeratorUuid());
+            assertEquals("NewAssignee", report.assignedModeratorName());
+            assertEquals(resolver.toString(), report.resolvedModeratorUuid());
+            assertEquals("Resolver", report.resolvedModeratorName());
+
+            var reopened = store.getReport(2).join();
+            assertNull(reopened.assignedModeratorUuid());
+            assertNull(reopened.assignedModeratorName());
+            assertEquals(resolver.toString(), reopened.resolvedModeratorUuid());
+            assertEquals("Resolver", reopened.resolvedModeratorName());
         }
     }
 

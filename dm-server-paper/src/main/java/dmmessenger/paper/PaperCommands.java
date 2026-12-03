@@ -75,7 +75,7 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
                 case "chatmode" -> List.of("local", "global");
                 case "groups" -> List.of("list", "search", "create", "join", "leave", "details", "rename", "color", "voice", "password", "promote", "demote", "kick", "transfer", "delete", "chat", "adminjoin", "admindelete");
                 case "reports" -> List.of("list", "status", "teleport");
-                case "msg", "ignore", "messenger", "mute", "unmute" -> Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
+                case "msg", "ignore", "messenger", "mute", "unmute", "report" -> Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();
                 default -> List.of();
             };
         } else if (name.equals("dmmessenger") && args.length == 2 && args[0].equalsIgnoreCase("config-language")) values = List.of("ru", "en", "auto");

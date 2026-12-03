@@ -300,7 +300,7 @@ class GroupStoreTest {
                     statement.execute("ALTER TABLE chat_groups DROP COLUMN display_name");
                     statement.execute("ALTER TABLE chat_groups DROP COLUMN chat_color");
                     statement.execute("ALTER TABLE chat_group_members DROP COLUMN moderator");
-                    statement.execute("DELETE FROM schema_migrations WHERE version>=7");
+                    statement.execute("DELETE FROM schema_migrations WHERE version IN (7, 8)");
                 }
                 return null;
             }).join();
