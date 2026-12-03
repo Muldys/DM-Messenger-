@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 /**
  * C2S payload requesting on-demand download of a voice message by its database ID.
@@ -13,10 +14,17 @@ import dmmessenger.DMMessenger;
 public record VoiceRequestPayload(long voiceId) implements CustomPayload {
     public static final Id<VoiceRequestPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "voice_request"));
 
-    public static final PacketCodec<RegistryByteBuf, VoiceRequestPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.VAR_LONG, VoiceRequestPayload::voiceId,
-            VoiceRequestPayload::new
+    public static final PacketCodec<RegistryByteBuf, VoiceRequestPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.VOICE_REQUEST, VoiceRequestPayload::toProtocol, VoiceRequestPayload::fromProtocol
     );
+
+    private Messages.VoiceRequest toProtocol() {
+        return new Messages.VoiceRequest(voiceId);
+    }
+
+    private static VoiceRequestPayload fromProtocol(Messages.VoiceRequest value) {
+        return new VoiceRequestPayload(value.voiceId());
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {

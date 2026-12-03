@@ -1,0 +1,71 @@
+package dmmessenger.network;
+
+import dmmessenger.protocol.WireBuffer;
+import dmmessenger.protocol.WireCodec;
+import dmmessenger.protocol.WireDecodeException;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
+import net.minecraft.network.RegistryByteBuf;
+import net.minecraft.network.codec.PacketCodec;
+
+import java.util.function.Function;
+
+final class FabricPayloadCodec {
+    private FabricPayloadCodec() { }
+
+    static <P, M> PacketCodec<RegistryByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
+                                                       Function<M, P> fromProtocol) {
+        return PacketCodec.ofStatic((buffer, payload) -> {
+            try {
+                codec.encode(new FabricBuffer(buffer), toProtocol.apply(payload));
+            } catch (IllegalArgumentException exception) {
+                throw new EncoderException(exception.getMessage(), exception);
+            }
+        }, buffer -> {
+            try {
+                return fromProtocol.apply(codec.decode(new FabricBuffer(buffer)));
+            } catch (WireDecodeException exception) {
+                throw new DecoderException(exception.getMessage(), exception);
+            }
+        });
+    }
+
+    static <T> WireCodec<T> platformCodec(PacketCodec<? super RegistryByteBuf, T> codec) {
+        // The text codec runs during bind(), with its original registry-aware buffer.
+        return WireCodec.of((buffer, text) -> codec.encode(((FabricBuffer) buffer).delegate, text),
+                buffer -> codec.decode(((FabricBuffer) buffer).delegate));
+    }
+
+    private static final class FabricBuffer extends WireBuffer {
+        private final RegistryByteBuf delegate;
+
+        private FabricBuffer(RegistryByteBuf delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public int readableBytes() {
+            return delegate.readableBytes();
+        }
+
+        @Override
+        protected int readUnsignedByte() {
+            return delegate.readUnsignedByte();
+        }
+
+        @Override
+        protected void readBytes(byte[] bytes) {
+            delegate.readBytes(bytes);
+        }
+
+        @Override
+        protected void writeByte(int value) {
+            delegate.writeByte(value);
+        }
+
+        @Override
+        protected void writeBytes(byte[] bytes) {
+            delegate.writeBytes(bytes);
+        }
+    }
+}

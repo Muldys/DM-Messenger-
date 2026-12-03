@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 import java.util.List;
 
@@ -24,34 +25,37 @@ public record GroupDetailsPayload(
 ) implements CustomPayload {
     public static final Id<GroupDetailsPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "group_details"));
 
+    public static final PacketCodec<RegistryByteBuf, GroupDetailsPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.GROUP_DETAILS, GroupDetailsPayload::toProtocol, GroupDetailsPayload::fromProtocol
+    );
+
     public record MemberEntry(String uuid, String name, boolean moderator) {
-        public MemberEntry(String uuid, String name) { this(uuid, name, false); }
-        public static final PacketCodec<RegistryByteBuf, MemberEntry> CODEC = PacketCodec.tuple(
-                PacketCodecs.STRING, MemberEntry::uuid,
-                PacketCodecs.STRING, MemberEntry::name,
-                PacketCodecs.BOOL, MemberEntry::moderator,
-                MemberEntry::new
+        public MemberEntry(String uuid, String name) {
+            this(uuid, name, false);
+        }
+
+        public static final PacketCodec<RegistryByteBuf, MemberEntry> CODEC = FabricPayloadCodec.bind(
+                V4Codecs.MEMBER_ENTRY, MemberEntry::toProtocol, MemberEntry::fromProtocol
         );
+
+        Messages.MemberEntry toProtocol() {
+            return new Messages.MemberEntry(uuid, name, moderator);
+        }
+
+        static MemberEntry fromProtocol(Messages.MemberEntry value) {
+            return new MemberEntry(value.uuid(), value.name(), value.moderator());
+        }
     }
 
-    public static final PacketCodec<RegistryByteBuf, GroupDetailsPayload> CODEC =
-            PacketCodec.ofStatic(GroupDetailsPayload::write, GroupDetailsPayload::read);
-
-    private static void write(RegistryByteBuf buf, GroupDetailsPayload value) {
-        buf.writeVarLong(value.groupId());
-        buf.writeString(value.name());
-        buf.writeString(value.ownerUuid());
-        buf.writeString(value.ownerName());
-        buf.writeBoolean(value.hasPassword());
-        buf.writeBoolean(value.voiceEnabled());
-        buf.writeInt(value.chatColor());
-        MemberEntry.CODEC.collect(PacketCodecs.toList()).encode(buf, value.members());
+    private Messages.GroupDetails toProtocol() {
+        return new Messages.GroupDetails(groupId, name, ownerUuid, ownerName, hasPassword, voiceEnabled, chatColor,
+                members.stream().map(MemberEntry::toProtocol).toList());
     }
 
-    private static GroupDetailsPayload read(RegistryByteBuf buf) {
-        return new GroupDetailsPayload(buf.readVarLong(), buf.readString(), buf.readString(),
-                buf.readString(), buf.readBoolean(), buf.readBoolean(), buf.readInt(),
-                MemberEntry.CODEC.collect(PacketCodecs.toList()).decode(buf));
+    private static GroupDetailsPayload fromProtocol(Messages.GroupDetails value) {
+        return new GroupDetailsPayload(value.groupId(), value.name(), value.ownerUuid(), value.ownerName(),
+                value.hasPassword(), value.voiceEnabled(), value.chatColor(),
+                value.members().stream().map(MemberEntry::fromProtocol).toList());
     }
 
     @Override

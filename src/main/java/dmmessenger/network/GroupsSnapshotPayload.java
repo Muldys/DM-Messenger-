@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 import java.util.List;
 
@@ -22,6 +23,10 @@ public record GroupsSnapshotPayload(
 ) implements CustomPayload {
     public static final Id<GroupsSnapshotPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "groups_snapshot"));
 
+    public static final PacketCodec<RegistryByteBuf, GroupsSnapshotPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.GROUPS_SNAPSHOT, GroupsSnapshotPayload::toProtocol, GroupsSnapshotPayload::fromProtocol
+    );
+
     public record GroupEntry(
             long id,
             String name,
@@ -32,41 +37,32 @@ public record GroupsSnapshotPayload(
             boolean isMember,
             int chatColor
     ) {
-        public static final PacketCodec<RegistryByteBuf, GroupEntry> CODEC =
-                PacketCodec.ofStatic(GroupEntry::write, GroupEntry::read);
+        public static final PacketCodec<RegistryByteBuf, GroupEntry> CODEC = FabricPayloadCodec.bind(
+                V4Codecs.GROUP_ENTRY, GroupEntry::toProtocol, GroupEntry::fromProtocol
+        );
 
-        private static void write(RegistryByteBuf buf, GroupEntry e) {
-            buf.writeVarLong(e.id());
-            buf.writeString(e.name());
-            buf.writeString(e.ownerUuid());
-            buf.writeString(e.ownerName());
-            buf.writeBoolean(e.hasPassword());
-            buf.writeVarInt(e.memberCount());
-            buf.writeBoolean(e.isMember());
-            buf.writeInt(e.chatColor());
+        Messages.GroupEntry toProtocol() {
+            return new Messages.GroupEntry(id, name, ownerUuid, ownerName, hasPassword, memberCount, isMember,
+                    chatColor);
         }
 
-        private static GroupEntry read(RegistryByteBuf buf) {
-            return new GroupEntry(
-                    buf.readVarLong(),
-                    buf.readString(),
-                    buf.readString(),
-                    buf.readString(),
-                    buf.readBoolean(),
-                    buf.readVarInt(),
-                    buf.readBoolean(), buf.readInt());
+        static GroupEntry fromProtocol(Messages.GroupEntry value) {
+            return new GroupEntry(value.id(), value.name(), value.ownerUuid(), value.ownerName(), value.hasPassword(),
+                    value.memberCount(), value.isMember(), value.chatColor());
         }
     }
 
-    public static final PacketCodec<RegistryByteBuf, GroupsSnapshotPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.VAR_INT, GroupsSnapshotPayload::maxGroups,
-            GroupEntry.CODEC.collect(PacketCodecs.toList()), GroupsSnapshotPayload::myGroups,
-            GroupEntry.CODEC.collect(PacketCodecs.toList()), GroupsSnapshotPayload::searchResults,
-            PacketCodecs.STRING, GroupsSnapshotPayload::statusMessage,
-            PacketCodecs.BOOL, GroupsSnapshotPayload::isError,
-            PacketCodecs.BOOL, GroupsSnapshotPayload::canAdminDelete,
-            GroupsSnapshotPayload::new
-    );
+    private Messages.GroupsSnapshot toProtocol() {
+        return new Messages.GroupsSnapshot(maxGroups, myGroups.stream().map(GroupEntry::toProtocol).toList(),
+                searchResults.stream().map(GroupEntry::toProtocol).toList(), statusMessage, isError, canAdminDelete);
+    }
+
+    private static GroupsSnapshotPayload fromProtocol(Messages.GroupsSnapshot value) {
+        return new GroupsSnapshotPayload(value.maxGroups(),
+                value.myGroups().stream().map(GroupEntry::fromProtocol).toList(),
+                value.searchResults().stream().map(GroupEntry::fromProtocol).toList(), value.statusMessage(),
+                value.isError(), value.canAdminDelete());
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {
