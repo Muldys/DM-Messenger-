@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 /**
  * C2S payload for all group management actions triggered from the client UI.
@@ -13,13 +14,17 @@ import dmmessenger.DMMessenger;
 public record GroupActionPayload(String action, long groupId, String arg1, String arg2) implements CustomPayload {
     public static final Id<GroupActionPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "group_action"));
 
-    public static final PacketCodec<RegistryByteBuf, GroupActionPayload> CODEC = PacketCodec.tuple(
-            dmmessenger.security.InputRules.string(32), GroupActionPayload::action,
-            PacketCodecs.VAR_LONG, GroupActionPayload::groupId,
-            dmmessenger.security.InputRules.string(512), GroupActionPayload::arg1,
-            dmmessenger.security.InputRules.string(128), GroupActionPayload::arg2,
-            GroupActionPayload::new
+    public static final PacketCodec<RegistryByteBuf, GroupActionPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.GROUP_ACTION, GroupActionPayload::toProtocol, GroupActionPayload::fromProtocol
     );
+
+    private Messages.GroupAction toProtocol() {
+        return new Messages.GroupAction(action, groupId, arg1, arg2);
+    }
+
+    private static GroupActionPayload fromProtocol(Messages.GroupAction value) {
+        return new GroupActionPayload(value.action(), value.groupId(), value.arg1(), value.arg2());
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {

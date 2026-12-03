@@ -4,11 +4,9 @@ import dmmessenger.format.ChatFormatter;
 import net.minecraft.text.Style;
 import net.minecraft.text.Text;
 
-import java.util.Locale;
-
 public final class GroupAppearance {
-    public static final int DEFAULT_COLOR = 0x55FFFF;
-    public static final int MAX_RAW_NAME_LENGTH = 512;
+    public static final int DEFAULT_COLOR = GroupNames.DEFAULT_COLOR;
+    public static final int MAX_RAW_NAME_LENGTH = GroupNames.MAX_RAW_NAME_LENGTH;
 
     private GroupAppearance() {
     }
@@ -18,19 +16,18 @@ public final class GroupAppearance {
     }
 
     public static String plainName(String name) {
-        return ChatFormatter.parseDecoratedName(name).getString();
+        return GroupNames.plainName(name);
     }
 
     public static int visibleNameLength(String name) {
-        String plain = plainName(name);
-        return plain.codePointCount(0, plain.length());
+        return GroupNames.visibleNameLength(name);
     }
 
     public static Integer parseColor(String hex) {
-        return ChatFormatter.parseRgb(hex);
+        return GroupNames.parseColor(hex);
     }
 
     public static String colorHex(int color) {
-        return String.format(Locale.ROOT, "#%06X", color & 0xFFFFFF);
+        return GroupNames.colorHex(color);
     }
 }

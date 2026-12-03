@@ -33,6 +33,10 @@ loom {
 }
 
 dependencies {
+    implementation include(project(':dm-core'))
+    implementation include(project(':dm-storage-sqlite'))
+    implementation include(project(':dm-protocol'))
+    implementation include(project(':dm-audio'))
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
@@ -43,6 +47,7 @@ dependencies {
     implementation include('io.github.jaredmdobson:concentus:1.0.2')
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -66,6 +71,28 @@ sourceSets.test {
 test {
     useJUnitPlatform()
     dependsOn tasks.named('clientClasses')
+}
+
+// Root verification covers the platform adapter and every independent module.
+tasks.named('check') {
+    dependsOn subprojects.collect { it.path + ':check' }
+    dependsOn 'checkModuleBoundaries'
+}
+
+tasks.register('checkModuleBoundaries') {
+    group = 'verification'
+    description = 'Rejects platform dependencies in shared module sources.'
+    def sharedSources = files(subprojects.collect {
+        it.fileTree('src/main/java') { include '**/*.java' }
+    })
+    inputs.files(sharedSources)
+    doLast {
+        def forbidden = ~/\b(?:net\.minecraft|net\.fabricmc|net\.minecraftforge|net\.neoforged|org\.bukkit|io\.papermc)\./
+        def invalid = sharedSources.findAll { it.getText('UTF-8') =~ forbidden }
+        if (!invalid.empty) {
+            throw new GradleException('Platform references in shared modules: ' + invalid.join(', '))
+        }
+    }
 }
 tasks.named('wrapper') {
     gradleVersion = '8.12'

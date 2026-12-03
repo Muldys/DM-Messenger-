@@ -187,11 +187,15 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
             var player = context.player();
             if (!runtime.acceptHandshake(player.getUuid())) return;
             runtime.unregisterClient(player.getUuid());
-            if (payload.protocol() != HelloPayload.PROTOCOL || payload.capabilities() < 0) return;
+            var negotiated = dmmessenger.protocol.ProtocolVersion.negotiate(payload.message());
+            if (negotiated.isEmpty()) {
+                player.sendMessage(net.minecraft.text.Text.translatableWithFallback(
+                        "dmmessenger.protocol.incompatible", "[DM] Версии DM Messenger несовместимы. Обновите клиент или пользуйтесь обычным чатом."), false);
+                return;
+            }
             if (!ServerPlayNetworking.canSend(player, WelcomePayload.ID)) return;
-            int negotiated = payload.capabilities() & HelloPayload.SUPPORTED_CAPABILITIES;
-            runtime.registerClient(player.getUuid(), negotiated);
-            ServerPlayNetworking.send(player, new WelcomePayload(HelloPayload.PROTOCOL, negotiated));
+            runtime.registerClient(player.getUuid(), negotiated.get().capabilities());
+            ServerPlayNetworking.send(player, new WelcomePayload(negotiated.get().protocol(), negotiated.get().capabilities()));
             runtime.syncTabs(player);
         });
         ServerPlayNetworking.registerGlobalReceiver(TabChatSendPayload.ID, (payload, context) -> {
@@ -220,6 +224,6 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             if (runtime != null) runtime.unregisterClient(handler.player.getUuid());
         });
-        DMMessenger.LOGGER.info("DM Messenger: зарегистрирован фундамент этапа 1; механики чатов пока не активированы");
+        DMMessenger.LOGGER.info("DM Messenger: адаптер Fabric зарегистрирован; протокол {}", HelloPayload.PROTOCOL);
     }
 }

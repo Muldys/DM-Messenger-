@@ -27,11 +27,8 @@ public final class PermissionService {
         if (node == null || node.isBlank()) return true;
         var data = luckPerms.getPlayerAdapter(ServerPlayerEntity.class).getPermissionData(player);
         Tristate result = data.checkPermission(node);
-        return switch (result) {
-            case TRUE -> true;
-            case FALSE -> false;
-            case UNDEFINED -> config.get().permissionDefaults().getOrDefault(node, false);
-        };
+        Boolean explicit = result == Tristate.UNDEFINED ? null : result == Tristate.TRUE;
+        return PermissionPolicy.allowed(node, explicit, config.get().permissionDefaults());
     }
 
     public String prefix(ServerPlayerEntity player) {
