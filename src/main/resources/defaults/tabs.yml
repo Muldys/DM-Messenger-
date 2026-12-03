@@ -1,21 +1,21 @@
 # ==============================================================================
-# DM Messenger — Вкладки чата (config/dmmessenger/tabs.yml)
-# Отображаются над полем ввода чата у игроков с клиентским модом DM Messenger.
-# Вкладки пользовательских групп добавляются автоматически после системных.
+# DM Messenger — Chat tabs (config/dmmessenger/tabs.yml)
+# Shown above the chat input for players with the DM Messenger client mod.
+# Player group tabs are added automatically after the system tabs.
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-tabs:
-  general:
-    display_name: Общий
-    permission: dmmessenger.general
-    default_channel: local
-    unread_counter: true
-    channels: [local, global, private, system]
+tabs:  # Configured chat tabs; group tabs are appended automatically.
+  general:  # Configured chat tabs; group tabs are appended automatically.
+    display_name: Общий  # Configured tab title; client localization can replace built-in titles.
+    permission: dmmessenger.general  # LuckPerms node required to show this tab.
+    default_channel: local  # Channel used for default sending; must be included in channels.
+    unread_counter: true  # Show an unread-message counter on this tab.
+    channels: [local, global, private, system]  # Channel IDs grouped into this tab; IDs must exist in channels.yml.
 
-  admin:
-    display_name: Админский
-    permission: dmmessenger.admin
-    default_channel: admin
-    unread_counter: true
-    channels: [admin, admin_system]
+  admin:  # Configured chat tabs; group tabs are appended automatically.
+    display_name: Админский  # Configured tab title; client localization can replace built-in titles.
+    permission: dmmessenger.admin  # LuckPerms node required to show this tab.
+    default_channel: admin  # Channel used for default sending; must be included in channels.
+    unread_counter: true  # Show an unread-message counter on this tab.
+    channels: [admin, admin_system]  # Channel IDs grouped into this tab; IDs must exist in channels.yml.

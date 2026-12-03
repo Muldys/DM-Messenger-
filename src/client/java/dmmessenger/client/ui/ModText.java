@@ -69,6 +69,8 @@ public final class ModText {
         MutableText localized;
         if (message.getContent() instanceof TranslatableTextContent content) {
             String notice = switch (content.getKey()) {
+                case "dmmessenger.security.throttled" -> english
+                        ? "[DM] Too many requests. Please try again later." : "[DM] Слишком много запросов. Повторите позже.";
                 case "dmmessenger.voice.disabled_group" -> english
                         ? "[DM] Voice messages are disabled in this group." : "[DM] В этой группе голосовые сообщения отключены.";
                 case "dmmessenger.voice.disabled_groups" -> english

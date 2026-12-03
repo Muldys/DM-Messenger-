@@ -15,7 +15,7 @@ public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioDa
     public static final Id<VoiceSendPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "voice_send"));
 
     public static final PacketCodec<RegistryByteBuf, VoiceSendPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.STRING, VoiceSendPayload::targetUuid,
+            dmmessenger.security.InputRules.string(64), VoiceSendPayload::targetUuid,
             PacketCodecs.VAR_INT, VoiceSendPayload::durationMs,
             PacketCodecs.byteArray(MAX_BYTES), VoiceSendPayload::audioData,
             VoiceSendPayload::new

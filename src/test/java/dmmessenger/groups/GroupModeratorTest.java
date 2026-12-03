@@ -34,8 +34,7 @@ class GroupModeratorTest {
 
     @Test
     void moderatorManagesAppearanceAndOnlyKicksOrdinaryMembers() {
-        try (var db = open()) {
-            var groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             long id = create(groups);
             assertTrue(groups.renameGroup(id, mod, "<bold>Renamed</bold>").join().ok());
             assertTrue(groups.setChatColor(id, mod, "#680CC3").join().ok());
@@ -49,8 +48,7 @@ class GroupModeratorTest {
 
     @Test
     void onlyOwnerControlsRolesAndOtherSensitiveSettings() {
-        try (var db = open()) {
-            var groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             long id = create(groups);
             assertFalse(groups.setModerator(id, mod, member, true).join().ok());
             assertFalse(groups.setModerator(id, member, member, true).join().ok());
@@ -71,9 +69,10 @@ class GroupModeratorTest {
     @Test
     void roleSurvivesRestartButNotLeavingAndRejoining() {
         long id;
-        try (var db = open()) { id = create(new GroupStore(db)); }
-        try (var db = open()) {
-            var groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
+            id = create(groups);
+        }
+        try (var db = open(); var groups = new GroupStore(db)) {
             assertTrue(groups.getGroupDetails(id).join().canManage(mod));
             assertTrue(groups.leaveGroup(id, mod).join().ok());
             assertTrue(groups.joinGroup(id, mod, "Moderator", "").join().ok());
@@ -83,8 +82,7 @@ class GroupModeratorTest {
 
     @Test
     void administratorCanEnterPrivateGroupsPastLimitAndDeleteThem() {
-        try (var db = open()) {
-            var groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             UUID admin = UUID.randomUUID();
             for (int i = 0; i < GroupStore.MAX_GROUPS_PER_PLAYER; i++) {
                 assertTrue(groups.createGroup(admin, "Admin", "Own" + i, "").join().ok());
@@ -104,8 +102,7 @@ class GroupModeratorTest {
     @Test
     void migrationKeepsAppearanceAndMembershipWithoutGrantingRoles() {
         long id;
-        try (var db = open()) {
-            var groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             id = create(groups);
             groups.setChatColor(id, owner, "#680CC3").join();
             db.submit(c -> {
@@ -116,8 +113,8 @@ class GroupModeratorTest {
                 return null;
             }).join();
         }
-        try (var db = open()) {
-            var details = new GroupStore(db).getGroupDetails(id).join();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            var details = groups.getGroupDetails(id).join();
             assertEquals(4, details.members().size());
             assertEquals(0x680CC3, details.chatColor());
             assertTrue(details.canManage(owner));

@@ -1,34 +1,38 @@
 # ==============================================================================
-# DM Messenger — Основные настройки мода (config/dmmessenger/config.yml)
-# Перезагрузка без рестарта: /dmmessenger reload
+# DM Messenger — Main mod settings (config/dmmessenger/config.yml)
+# Reload without restarting: /dmmessenger reload
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-# Часовой пояс для отображения дат в репортах и логах (формат IANA, напр. Europe/Moscow).
-timezone: Europe/Moscow
+# Language of generated configuration comments: ru, en, or auto (Java locale).
+# JVM property -Ddmmessenger.configLanguage is used only before this setting exists.
+config_language: en  # Comment language: ru, en or auto; apply with reload.
 
-# ------------------------------------------------------------------------------
-# База данных SQLite
-# ВНИМАНИЕ: изменение параметров database требует полного перезапуска сервера.
-# ------------------------------------------------------------------------------
-database:
-  # Путь к файлу БД относительно папки config/dmmessenger/
-  file: data/dmmessenger.db
-  # Время ожидания блокировки SQLite в миллисекундах (100..60000)
-  busy_timeout_ms: 5000
-  # Размер очереди фоновой записи (16..65536)
-  queue_capacity: 1024
+# Time zone for dates in reports and logs (IANA format, e.g. Europe/Moscow).
+timezone: Europe/Moscow  # Validated IANA time zone; current date displays use the Java time zone.
 
 # ------------------------------------------------------------------------------
-# Пользовательские группы (/groups и кнопка «Группы» над чатом)
+# SQLite database
+# WARNING: changing database settings requires a full server restart.
 # ------------------------------------------------------------------------------
-groups:
-  # Максимум групп, в которых может состоять один игрок (1..20)
-  max_per_player: 5
-  # Максимальная длина названия группы в символах (4..32)
-  max_name_length: 16
-  # Формат сообщений в групповом чате.
-  # Доступные плейсхолдеры: {channel} (название группы), {prefix}, {player},
+database:  # SQLite settings; changing them requires a full server restart.
+  # Database file path relative to config/dmmessenger/
+  file: data/dmmessenger.db  # SQLite file relative to config/dmmessenger/.
+  # SQLite lock timeout in milliseconds (100..60000)
+  busy_timeout_ms: 5000  # Database lock wait in milliseconds; 100..60000.
+  # Background write queue capacity (16..65536)
+  queue_capacity: 1024  # Waiting database tasks; 16..65536.
+
+# ------------------------------------------------------------------------------
+# Player groups (/groups and the groups button above chat)
+# ------------------------------------------------------------------------------
+groups:  # Group limits and shared chat message formatting.
+  # Maximum groups one player can join (1..20)
+  max_per_player: 5  # Displayed limit, 1..20; group storage currently enforces 5.
+  # Maximum group name length in characters (4..32)
+  max_name_length: 16  # Reserved setting, 4..32; current visible-name limit is 16.
+  # Group chat message format.
+  # Available placeholders: {channel} (group name), {prefix}, {player},
   # {suffix}, {message}, {world}, {time}, {uuid}
-  # Поддерживаются цвета: &a, &#RRGGBB, <gradient:#FF5555:#55FFFF>...</gradient>
-  format: "&7[&b{channel}&7] {prefix}{player}{suffix}&7 » &f{message}"
+  # Supported colors: &a, &#RRGGBB, <gradient:#FF5555:#55FFFF>...</gradient>
+  format: "&7[&b{channel}&7] {prefix}{player}{suffix}&7 » &f{message}"  # Group chat template; see placeholders above.

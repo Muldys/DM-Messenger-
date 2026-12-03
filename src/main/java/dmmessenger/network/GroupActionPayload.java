@@ -14,10 +14,10 @@ public record GroupActionPayload(String action, long groupId, String arg1, Strin
     public static final Id<GroupActionPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "group_action"));
 
     public static final PacketCodec<RegistryByteBuf, GroupActionPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.STRING, GroupActionPayload::action,
+            dmmessenger.security.InputRules.string(32), GroupActionPayload::action,
             PacketCodecs.VAR_LONG, GroupActionPayload::groupId,
-            PacketCodecs.STRING, GroupActionPayload::arg1,
-            PacketCodecs.STRING, GroupActionPayload::arg2,
+            dmmessenger.security.InputRules.string(512), GroupActionPayload::arg1,
+            dmmessenger.security.InputRules.string(128), GroupActionPayload::arg2,
             GroupActionPayload::new
     );
 

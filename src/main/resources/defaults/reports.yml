@@ -1,55 +1,55 @@
 # ==============================================================================
-# DM Messenger — Навигация сундукового GUI репортов (/reports, /myreports)
+# DM Messenger — Report chest GUI navigation (/reports, /myreports)
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-# Количество репортов на одной странице (слоты 0..44)
-page_size: 45
+# Reports per page (slots 0..44)
+page_size: 45  # Reports per page; the current schema requires exactly 45.
 
-# Слоты нижней панели управления (45..53). Позиции кнопок закреплены схемой.
-navigation:
-  previous:
-    slot: 45
-    action: previous
-    material: minecraft:arrow
-    name: Предыдущая страница
-  decoration_left:
-    slot: 46
-    action: decoration
-    material: minecraft:gray_stained_glass_pane
-    name: "&r"
-  open:
-    slot: 47
-    action: open
-    material: minecraft:yellow_wool
-    name: Открытые
-  in_progress:
-    slot: 48
-    action: in_progress
-    material: minecraft:light_blue_wool
-    name: В работе
-  refresh:
-    slot: 49
-    action: refresh
-    material: minecraft:emerald
-    name: "&a&lОбновить"
-  resolved:
-    slot: 50
-    action: resolved
-    material: minecraft:green_wool
-    name: Решённые
-  sort:
-    slot: 51
-    action: sort
-    material: minecraft:hopper
-    name: Сортировка по дате
-  decoration_right:
-    slot: 52
-    action: decoration
-    material: minecraft:gray_stained_glass_pane
-    name: "&r"
-  next:
-    slot: 53
-    action: next
-    material: minecraft:arrow
-    name: Следующая страница
+# Bottom control bar slots (45..53). Button positions are fixed by the schema.
+navigation:  # Validated navigation layout; the current GUI uses a built-in layout.
+  previous:  # Navigation entry: previous.
+    slot: 45  # Fixed schema slot; keep the supplied value.
+    action: previous  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:arrow  # Reserved item ID; the current GUI uses built-in items.
+    name: Предыдущая страница  # Reserved button title; the current GUI uses built-in titles.
+  decoration_left:  # Navigation entry: decoration_left.
+    slot: 46  # Fixed schema slot; keep the supplied value.
+    action: decoration  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:gray_stained_glass_pane  # Reserved item ID; the current GUI uses built-in items.
+    name: "&r"  # Reserved button title; the current GUI uses built-in titles.
+  open:  # Navigation entry: open.
+    slot: 47  # Fixed schema slot; keep the supplied value.
+    action: open  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:yellow_wool  # Reserved item ID; the current GUI uses built-in items.
+    name: Открытые  # Reserved button title; the current GUI uses built-in titles.
+  in_progress:  # Navigation entry: in_progress.
+    slot: 48  # Fixed schema slot; keep the supplied value.
+    action: in_progress  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:light_blue_wool  # Reserved item ID; the current GUI uses built-in items.
+    name: В работе  # Reserved button title; the current GUI uses built-in titles.
+  refresh:  # Navigation entry: refresh.
+    slot: 49  # Fixed schema slot; keep the supplied value.
+    action: refresh  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:emerald  # Reserved item ID; the current GUI uses built-in items.
+    name: "&a&lОбновить"  # Reserved button title; the current GUI uses built-in titles.
+  resolved:  # Navigation entry: resolved.
+    slot: 50  # Fixed schema slot; keep the supplied value.
+    action: resolved  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:green_wool  # Reserved item ID; the current GUI uses built-in items.
+    name: Решённые  # Reserved button title; the current GUI uses built-in titles.
+  sort:  # Navigation entry: sort.
+    slot: 51  # Fixed schema slot; keep the supplied value.
+    action: sort  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:hopper  # Reserved item ID; the current GUI uses built-in items.
+    name: Сортировка по дате  # Reserved button title; the current GUI uses built-in titles.
+  decoration_right:  # Navigation entry: decoration_right.
+    slot: 52  # Fixed schema slot; keep the supplied value.
+    action: decoration  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:gray_stained_glass_pane  # Reserved item ID; the current GUI uses built-in items.
+    name: "&r"  # Reserved button title; the current GUI uses built-in titles.
+  next:  # Navigation entry: next.
+    slot: 53  # Fixed schema slot; keep the supplied value.
+    action: next  # Fixed schema action for this slot; keep the supplied value.
+    material: minecraft:arrow  # Reserved item ID; the current GUI uses built-in items.
+    name: Следующая страница  # Reserved button title; the current GUI uses built-in titles.

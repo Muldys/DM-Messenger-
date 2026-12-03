@@ -7,7 +7,7 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         List<TabDefinition> tabs, Map<String, String> messages,
         Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons,
         int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat,
-        MessengerOptions messenger) {
+        MessengerOptions messenger, SecurityOptions security) {
     public ConfigSnapshot {
         channels = Map.copyOf(channels);
         tabs = List.copyOf(tabs);
@@ -15,6 +15,15 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         permissionDefaults = Map.copyOf(permissionDefaults);
         reportButtons = Map.copyOf(reportButtons);
         if (messenger == null) messenger = MessengerOptions.DEFAULTS;
+        if (security == null) security = SecurityOptions.DEFAULTS;
+    }
+
+    public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
+            List<TabDefinition> tabs, Map<String, String> messages, Map<String, Boolean> permissionDefaults,
+            Map<Integer, String> reportButtons, int maxGroupsPerPlayer, int maxGroupNameLength,
+            String groupChatFormat, MessengerOptions messenger) {
+        this(database, channels, tabs, messages, permissionDefaults, reportButtons, maxGroupsPerPlayer,
+                maxGroupNameLength, groupChatFormat, messenger, SecurityOptions.DEFAULTS);
     }
 
     public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,

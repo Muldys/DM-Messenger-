@@ -1,11 +1,18 @@
 package dmmessenger.groups;
 
+import dmmessenger.config.PasswordPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import dmmessenger.database.SqliteStore;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -26,9 +33,7 @@ class GroupStoreTest {
     @Test
     void enforcesNameLengthUniquenessAndFiveGroupLimit() {
         UUID owner = UUID.randomUUID();
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
-
+        try (var db = open(); var groups = new GroupStore(db)) {
             assertFalse(groups.createGroup(owner, "Owner", "", "").join().ok());
             assertFalse(groups.createGroup(owner, "Owner", "ОченьДлинноеНазвание", "").join().ok());
 
@@ -50,8 +55,7 @@ class GroupStoreTest {
         UUID member = UUID.randomUUID();
         long groupId;
 
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             var created = groups.createGroup(owner, "Owner", "SecretClub", "pass123").join();
             assertTrue(created.ok());
             groupId = created.details().id();
@@ -72,8 +76,7 @@ class GroupStoreTest {
             assertTrue(groups.setPassword(groupId, owner, "").join().ok());
         }
 
-        try (var reopened = open()) {
-            GroupStore groups = new GroupStore(reopened);
+        try (var reopened = open(); var groups = new GroupStore(reopened)) {
             var details = groups.getGroupDetails(groupId).join();
             assertNotNull(details);
             assertEquals("OpenClub", details.name());
@@ -92,11 +95,155 @@ class GroupStoreTest {
     }
 
     @Test
+    void legacyPasswordRequiresOwnerResetAndDoesNotOpenTheGroup() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            long id = groups.createGroup(owner, "Owner", "Legacy", "").join().details().id();
+            db.submit(c -> {
+                try (var update = c.prepareStatement("UPDATE chat_groups SET password_hash = ? WHERE id = ?")) {
+                    update.setString(1, PasswordHasherTest.OLD_HASH);
+                    update.setLong(2, id);
+                    update.executeUpdate();
+                }
+                return null;
+            }).join();
+
+            assertTrue(groups.getGroupDetails(id).join().hasPassword());
+            assertFalse(groups.joinGroup(id, member, "Member", "").join().ok());
+            var legacyJoin = groups.joinGroup(id, member, "Member", "pw").join();
+            assertFalse(legacyJoin.ok());
+            assertTrue(legacyJoin.message().contains("задать пароль заново"));
+            assertFalse(groups.setPassword(id, member, "new").join().ok());
+            assertTrue(groups.setPassword(id, owner, "new").join().ok());
+            assertFalse(groups.joinGroup(id, member, "Member", "pw").join().ok());
+            assertTrue(groups.joinGroup(id, member, "Member", "new").join().ok());
+        }
+    }
+
+    @Test
+    void rejectsInvalidPasswordsBeforeCreatingJoiningOrUpdatingGroups() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            long id = groups.createGroup(owner, "Owner", "Open", null).join().details().id();
+            for (String invalid : List.of("x".repeat(129), "starts\nends", "\uD800")) {
+                assertFalse(groups.createGroup(owner, "Owner", "Invalid", invalid).join().ok());
+                assertFalse(groups.joinGroup(id, member, "Member", invalid).join().ok());
+                assertFalse(groups.setPassword(id, owner, invalid).join().ok());
+            }
+            var details = groups.getGroupDetails(id).join();
+            assertFalse(details.hasPassword());
+            assertEquals(1, details.members().size());
+            assertEquals(1, groups.listPlayerGroups(owner).join().size());
+        }
+    }
+
+    @Test
+    void passwordPolicyReloadUsesNewLimitsAndKeepsExistingHashesVerifiable() {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            long id = groups.createGroup(owner, "Owner", "Locked", "pw").join().details().id();
+
+            groups.configurePasswords(new PasswordPolicy(100_000, 2, 2));
+            assertFalse(groups.createGroup(owner, "Owner", "TooLong", "abc").join().ok());
+            var rejectedJoin = groups.joinGroup(id, member, "Member", "abc").join();
+            assertFalse(rejectedJoin.ok());
+            assertTrue(rejectedJoin.message().contains("не более 2"));
+            assertFalse(groups.setPassword(id, owner, "abc").join().ok());
+            assertTrue(groups.joinGroup(id, member, "Member", "pw").join().ok());
+            assertTrue(groups.setPassword(id, owner, "ok").join().ok());
+
+            String storedHash = db.submit(c -> {
+                try (var query = c.prepareStatement("SELECT password_hash FROM chat_groups WHERE id = ?")) {
+                    query.setLong(1, id);
+                    try (var rows = query.executeQuery()) {
+                        assertTrue(rows.next());
+                        return rows.getString(1);
+                    }
+                }
+            }).join();
+            assertTrue(storedHash.startsWith("pbkdf2-sha256$v1$100000$"));
+            assertTrue(PasswordHasher.verify("ok", storedHash));
+        }
+    }
+
+    @Test
+    void rejectsJoinWhenPasswordChangesDuringVerification() throws Exception {
+        UUID owner = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        var passwords = new GroupPasswordService();
+        try (var db = open(); var groups = new GroupStore(db, passwords)) {
+            long id = groups.createGroup(owner, "Owner", "Locked", "old").join().details().id();
+            passwords.submit(() -> {
+                workerStarted.countDown();
+                try {
+                    releaseWorker.await();
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                }
+                return true;
+            });
+            try {
+                assertTrue(workerStarted.await(5, TimeUnit.SECONDS));
+                var join = groups.joinGroup(id, member, "Member", "old");
+                assertTrue(groups.setPassword(id, owner, "").get(5, TimeUnit.SECONDS).ok());
+                assertFalse(join.isDone());
+                releaseWorker.countDown();
+                assertFalse(join.get(5, TimeUnit.SECONDS).ok());
+                assertEquals(1, groups.getGroupDetails(id).join().members().size());
+            } finally {
+                releaseWorker.countDown();
+            }
+        }
+    }
+
+    @Test
+    void saturatedPasswordQueueRejectsNewWorkAndFinishesPendingRequestsOnClose() throws Exception {
+        UUID owner = UUID.randomUUID();
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        var passwords = new GroupPasswordService();
+        try (var db = open(); var groups = new GroupStore(db, passwords)) {
+            var running = passwords.submit(() -> {
+                workerStarted.countDown();
+                try {
+                    releaseWorker.await();
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                }
+                return true;
+            });
+            try {
+                assertTrue(workerStarted.await(5, TimeUnit.SECONDS));
+                var pending = new ArrayList<CompletableFuture<Optional<Boolean>>>();
+                for (int i = 0; i < PasswordPolicy.DEFAULTS.queueCapacity(); i++) {
+                    pending.add(passwords.submit(() -> true));
+                }
+                var result = groups.createGroup(owner, "Owner", "Locked", "pw").get(5, TimeUnit.SECONDS);
+                assertFalse(result.ok());
+                assertTrue(result.message().contains("занята"));
+                assertTrue(groups.listPlayerGroups(owner).get(5, TimeUnit.SECONDS).isEmpty());
+
+                groups.close();
+                assertTrue(running.get(5, TimeUnit.SECONDS).isEmpty());
+                for (var operation : pending) {
+                    assertTrue(operation.get(5, TimeUnit.SECONDS).isEmpty());
+                }
+            } finally {
+                releaseWorker.countDown();
+            }
+        }
+    }
+
+    @Test
     void ownerCanKickMember() {
         UUID owner = UUID.randomUUID();
         UUID member = UUID.randomUUID();
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             long id = groups.createGroup(owner, "Owner", "Squad", "").join().details().id();
             assertTrue(groups.joinGroup(id, member, "Member", "").join().ok());
             assertTrue(groups.kickMember(id, owner, member).join().ok());
@@ -108,8 +255,7 @@ class GroupStoreTest {
     void formattedNamesUseVisibleLengthSearchAndUniqueness() {
         UUID owner = UUID.randomUUID();
         String decorated = "<gradient:#680CC3:#D200FF>Дисонька</gradient>";
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             var created = groups.createGroup(owner, "Owner", decorated, "").join();
             assertTrue(created.ok());
             assertEquals(decorated, created.details().name());
@@ -128,8 +274,7 @@ class GroupStoreTest {
         UUID owner = UUID.randomUUID();
         UUID member = UUID.randomUUID();
         long id;
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             id = groups.createGroup(owner, "Owner", "Colors", "").join().details().id();
             assertTrue(groups.joinGroup(id, member, "Member", "").join().ok());
             assertFalse(groups.setChatColor(id, member, "#680CC3").join().ok());
@@ -137,8 +282,8 @@ class GroupStoreTest {
             assertTrue(groups.setChatColor(id, owner, "#680CC3").join().ok());
             assertEquals(0x680CC3, groups.listPlayerGroups(member).join().getFirst().chatColor());
         }
-        try (var reopened = open()) {
-            assertEquals(0x680CC3, new GroupStore(reopened).getGroupDetails(id).join().chatColor());
+        try (var reopened = open(); var groups = new GroupStore(reopened)) {
+            assertEquals(0x680CC3, groups.getGroupDetails(id).join().chatColor());
         }
     }
 
@@ -147,8 +292,7 @@ class GroupStoreTest {
         UUID owner = UUID.randomUUID();
         UUID member = UUID.randomUUID();
         long id;
-        try (var db = open()) {
-            GroupStore groups = new GroupStore(db);
+        try (var db = open(); var groups = new GroupStore(db)) {
             id = groups.createGroup(owner, "Owner", "Existing", "pw").join().details().id();
             assertTrue(groups.joinGroup(id, member, "Member", "pw").join().ok());
             db.submit(c -> {
@@ -161,8 +305,8 @@ class GroupStoreTest {
                 return null;
             }).join();
         }
-        try (var reopened = open()) {
-            var migrated = new GroupStore(reopened).getGroupDetails(id).join();
+        try (var reopened = open(); var groups = new GroupStore(reopened)) {
+            var migrated = groups.getGroupDetails(id).join();
             assertEquals("Existing", migrated.name());
             assertEquals(2, migrated.members().size());
             assertTrue(migrated.hasPassword());

@@ -1,0 +1,61 @@
+# ==============================================================================
+# DM Messenger — Значения прав по умолчанию (config/dmmessenger/permissions.yml)
+# Используется, когда право в LuckPerms не задано (UNDEFINED).
+# Явное TRUE или FALSE в LuckPerms всегда имеет приоритет.
+# Административные права по умолчанию отключены (false) даже для OP.
+# ==============================================================================
+schema_version: 1  # Версия схемы конфигурации; оставьте 1.
+
+defaults:  # Значения при UNDEFINED в LuckPerms; явно заданные права LuckPerms приоритетнее.
+  # --- Базовые права игроков ---
+  dmmessenger.general: true  # Чтение общего чата, доступ к /ch и его вкладке.
+  dmmessenger.local.send: true  # Отправка сообщений в локальный чат.
+  dmmessenger.global.send: true  # Отправка в глобальный чат, в том числе через !.
+  dmmessenger.private.send: true  # Отправка ЛС и использование мессенджера.
+  dmmessenger.private.toggle: true  # Включение и отключение входящих ЛС через /msgt.
+  dmmessenger.ignore.use: true  # Управление личным чёрным списком через /ignore.
+  dmmessenger.report.create: true  # Создание обращений через /report.
+  dmmessenger.report.view.own: true  # Просмотр своих обращений через /myreports.
+  dmmessenger.groups.use: true  # Открытие меню групп и разрешённые действия с группами.
+
+  # Вход в любые группы без пароля и лимита, удаление любых групп.
+  dmmessenger.group.admin.delete: false  # Вход в любую группу без пароля и лимита числа групп; удаление любых групп.
+
+  # --- Обход ограничений ЛС ---
+  dmmessenger.private.bypass.toggle: false  # Отправка ЛС даже при запрете входящих ЛС у получателя.
+  dmmessenger.private.bypass.ignore: false  # Отправка ЛС в обход чёрного списка получателя.
+
+  # --- Админ-чат и Spy ---
+  dmmessenger.admin: false  # Показ вкладки модерации; чтение и отправка требуют отдельных прав.
+  dmmessenger.admin.read: false  # Чтение сообщений модерации и их истории.
+  dmmessenger.admin.send: false  # Отправка сообщений модерации через /ac или вкладку.
+  dmmessenger.admin.history: false  # Зарезервировано; история сейчас проверяет dmmessenger.admin.read.
+  dmmessenger.spy.local: false  # Зарезервировано для наблюдения за локальным чатом; пока не реализовано.
+  dmmessenger.spy.private: false  # Зарезервировано для наблюдения за ЛС; пока не реализовано.
+
+  # --- Управление репортами (/reports) ---
+  dmmessenger.report.view.all: false  # Просмотр обращений всех игроков.
+  dmmessenger.report.status: false  # Изменение статуса обращения в меню репортов.
+  dmmessenger.report.reply: false  # Зарезервировано для ответов на обращения; пока не реализовано.
+  dmmessenger.report.teleport: false  # Телепортация к месту, сохранённому в обращении.
+
+  # --- Модерация и муты (/mute, /unmute) ---
+  dmmessenger.mute: false  # Выдача мута игрокам через /mute.
+  dmmessenger.unmute: false  # Снятие мута с игроков через /unmute.
+  dmmessenger.mute.bypass: false  # Отправка сообщений в обход мута DM Messenger.
+
+  # --- Форматирование в сообщениях игроков ---
+  dmmessenger.format.color: false  # Резерв права на &0-&f; оформление сейчас доступно всем.
+  dmmessenger.format.hex: false  # Резерв права на &#RRGGBB; оформление сейчас доступно всем.
+  dmmessenger.format.gradient: false  # Резерв права на <gradient:#A:#B>; оформление сейчас доступно всем.
+  dmmessenger.format.style: false  # Резерв права на &l, &o, &n, &m, &k, &r; оформление сейчас доступно всем.
+
+  # --- Кнопки в контекстном меню по клику на ник ---
+  dmmessenger.context.mute: false  # Резерв флага меню; /mute сейчас проверяет dmmessenger.mute.
+  dmmessenger.context.kick: false  # Резерв флага контекстного меню; не выдаёт серверное право кика.
+  dmmessenger.context.ban: false  # Резерв флага контекстного меню; не выдаёт серверное право бана.
+
+  # --- Администрирование мода (/dmmessenger status | reload) ---
+  dmmessenger.reload: false  # Доступ к /dmmessenger status, reload и config-language.
+  dmmessenger.customnickname: false  # Установка отображаемого ника через /customnickname.
+  dmmessenger.murestart: false  # Планирование и отмена перезапуска сервера через /murestart.

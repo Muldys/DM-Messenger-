@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 
 public final class ConfigLoader {
     private static final List<String> FILES = List.of(
-            "config.yml", "channels.yml", "tabs.yml", "messages.yml", "reports.yml", "permissions.yml", "messenger.yml");
+            "config.yml", "channels.yml", "tabs.yml", "messages.yml", "reports.yml", "permissions.yml", "messenger.yml", "security.yml");
     private static final Pattern ID = Pattern.compile("[a-z][a-z0-9_-]{0,63}");
     private static final Set<String> ROUTES = Set.of("local_xz", "global", "authorized_broadcast", "direct", "system");
     private static final Set<String> PLACEHOLDERS = Set.of("player", "uuid", "prefix", "suffix", "message",
@@ -35,19 +35,36 @@ public final class ConfigLoader {
             50, "resolved", 51, "sort", 52, "decoration", 53, "next");
 
     private final Path directory;
+    private final String bootLanguage;
+    private final java.util.Locale locale;
 
-    public ConfigLoader(Path directory) { this.directory = directory.toAbsolutePath().normalize(); }
+    public ConfigLoader(Path directory) {
+        this(directory, System.getProperty("dmmessenger.configLanguage", "auto"), java.util.Locale.getDefault());
+    }
+    ConfigLoader(Path directory, String bootLanguage, java.util.Locale locale) {
+        this.directory = directory.toAbsolutePath().normalize();
+        this.bootLanguage = bootLanguage;
+        this.locale = locale;
+    }
 
     public ConfigSnapshot load() {
+        return load(null);
+    }
+    public ConfigSnapshot changeCommentLanguage(String language) {
+        return load(language);
+    }
+    private ConfigSnapshot load(String requestedLanguage) {
         try {
             Files.createDirectories(directory);
+            Map<String, Object> existing = Files.exists(directory.resolve("config.yml")) ? read("config.yml") : Map.of();
+            String language = ConfigComments.resolve(requestedLanguage != null ? requestedLanguage
+                    : existing.getOrDefault("config_language", bootLanguage), locale);
             for (String file : FILES) {
                 Path target = directory.resolve(file);
                 if (!Files.exists(target)) {
-                    try (InputStream in = ConfigLoader.class.getResourceAsStream("/defaults/" + file)) {
-                        if (in == null) throw new ConfigException("Нет встроенного шаблона: " + file);
-                        Files.copy(in, target);
-                    }
+                    String template = ConfigComments.template(file, language);
+                    if (file.equals("config.yml")) template = ConfigComments.withLanguage(template, language);
+                    ConfigComments.write(target, template);
                 }
             }
             Map<String, Object> settings = read("config.yml");
@@ -166,8 +183,12 @@ public final class ConfigLoader {
             // The two decorative slots share an action, but have separate YAML entries.
             if (buttons.size() != 9) throw new ConfigException("Навигация требует все слоты 45–53");
             MessengerOptions messengerOptions = loadMessengerOptions();
-            return new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
-                    maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions);
+            Map<String, Object> security = read("security.yml");
+            SecurityOptions securityOptions = SecurityOptions.parse(security);
+            ConfigSnapshot snapshot = new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
+                    maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions);
+            ConfigComments.update(directory, FILES, language);
+            return snapshot;
         } catch (ConfigException e) {
             throw e;
         } catch (Exception e) {
@@ -193,7 +214,12 @@ public final class ConfigLoader {
         int cooldownSec = integer(voice, "cooldown_seconds", 0, 120);
         String storageDir = string(voice, "storage_dir");
         Path rel = Path.of(storageDir);
-        if (rel.isAbsolute() || !directory.resolve(rel).normalize().startsWith(directory) || storageDir.isBlank()) {
+        if (rel.isAbsolute() || !directory.resolve(rel).normalize().startsWith(directory) || storageDir.isBlank()
+                || storageDir.indexOf('\\') >= 0 || storageDir.indexOf(':') >= 0
+                || java.util.stream.StreamSupport.stream(rel.spliterator(), false).anyMatch(part -> {
+                    String name = part.toString();
+                    return name.equals(".") || name.equals("..") || name.endsWith(".") || name.endsWith(" ");
+                })) {
             throw new ConfigException("messenger.voice.storage_dir должен находиться внутри config/dmmessenger");
         }
         int maxMb = integer(voice, "max_storage_mb", 16, 10240);

@@ -1,33 +1,33 @@
 # ==============================================================================
-# DM Messenger — Настройки мессенджера (config/dmmessenger/messenger.yml)
+# DM Messenger — Messenger settings (config/dmmessenger/messenger.yml)
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-# Включить внутриигровой мессенджер (/messenger и кнопка «Открыть диалог»)
-enabled: true
+# Enable the in-game messenger (/messenger and the open dialog button)
+enabled: true  # Enable the messenger and its server operations.
 
-# Максимальная длина текстового сообщения в мессенджере
-max_message_length: 500
+# Maximum text message length in the messenger
+max_message_length: 500  # Text limit including formatting tags, UTF-16 units; 32..2000.
 
-# Количество сообщений, подгружаемых за один шаг прокрутки истории
-history_page_size: 30
+# Number of messages loaded per history scroll step
+history_page_size: 30  # Private-history messages per page; 10..100.
 
-# Показывать уведомление о непрочитанных сообщениях при входе на сервер
-notice_on_join: true
+# Show an unread message notification when joining the server
+notice_on_join: true  # Notify joining players about unread private messages.
 
-# Настройки голосовых сообщений
-voice:
-  enabled: true
+# Voice message settings
+voice:  # Voice-message settings; security.yml applies additional budgets.
+  enabled: true  # Enable voice messages server-wide.
   # Allow voice messages in each chat. Group owners can also disable voice per group.
-  local_chat: true
-  global_chat: true
-  admin_chat: true
-  groups_chats: true
-  # Максимальная длительность одного голосового сообщения в секундах
-  max_duration_seconds: 60
-  # Задержка между отправками голосовых сообщений в секундах (защита от спама)
-  cooldown_seconds: 5
-  # Директория хранения аудиофайлов относительно config/dmmessenger/
-  storage_dir: voice
-  # Максимальный общий размер хранилища голосовых сообщений в МБ
-  max_storage_mb: 512
+  local_chat: true  # Allow sending voice messages to local chat.
+  global_chat: true  # Allow sending voice messages to global chat.
+  admin_chat: true  # Allow sending voice messages to moderation chat.
+  groups_chats: true  # Allow group voice messages; owners may disable them per group.
+  # Maximum duration of one voice message in seconds
+  max_duration_seconds: 60  # Maximum recording duration, seconds; 5..300.
+  # Delay between voice messages in seconds (spam protection)
+  cooldown_seconds: 5  # Minimum send interval, seconds; 0..120; security.yml can impose stricter limits.
+  # Audio storage directory relative to config/dmmessenger/
+  storage_dir: voice  # Voice directory relative to config/dmmessenger/; use forward slashes.
+  # Maximum total voice message storage size in MB
+  max_storage_mb: 512  # Total recording quota in MiB; 16..10240.

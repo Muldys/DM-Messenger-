@@ -1,78 +1,78 @@
 # ==============================================================================
-# DM Messenger — Настройка каналов чата (config/dmmessenger/channels.yml)
-# Доступные плейсхолдеры:
-#   {player}   — ник отправителя (кликабельный для ЛС / контекстного меню)
-#   {prefix}   — префикс из LuckPerms
-#   {suffix}   — суффикс из LuckPerms
-#   {message}  — текст сообщения игрока
-#   {world}    — ID измерения (напр. minecraft:overworld)
-#   {channel}  — ID канала
-#   {time}     — время отправки (ЧЧ:ММ)
-#   {uuid}     — UUID игрока
-#   {receiver} — ник получателя (для ЛС)
-# Цвета в шаблоне: &0-&f, &l/&o/&n/&m/&k/&r, &#RRGGBB, <gradient:#A:#B>...</gradient>
+# DM Messenger — Chat channel settings (config/dmmessenger/channels.yml)
+# Available placeholders:
+#   {player}   — sender name (clickable for private messages / context menu)
+#   {prefix}   — LuckPerms prefix
+#   {suffix}   — LuckPerms suffix
+#   {message}  — player message text
+#   {world}    — dimension ID (e.g. minecraft:overworld)
+#   {channel}  — channel ID
+#   {time}     — send time (HH:MM)
+#   {uuid}     — player UUID
+#   {receiver} — recipient name (for private messages)
+# Format colors: &0-&f, &l/&o/&n/&m/&k/&r, &#RRGGBB, <gradient:#A:#B>...</gradient>
 # ==============================================================================
-schema_version: 1
+schema_version: 1  # Configuration schema version; keep 1.
 
-# Локальный чат (обычные сообщения во вкладке «Общий» без префикса)
-local:
-  enabled: true
-  routing: local_xz
-  # Радиус слышимости по X и Z (Y не учитывается, только в том же измерении)
-  radius: 100
-  # Уведомлять отправителя, если рядом никого нет
-  notify_no_receivers: true
-  read_permission: dmmessenger.general
-  send_permission: dmmessenger.local.send
-  exposure: vanilla_allowed
-  format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"
+# Local chat (regular messages in the general tab without a prefix)
+local:  # Channel ID: local.
+  enabled: true  # Enable this channel.
+  routing: local_xz  # Routing type; retain the built-in type for system channels.
+  # Hearing radius along X and Z (Y is ignored; same dimension only)
+  radius: 100  # Local X/Z reach in blocks, same dimension; Y is ignored.
+  # Notify the sender if nobody is nearby
+  notify_no_receivers: true  # Reserved switch; the empty-audience notice is currently always sent.
+  read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.local.send  # LuckPerms node required to send to this channel.
+  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
-# Глобальный чат (сообщения с префиксом symbol_ch в начале, по умолчанию «!»)
-global:
-  enabled: true
-  routing: global
-  # Символ переключения в глобальный чат
-  symbol_ch: "!"
-  # "on" — видно во всех измерениях; "off" — только в измерении отправителя
-  all_chat: "on"
-  read_permission: dmmessenger.general
-  send_permission: dmmessenger.global.send
-  exposure: vanilla_allowed
-  format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"
+# Global chat (messages starting with the symbol_ch prefix, "!" by default)
+global:  # Channel ID: global.
+  enabled: true  # Enable this channel.
+  routing: global  # Routing type; retain the built-in type for system channels.
+  # Prefix for switching to global chat
+  symbol_ch: "!"  # Global-message prefix, 1..8 characters; normally !.
+  # "on" — visible in all dimensions; "off" — only in the sender's dimension
+  all_chat: "on"  # on: all dimensions; off: sender dimension only.
+  read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.global.send  # LuckPerms node required to send to this channel.
+  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
-# Личные сообщения (/msg, /m, /tell, /w)
-private:
-  enabled: true
-  routing: direct
-  read_permission: dmmessenger.general
-  send_permission: dmmessenger.private.send
-  exposure: vanilla_allowed
-  format: "&d{player} → {receiver}&7 » &f{message}"
+# Private messages (/msg, /m, /tell, /w)
+private:  # Channel ID: private.
+  enabled: true  # Enable this channel.
+  routing: direct  # Routing type; retain the built-in type for system channels.
+  read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.private.send  # LuckPerms node required to send to this channel.
+  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  format: "&d{player} → {receiver}&7 » &f{message}"  # Reserved template; private messages currently use built-in formatting.
 
-# Обычные системные сообщения
-system:
-  enabled: true
-  routing: system
-  read_permission: dmmessenger.general
-  send_permission: dmmessenger.system.send
-  exposure: vanilla_allowed
-  format: "{message}"
+# Regular system messages
+system:  # Channel ID: system.
+  enabled: true  # Enable this channel.
+  routing: system  # Routing type; retain the built-in type for system channels.
+  read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.system.send  # LuckPerms node required to send to this channel.
+  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  format: "{message}"  # Reserved system template; current system notices retain their own text.
 
-# Административный чат (/ac <сообщение> или отправка из вкладки «Админский»)
-admin:
-  enabled: true
-  routing: authorized_broadcast
-  read_permission: dmmessenger.admin.read
-  send_permission: dmmessenger.admin.send
-  # ВАЖНО: modded_only гарантирует, что сообщения видят только игроки с клиентским модом DM Messenger
-  exposure: modded_only
-  format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"
+# Admin chat (/ac <message> or messages sent from the admin tab)
+admin:  # Channel ID: admin.
+  enabled: true  # Enable this channel.
+  routing: authorized_broadcast  # Routing type; retain the built-in type for system channels.
+  read_permission: dmmessenger.admin.read  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.admin.send  # LuckPerms node required to send to this channel.
+  # IMPORTANT: modded_only ensures that only players with the DM Messenger client mod see messages
+  exposure: modded_only  # vanilla_allowed or modded_only; moderation channels require modded_only.
+  format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
-# Административные системные уведомления (например, о новых репортах)
-admin_system:
-  enabled: true
-  routing: system
-  read_permission: dmmessenger.admin.read
-  send_permission: dmmessenger.admin.system.send
-  exposure: modded_only
-  format: "{message}"
+# Admin system notifications (e.g. new reports)
+admin_system:  # Channel ID: admin_system.
+  enabled: true  # Enable this channel.
+  routing: system  # Routing type; retain the built-in type for system channels.
+  read_permission: dmmessenger.admin.read  # LuckPerms node required to receive this channel.
+  send_permission: dmmessenger.admin.system.send  # LuckPerms node required to send to this channel.
+  exposure: modded_only  # vanilla_allowed or modded_only; moderation channels require modded_only.
+  format: "{message}"  # Reserved system template; current system notices retain their own text.

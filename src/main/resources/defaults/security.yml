@@ -1,0 +1,202 @@
+# DM Messenger security settings.
+# Apply changes with /dmmessenger reload; no restart is required.
+# Missing settings use defaults. Invalid values reject the whole reload.
+# Permission checks, input validation and hard protocol ceilings remain enforced.
+# Existing cooldown deadlines and accepted background jobs are not cancelled by reload.
+
+# Configuration schema version. Supported value: 1.
+schema_version: 1  # Configuration schema version; keep 1.
+# Enable token-bucket request and byte budgets. false disables these budgets only.
+rate_limits_enabled: true  # Enable token-bucket budgets only; mandatory validation stays active.
+# Scale every per-player burst and refill rate. Percent, 1..10000; 100 = unchanged.
+player_budget_percent: 100  # Scale player burst/refill budgets, percent; 1..10000.
+# Scale every server-wide burst and refill rate. Percent, 1..10000; 100 = unchanged.
+server_budget_percent: 100  # Scale server burst/refill budgets, percent; 1..10000.
+# Maximum UUIDs tracked in memory, 1..65536. At capacity, new UUIDs are refused until cleanup.
+max_tracked_players: 4096  # Maximum tracked UUIDs in memory; 1..65536.
+# Maximum voice downloads awaiting completion per player, 1..128. Duplicates are ignored.
+concurrent_downloads: 2  # Simultaneous voice downloads per player; 1..128.
+# Maximum voice downloads awaiting completion across the server, 1..128.
+global_concurrent_downloads: 12  # Simultaneous voice downloads server-wide; 1..128.
+
+# Timers used by request accounting and throttling notifications.
+timing:  # Tracking, warning and cooldown timers.
+  # Inactive UUID retention in seconds, 30..86400. Reconnecting does not reset this state.
+  # Entries with an active voice cooldown are retained until that cooldown expires.
+  state_ttl_seconds: 600  # Inactive UUID retention, seconds; 30..86400.
+  # Minimum time between cleanup passes in seconds, 1..3600. Cleanup runs on a request.
+  cleanup_interval_seconds: 30  # Minimum interval between cleanup passes, seconds; 1..3600.
+  # Minimum time between throttling warnings to the same player, seconds, 1..3600.
+  warning_interval_seconds: 5  # Minimum interval between warnings to one player, seconds; 1..3600.
+  # Security floor for voice-send cooldown, seconds, 0..120. Recording itself is not delayed.
+  # Effective cooldown = max(this value, messenger.yml -> voice.cooldown_seconds).
+  # Upload request/byte budgets below can impose an additional delay.
+  minimum_voice_cooldown_seconds: 1  # Voice cooldown floor, seconds; 0..120; combined with messenger.yml.
+
+# Soft input limits. These may be lowered, but cannot exceed hard packet-format limits.
+limits:  # Soft input limits bounded by the packet format.
+  # Maximum message length in UTF-16 units, 1..2000, including formatting tags.
+  # The smaller of this and messenger.yml -> max_message_length is used.
+  max_text_length: 2000  # Maximum raw message length in UTF-16 units; 1..2000.
+  # Maximum group/player search length in UTF-16 units, 1..64.
+  max_search_length: 64  # Maximum search length in UTF-16 units; 1..64.
+  # Maximum raw group name length including tags, UTF-16 units, 1..512.
+  # The separate visible-character group-name limit still applies.
+  max_group_name_raw_length: 512  # Maximum group-name length including tags, UTF-16 units; 1..512.
+  # Maximum uploaded or loaded voice file size in bytes, 1024..1048576 (1 MiB).
+  # Lowering this also prevents playback of larger existing recordings.
+  max_voice_bytes: 1048576  # Maximum uploaded/loaded recording size in bytes; 1024..1048576.
+
+# Admission limits for background work. Accepted jobs complete after limits are lowered.
+queues:  # Background admission limits; existing jobs are allowed to finish.
+  # Maximum waiting file operations, 1..256, excluding the one active worker.
+  # Larger queues may retain more voice data in memory.
+  file_queue_capacity: 16  # Waiting file operations, excluding the active worker; 1..256.
+
+# Group-password hashing and validation. The hashing worker is separate from SQLite/game ticks.
+passwords:  # Group-password hashing and input settings.
+  # PBKDF2-HMAC-SHA256 iterations for new/changed passwords, 100000..2000000.
+  # Existing PBKDF2 hashes retain their stored iteration count; SHA-256 legacy is unsupported.
+  iterations: 600000  # PBKDF2 iterations for new passwords; 100000..2000000.
+  # Maximum waiting password operations, 1..128, excluding the one active worker.
+  queue_capacity: 8  # Waiting password jobs, excluding the active worker; 1..128.
+  # Maximum password length in UTF-16 units, 1..128 (hard packet ceiling).
+  # Lowering this may require owners to replace existing longer passwords.
+  max_length: 128  # Password limit in UTF-16 units; 1..128.
+
+# Token buckets allow a short burst, then refill continuously. Failed attempts also consume tokens.
+# Request buckets use request counts; *_bytes buckets use bytes. Percent multipliers above apply.
+# Refill values accept decimals, 0.001..1073741824; bursts accept 1..1073741824.
+# A disabled bucket is skipped, but other buckets and validation still apply.
+# Voice duration, disk quota and regular voice cooldown remain in messenger.yml -> voice.
+# SQLite queue settings remain in config.yml -> database.
+rate_limits:  # Per-action request and byte token buckets.
+  # Client connection negotiation and tab synchronization.
+  hello:  # Connection negotiation requests.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 2  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 0.2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 512  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 128  # Server-wide token refill per second before percentage scaling.
+
+  # Text messages shared across commands, GUI and chat channels.
+  chat:  # Text-message requests across commands and channels.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 5  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 200  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 200  # Server-wide token refill per second before percentage scaling.
+
+  # History, dialog/group searches and read-state requests.
+  read:  # History, search and read-state requests.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 12  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 6  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 400  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 400  # Server-wide token refill per second before percentage scaling.
+
+  # Group changes and messenger delete/clear operations.
+  group_write:  # Group changes and messenger delete/clear operations.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 4  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 1  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 80  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 40  # Server-wide token refill per second before percentage scaling.
+
+  # Group creation attempts, including unsuccessful attempts.
+  group_create:  # Group creation attempts.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 1  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 0.2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 20  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 4  # Server-wide token refill per second before percentage scaling.
+
+  # Group join and password-change attempts.
+  password_try:  # Group join and password-change attempts.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 3  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 0.2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 20  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 4  # Server-wide token refill per second before percentage scaling.
+
+  # Voice-send attempts; 0.2 tokens/second means one refill every 5 seconds.
+  voice_upload:  # Voice-send attempts; separate from recording itself.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 2  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 0.2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 40  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 20  # Server-wide token refill per second before percentage scaling.
+
+  # Voice-file download requests, in addition to concurrent-download limits.
+  voice_download:  # Voice-download requests.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated requests for one UUID before percentage scaling.
+    player_burst: 6  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled requests per second for one UUID before percentage scaling.
+    player_per_second: 2  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated requests shared by all players before percentage scaling.
+    server_burst: 200  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled requests per second shared by all players before percentage scaling.
+    server_per_second: 100  # Server-wide token refill per second before percentage scaling.
+
+  # Incoming voice bytes checked before container processing and disk operations.
+  upload_bytes:  # Incoming voice budget measured in bytes.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated bytes for one UUID before percentage scaling.
+    player_burst: 2097152  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled bytes per second for one UUID before percentage scaling.
+    player_per_second: 262144  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated bytes shared by all players before percentage scaling.
+    server_burst: 16777216  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled bytes per second shared by all players before percentage scaling.
+    server_per_second: 2097152  # Server-wide token refill per second before percentage scaling.
+
+  # Outgoing voice bytes checked before the server sends the recording.
+  download_bytes:  # Outgoing voice budget measured in bytes.
+    # Enable this bucket independently of the other buckets.
+    enabled: true  # Enable this bucket; other limits still apply.
+    # Maximum accumulated bytes for one UUID before percentage scaling.
+    player_burst: 2097152  # Maximum accumulated tokens per UUID before percentage scaling.
+    # Refilled bytes per second for one UUID before percentage scaling.
+    player_per_second: 1048576  # Tokens refilled per UUID each second before percentage scaling.
+    # Maximum accumulated bytes shared by all players before percentage scaling.
+    server_burst: 16777216  # Maximum server-wide token reserve before percentage scaling.
+    # Refilled bytes per second shared by all players before percentage scaling.
+    server_per_second: 8388608  # Server-wide token refill per second before percentage scaling.

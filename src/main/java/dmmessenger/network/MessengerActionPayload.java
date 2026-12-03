@@ -14,10 +14,10 @@ public record MessengerActionPayload(String action, String targetUuid, long befo
     public static final Id<MessengerActionPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_action"));
 
     public static final PacketCodec<RegistryByteBuf, MessengerActionPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.STRING, MessengerActionPayload::action,
-            PacketCodecs.STRING, MessengerActionPayload::targetUuid,
+            dmmessenger.security.InputRules.string(32), MessengerActionPayload::action,
+            dmmessenger.security.InputRules.string(64), MessengerActionPayload::targetUuid,
             PacketCodecs.VAR_LONG, MessengerActionPayload::beforeId,
-            PacketCodecs.STRING, MessengerActionPayload::text,
+            dmmessenger.security.InputRules.string(2000), MessengerActionPayload::text,
             MessengerActionPayload::new
     );
 
