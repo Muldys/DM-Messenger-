@@ -2,10 +2,16 @@ package dmmessenger.server;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.luckperms.api.LuckPermsProvider;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtSizeTracker;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.WorldSavePath;
+import net.minecraft.util.math.Vec3d;
 import dmmessenger.DMMessenger;
 import dmmessenger.chat.ChatRouter;
 import dmmessenger.chat.PlayerSnapshot;
@@ -15,6 +21,7 @@ import dmmessenger.config.TabDefinition;
 import dmmessenger.database.SqliteStore;
 import dmmessenger.groups.GroupActionService;
 import dmmessenger.groups.GroupStore;
+import dmmessenger.messenger.MessengerRepository.KnownPlayer;
 import dmmessenger.messenger.MessengerStore;
 import dmmessenger.messenger.PrivateMessagePlatform;
 import dmmessenger.messenger.PrivateMessageService;
@@ -23,6 +30,7 @@ import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.messenger.VoiceRoutingPolicy;
 import dmmessenger.messenger.VoiceRoutingPolicy.Route;
 import dmmessenger.moderation.MuteDurationParser;
+import dmmessenger.moderation.ReportInput;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
@@ -43,6 +51,9 @@ import dmmessenger.security.RequestGuard;
 import static dmmessenger.security.RequestGuard.Action.*;
 import dmmessenger.reports.ReportsGui;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -114,7 +125,7 @@ public final class ServerRuntime implements AutoCloseable {
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
             runtime.privateMessages.loadSettings(runtime.messenger.loadPmSettings().join());
-            DMMessenger.LOGGER.info("{} SQLite {}, схема V008; {} каналов, {} вкладок, {} активных мутов",
+            DMMessenger.LOGGER.info("{} SQLite {}, схема V009; {} каналов, {} вкладок, {} активных мутов",
                     snapshot.message("system.ready"), database.engineVersion(),
                     snapshot.channels().size(), snapshot.tabs().size(), runtime.activeMutes.size());
             return runtime;
@@ -437,27 +448,95 @@ public final class ServerRuntime implements AutoCloseable {
         }
     }
 
-    public int createReport(ServerCommandSource source, String body) {
-        if (closed.get() || body == null || body.isBlank()) return 0;
+    public int createReport(ServerCommandSource source, String text) {
+        if (closed.get()) return 0;
         ServerPlayerEntity player = source.getPlayer();
         if (player == null) {
             source.sendError(Text.literal("Команда доступна только игроку."));
             return 0;
         }
+        if (!isCurrentReportAuthor(player)) return 0;
+        ReportInput input = ReportInput.split(text);
+        if (input.original().isEmpty()) {
+            source.sendError(Text.literal("Введите текст обращения или ник игрока и причину."));
+            return 0;
+        }
+        int maxTextLength = config.get().security().limits().maxTextLength();
+        // The optional player name and separating space can add up to 17 characters.
+        if (!InputRules.text(input.original(), maxTextLength + 17, false)) {
+            source.sendError(Text.literal("Недопустимый текст обращения."));
+            return 0;
+        }
+        if (!allowRequest(player, GROUP_WRITE)) return 0;
         String dim = player.getServerWorld().getRegistryKey().getValue().toString();
-        database.createReport(player.getUuid(), player.getName().getString(), body.trim(),
-                dim, player.getX(), player.getY(), player.getZ())
+        var position = player.getPos();
+        if (!input.mayBePlayerName()) {
+            return saveReport(source, player, input.resolve(null, null), dim, position);
+        }
+        KnownPlayer online = findOnlineReportTarget(input.firstToken());
+        if (online != null) {
+            return saveReport(source, player, input.resolve(online.uuid(), online.name()), dim, position);
+        }
+        messenger.findKnownPlayer(input.firstToken()).whenComplete((known, error) -> server.execute(() -> {
+            if (!isCurrentReportAuthor(player)) return;
+            if (error != null) {
+                DMMessenger.LOGGER.error("Не удалось определить игрока для репорта", error);
+                source.sendError(Text.literal("DM Messenger: не удалось проверить ник игрока."));
+                return;
+            }
+            KnownPlayer target = findOnlineReportTarget(input.firstToken());
+            if (target == null && known != null) {
+                ServerPlayerEntity current = server.getPlayerManager().getPlayer(known.uuid());
+                if (current == null || current.isDisconnected()) target = known;
+            }
+            ReportInput.Parsed report = target == null
+                    ? input.resolve(null, null) : input.resolve(target.uuid(), target.name());
+            saveReport(source, player, report, dim, position);
+        }));
+        return 1;
+    }
+
+    private KnownPlayer findOnlineReportTarget(String name) {
+        ServerPlayerEntity player = server.getPlayerManager().getPlayer(name);
+        if (player == null || player.isDisconnected()) return null;
+        String canonicalName = player.getGameProfile().getName();
+        return canonicalName.equalsIgnoreCase(name) ? new KnownPlayer(player.getUuid(), canonicalName) : null;
+    }
+
+    private int saveReport(ServerCommandSource source, ServerPlayerEntity player, ReportInput.Parsed report,
+                           String dimension, Vec3d position) {
+        if (!isCurrentReportAuthor(player)) return 0;
+        if (report.body().isEmpty()) {
+            source.sendError(Text.literal("Укажите причину обращения на игрока " + report.targetName() + "."));
+            return 0;
+        }
+        if (!InputRules.text(report.body(), config.get().security().limits().maxTextLength(), false)) {
+            source.sendError(Text.literal("Недопустимый текст обращения."));
+            return 0;
+        }
+        database.createReport(player.getUuid(), player.getGameProfile().getName(), report.body(),
+                dimension, position.x, position.y, position.z, report.targetUuid(), report.targetName())
                 .whenComplete((id, error) -> server.execute(() -> {
                     if (closed.get()) return;
                     if (error != null) {
                         DMMessenger.LOGGER.error("Не удалось создать репорт", error);
-                        source.sendError(Text.literal("DM Messenger: не удалось сохранить репорт."));
+                        if (isCurrentReportAuthor(player)) {
+                            source.sendError(Text.literal("DM Messenger: не удалось сохранить репорт."));
+                        }
                     } else {
-                        source.sendFeedback(() -> Text.literal("§6[DM] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
+                        if (isCurrentReportAuthor(player)) {
+                            source.sendFeedback(() -> Text.literal("§6[DM] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
+                        }
                         chat.notifyAdminSystem(config.get().message("report.admin_notification"));
                     }
                 }));
         return 1;
+    }
+
+    private boolean isCurrentReportAuthor(ServerPlayerEntity player) {
+        return !closed.get() && !player.isDisconnected()
+                && server.getPlayerManager().getPlayer(player.getUuid()) == player
+                && permissions.allowed(player, "dmmessenger.report.create");
     }
 
     public int listReports(ServerCommandSource source) {
@@ -466,9 +545,8 @@ public final class ServerRuntime implements AutoCloseable {
         boolean canViewAll = player == null || permissions.allowed(player, "dmmessenger.report.view.all");
         UUID filter = canViewAll ? null : player.getUuid();
         if (player != null) {
-            boolean canManageStatus = permissions.allowed(player, "dmmessenger.report.status");
-            boolean canTeleport = permissions.allowed(player, "dmmessenger.report.teleport");
-            ReportsGui.open(player, database, filter, canManageStatus, canTeleport);
+            ReportsGui.open(player, database, permissions, filter, false, () -> !closed.get(),
+                    action -> allowRequest(player, action), this::loadReportPlayerPosition);
             return 1;
         }
         database.listReports(filter, 10).whenComplete((reports, error) -> server.execute(() -> {
@@ -498,8 +576,33 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendError(Text.literal("Команда доступна только игроку."));
             return 0;
         }
-        ReportsGui.open(player, database, player.getUuid(), false, false);
+        ReportsGui.open(player, database, permissions, player.getUuid(), true, () -> !closed.get(),
+                action -> allowRequest(player, action), this::loadReportPlayerPosition);
         return 1;
+    }
+
+    private CompletableFuture<ReportsGui.SavedPosition> loadReportPlayerPosition(UUID playerId) {
+        Path dataFile = server.getSavePath(WorldSavePath.PLAYERDATA).resolve(playerId + ".dat");
+        return submitFile(() -> {
+            try {
+                // PlayerSaveHandler's public loader applies the data to a live entity.
+                var data = NbtIo.readCompressed(dataFile, NbtSizeTracker.of(32L * 1024 * 1024));
+                if (!data.contains("Dimension", NbtElement.STRING_TYPE)) return null;
+                String dimensionId = data.getString("Dimension");
+                Identifier dimension = dimensionId.isBlank() ? null : Identifier.tryParse(dimensionId);
+                var position = data.getList("Pos", NbtElement.DOUBLE_TYPE);
+                if (dimension == null || position.size() != 3) return null;
+                double x = position.getDouble(0);
+                double y = position.getDouble(1);
+                double z = position.getDouble(2);
+                if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return null;
+                return new ReportsGui.SavedPosition(dimension, x, y, z);
+            } catch (NoSuchFileException missing) {
+                return null;
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        });
     }
 
     public void onPlayerJoin(ServerPlayerEntity player) {

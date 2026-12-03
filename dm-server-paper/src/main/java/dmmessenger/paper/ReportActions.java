@@ -2,6 +2,8 @@ package dmmessenger.paper;
 
 import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.moderation.ModerationRepository;
+import dmmessenger.moderation.ReportInput;
+import dmmessenger.messenger.MessengerRepository.KnownPlayer;
 import dmmessenger.security.InputRules;
 import dmmessenger.security.RequestGuard;
 import org.bukkit.Location;
@@ -13,9 +15,10 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 
 /** Native commands remain available to clients without the companion mod. */
 public final class ReportActions {
@@ -32,6 +35,8 @@ public final class ReportActions {
         boolean current(Player player);
         void notice(Player player, String text);
         void notifyReports(String text);
+        void openReports(Player player, boolean ownOnly);
+        CompletableFuture<KnownPlayer> reportTarget(String exactName);
     }
 
     private final Context context;
@@ -41,9 +46,12 @@ public final class ReportActions {
         if (!context.current(player)) return true;
         switch (command.toLowerCase(Locale.ROOT)) {
             case "report" -> create(player, args);
-            case "myreports" -> { if (permitted(player, OWN)) list(player, true); }
+            case "myreports" -> { if (permitted(player, OWN)) context.openReports(player, true); }
             case "reports" -> {
-                if (args.length == 0 || ("list".equalsIgnoreCase(args[0]) && args.length == 1)) list(player, false);
+                if (args.length == 0) {
+                    if (context.allowed(player, ALL) || permitted(player, OWN)) context.openReports(player, false);
+                }
+                else if ("list".equalsIgnoreCase(args[0]) && args.length == 1) list(player, false);
                 else if ("status".equalsIgnoreCase(args[0]) && args.length == 3) status(player, args[1], args[2]);
                 else if (("teleport".equalsIgnoreCase(args[0]) || "tp".equalsIgnoreCase(args[0])) && args.length == 2)
                     teleport(player, args[1]);
@@ -56,22 +64,32 @@ public final class ReportActions {
 
     private void create(Player player, String[] args) {
         if (!permitted(player, "dmmessenger.report.create")) return;
-        int from = args.length > 0 && "create".equalsIgnoreCase(args[0]) ? 1 : 0;
-        String text = String.join(" ", Arrays.copyOfRange(args, from, args.length)).trim();
-        if (!InputRules.text(text, context.config().security().limits().maxTextLength(), false)) {
-            context.notice(player, "§6[DM] /report [create] <текст обращения>");
+        ReportInput input = ReportInput.split(String.join(" ", args));
+        if (!InputRules.text(input.original(), context.config().security().limits().maxTextLength() + 17, false)) {
+            context.notice(player, "§6[DM] /report [ник нарушителя] <текст обращения>");
             return;
         }
         if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
         Location position = player.getLocation();
-        context.moderation().createReport(player.getUniqueId(), player.getName(), text,
-                player.getWorld().getKey().toString(), position.getX(), position.getY(), position.getZ())
+        String world = player.getWorld().getKey().toString();
+        var target = input.mayBePlayerName() ? context.reportTarget(input.firstToken())
+                : CompletableFuture.<KnownPlayer>completedFuture(null);
+        target.whenComplete((known, lookupError) -> context.execute(() -> {
+            if (!context.current(player) || !context.allowed(player, "dmmessenger.report.create")) return;
+            if (lookupError != null) { failure(player); return; }
+            var parsed = input.resolve(known == null ? null : known.uuid(), known == null ? null : known.name());
+            if (!InputRules.text(parsed.body(), context.config().security().limits().maxTextLength(), false)) {
+                context.notice(player, "§6[DM] /report [ник нарушителя] <текст обращения>"); return;
+            }
+            context.moderation().createReport(player.getUniqueId(), player.getName(), parsed.body(),
+                world, position.getX(), position.getY(), position.getZ(), parsed.targetUuid(), parsed.targetName())
                 .whenComplete((id, error) -> context.execute(() -> {
                     if (error == null && id != null) context.notifyReports(context.config().message("report.admin_notification"));
                     if (!context.current(player)) return;
                     context.notice(player, error == null && id != null ? "§6[DM] §fРепорт #" + id + " создан (статус: Открыт)."
                             : "§c[DM] Не удалось сохранить репорт.");
                 }));
+        }));
     }
 
     private void list(Player player, boolean ownOnly) {
@@ -90,6 +108,16 @@ public final class ReportActions {
     }
 
     private void status(Player player, String rawId, String rawStatus) {
+        changeStatus(player, rawId, rawStatus, null, () -> true, () -> { }, true);
+    }
+
+    void changeStatus(Player player, String rawId, String rawStatus, String expectedStatus,
+                      BooleanSupplier active, Runnable onSuccess) {
+        changeStatus(player, rawId, rawStatus, expectedStatus, active, onSuccess, false);
+    }
+
+    private void changeStatus(Player player, String rawId, String rawStatus, String expectedStatus,
+                              BooleanSupplier active, Runnable onSuccess, boolean feedback) {
         if (!permitted(player, STATUS)) return;
         Long id = reportId(player, rawId);
         String status = rawStatus.toUpperCase(Locale.ROOT);
@@ -97,35 +125,68 @@ public final class ReportActions {
         if (!status.equals("OPEN") && !status.equals("IN_PROGRESS") && !status.equals("RESOLVED")) { usage(player); return; }
         if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
         context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
-            if (!context.current(player) || !context.allowed(player, STATUS)) return;
+            if (!context.current(player) || !active.getAsBoolean() || !context.allowed(player, STATUS)) return;
             if (error != null) { failure(player); return; }
             if (!visible(player, report)) { unavailable(player); return; }
             // Recheck the permission after the asynchronous lookup, immediately before mutation.
-            context.moderation().updateReportStatus(id, player.getUniqueId(), player.getName(), status)
+            context.moderation().updateReportStatus(id, player.getUniqueId(), player.getName(), status, expectedStatus)
                     .whenComplete((updated, failure) -> context.execute(() -> {
                         if (!context.current(player) || !context.allowed(player, STATUS)) return;
-                        context.notice(player, failure == null && Boolean.TRUE.equals(updated)
-                                ? "§6[DM] Репорт #" + id + ": " + title(status) + "." : "§c[DM] Не удалось изменить статус репорта.");
+                        if (failure != null || !Boolean.TRUE.equals(updated))
+                            context.notice(player, "§c[DM] Не удалось изменить статус репорта. Обновите список.");
+                        else if (feedback) context.notice(player, "§6[DM] Репорт #" + id + ": " + title(status) + ".");
+                        if (failure == null && Boolean.TRUE.equals(updated) && active.getAsBoolean()) onSuccess.run();
                     }));
         }));
     }
 
     private void teleport(Player player, String rawId) {
+        teleport(player, rawId, false, () -> true, () -> { }, true);
+    }
+
+    void teleport(Player player, String rawId, boolean author, BooleanSupplier active, Runnable beforeTeleport) {
+        teleport(player, rawId, author, active, beforeTeleport, false);
+    }
+
+    private void teleport(Player player, String rawId, boolean author, BooleanSupplier active,
+                          Runnable beforeTeleport, boolean feedback) {
         if (!permitted(player, TELEPORT)) return;
         Long id = reportId(player, rawId);
         if (id == null || !budget(player, RequestGuard.Action.READ)) return;
         context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
-            if (!context.current(player) || !context.allowed(player, TELEPORT)) return;
+            if (!context.current(player) || !active.getAsBoolean() || !context.allowed(player, TELEPORT)) return;
             if (error != null) { failure(player); return; }
             if (!visible(player, report)) { unavailable(player); return; }
-            World world = reportWorld(player, report.dimensionId());
-            if (world == null || !Double.isFinite(report.x()) || !Double.isFinite(report.y()) || !Double.isFinite(report.z())) {
-                context.notice(player, "§c[DM] Мир или координаты репорта недоступны."); return;
+            Location target;
+            String targetUuid = author ? report.authorUuid() : report.targetUuid();
+            if (targetUuid != null) {
+                UUID uuid;
+                try { uuid = UUID.fromString(targetUuid); }
+                catch (IllegalArgumentException invalid) { unavailable(player); return; }
+                Player destination = player.getServer().getPlayer(uuid);
+                if (context.current(destination)) target = destination.getLocation();
+                else {
+                    // Paper reads the server's saved player data by UUID, never by display name.
+                    target = player.getServer().getOfflinePlayer(uuid).getLocation();
+                    if (target == null || target.getWorld() == null) {
+                        context.notice(player, "§c[DM] Последнее место пребывания игрока недоступно."); return;
+                    }
+                }
+            } else {
+                World world = reportWorld(player, report.dimensionId());
+                if (world == null || !Double.isFinite(report.x()) || !Double.isFinite(report.y()) || !Double.isFinite(report.z())) {
+                    context.notice(player, "§c[DM] Мир или координаты репорта недоступны."); return;
+                }
+                target = new Location(world, report.x(), report.y(), report.z(), player.getYaw(), player.getPitch());
             }
-            Location target = new Location(world, report.x(), report.y(), report.z(), player.getYaw(), player.getPitch());
+            if (!Double.isFinite(target.getX()) || !Double.isFinite(target.getY()) || !Double.isFinite(target.getZ())
+                    || !Float.isFinite(target.getYaw()) || !Float.isFinite(target.getPitch())) {
+                context.notice(player, "§c[DM] Координаты игрока недоступны."); return;
+            }
+            beforeTeleport.run();
             boolean moved = player.teleport(target, PlayerTeleportEvent.TeleportCause.COMMAND);
-            if (context.current(player)) context.notice(player, moved ? "§6[DM] Телепортация к репорту #" + id + "."
-                    : "§c[DM] Телепортация отменена.");
+            if (context.current(player) && (!moved || feedback)) context.notice(player,
+                    moved ? "§6[DM] Телепортация к репорту #" + id + "." : "§c[DM] Телепортация отменена.");
         }));
     }
 

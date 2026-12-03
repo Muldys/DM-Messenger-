@@ -67,6 +67,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
                                     StringArgumentType.getString(context, "message")))));
             dispatcher.register(CommandManager.literal("report")
                     .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.report.create"))
+                    .executes(context -> runtime.createReport(context.getSource(), ""))
                     .then(CommandManager.argument("message", StringArgumentType.greedyString())
                             .executes(context -> runtime.createReport(
                                     context.getSource(),

@@ -19,7 +19,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public final class SqliteStore implements dmmessenger.moderation.ModerationRepository {
-    private static final int SCHEMA_VERSION = 8;
+    private static final int SCHEMA_VERSION = 9;
     private static final String[] MIGRATIONS = {
             "/db/migrations/V001__initial.sql",
             "/db/migrations/V002__groups.sql",
@@ -28,8 +28,13 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             "/db/migrations/V005__messenger_extended.sql",
             "/db/migrations/V006__channel_voice.sql",
             "/db/migrations/V007__group_appearance.sql",
-            "/db/migrations/V008__group_moderators.sql"
+            "/db/migrations/V008__group_moderators.sql",
+            "/db/migrations/V009__report_participants.sql"
     };
+    private static final String REPORT_COLUMNS =
+            "id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z, "
+                    + "target_uuid, target_name, assigned_moderator_uuid, assigned_moderator_name, "
+                    + "resolved_moderator_uuid, resolved_moderator_name";
     private final ThreadPoolExecutor executor;
     private final Path file;
     private final int busyTimeout;
@@ -161,17 +166,18 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
 
 
 
+    @Override
     public CompletableFuture<Long> createReport(
             java.util.UUID authorUuid, String authorName, String body,
-            String dimensionId, double x, double y, double z) {
+            String dimensionId, double x, double y, double z, java.util.UUID targetUuid, String targetName) {
         return this.<Long>submit(connection -> {
             long now = Instant.now().toEpochMilli();
             connection.setAutoCommit(false);
             try {
                 long reportId;
                 try (var insert = connection.prepareStatement(
-                        "INSERT INTO reports(author_uuid, author_name, body, created_at, dimension_id, x, y, z, status, updated_at) "
-                                + "VALUES(?,?,?,?,?,?,?,?,'OPEN',?)")) {
+                        "INSERT INTO reports(author_uuid, author_name, body, created_at, dimension_id, x, y, z, "
+                                + "target_uuid, target_name, status, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,'OPEN',?)")) {
                     insert.setString(1, authorUuid.toString());
                     insert.setString(2, authorName);
                     insert.setString(3, body);
@@ -180,7 +186,9 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                     insert.setDouble(6, x);
                     insert.setDouble(7, y);
                     insert.setDouble(8, z);
-                    insert.setLong(9, now);
+                    insert.setString(9, targetUuid == null ? null : targetUuid.toString());
+                    insert.setString(10, targetName);
+                    insert.setLong(11, now);
                     insert.executeUpdate();
                 }
                 try (var idStmt = connection.createStatement();
@@ -208,12 +216,13 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
         });
     }
 
+    @Override
     public CompletableFuture<java.util.List<ReportSummary>> listReports(java.util.UUID authorFilterOrNull, int limit) {
         return this.<java.util.List<ReportSummary>>submit(connection -> {
             java.util.List<ReportSummary> result = new java.util.ArrayList<>();
-            String sql = authorFilterOrNull != null
-                    ? "SELECT id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z FROM reports WHERE author_uuid = ? ORDER BY id DESC LIMIT ?"
-                    : "SELECT id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z FROM reports ORDER BY id DESC LIMIT ?";
+            String sql = "SELECT " + REPORT_COLUMNS + " FROM reports"
+                    + (authorFilterOrNull != null ? " WHERE author_uuid = ?" : "")
+                    + " ORDER BY id DESC LIMIT ?";
             try (var ps = connection.prepareStatement(sql)) {
                 int idx = 1;
                 if (authorFilterOrNull != null) {
@@ -222,17 +231,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                 ps.setInt(idx, limit);
                 try (var rs = ps.executeQuery()) {
                     while (rs.next()) {
-                        result.add(new ReportSummary(
-                                rs.getLong("id"),
-                                rs.getString("author_uuid"),
-                                rs.getString("author_name"),
-                                rs.getString("body"),
-                                rs.getString("status"),
-                                rs.getLong("created_at"),
-                                rs.getString("dimension_id"),
-                                rs.getDouble("x"),
-                                rs.getDouble("y"),
-                                rs.getDouble("z")));
+                        result.add(readReport(rs));
                     }
                 }
             }
@@ -244,26 +243,34 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     public CompletableFuture<ReportSummary> getReport(long reportId) {
         return submit(connection -> {
             try (var query = connection.prepareStatement(
-                    "SELECT id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z FROM reports WHERE id = ?")) {
+                    "SELECT " + REPORT_COLUMNS + " FROM reports WHERE id = ?")) {
                 query.setLong(1, reportId);
                 try (var result = query.executeQuery()) {
                     if (!result.next()) return null;
-                    return new ReportSummary(result.getLong("id"), result.getString("author_uuid"),
-                            result.getString("author_name"), result.getString("body"), result.getString("status"),
-                            result.getLong("created_at"), result.getString("dimension_id"),
-                            result.getDouble("x"), result.getDouble("y"), result.getDouble("z"));
+                    return readReport(result);
                 }
             }
         });
     }
 
+    private static ReportSummary readReport(ResultSet result) throws SQLException {
+        return new ReportSummary(
+                result.getLong("id"), result.getString("author_uuid"), result.getString("author_name"),
+                result.getString("body"), result.getString("status"), result.getLong("created_at"),
+                result.getString("dimension_id"), result.getDouble("x"), result.getDouble("y"), result.getDouble("z"),
+                result.getString("target_uuid"), result.getString("target_name"),
+                result.getString("assigned_moderator_uuid"), result.getString("assigned_moderator_name"),
+                result.getString("resolved_moderator_uuid"), result.getString("resolved_moderator_name"));
+    }
+
+    @Override
     public CompletableFuture<Boolean> updateReportStatus(
-            long reportId, java.util.UUID actorUuid, String actorName, String toStatus) {
+            long reportId, java.util.UUID actorUuid, String actorName, String toStatus, String expectedStatus) {
         return this.<Boolean>submit(connection -> {
             long now = Instant.now().toEpochMilli();
             connection.setAutoCommit(false);
             try {
-                String fromStatus = null;
+                String fromStatus;
                 try (var select = connection.prepareStatement("SELECT status FROM reports WHERE id = ?")) {
                     select.setLong(1, reportId);
                     try (var rs = select.executeQuery()) {
@@ -274,18 +281,37 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                         fromStatus = rs.getString("status");
                     }
                 }
-                try (var update = connection.prepareStatement(
-                        "UPDATE reports SET status = ?, updated_at = ?, version = version + 1 WHERE id = ?")) {
+                if (expectedStatus != null && !expectedStatus.equals(fromStatus)) {
+                    connection.rollback();
+                    return false;
+                }
+                if (fromStatus.equals(toStatus)) {
+                    connection.commit();
+                    return true;
+                }
+                String actorId = actorUuid.toString();
+                try (var update = connection.prepareStatement("""
+                        UPDATE reports SET status = ?1, updated_at = ?2, version = version + 1,
+                            assigned_moderator_uuid = CASE ?1
+                                WHEN 'IN_PROGRESS' THEN ?3 WHEN 'OPEN' THEN NULL ELSE assigned_moderator_uuid END,
+                            assigned_moderator_name = CASE ?1
+                                WHEN 'IN_PROGRESS' THEN ?4 WHEN 'OPEN' THEN NULL ELSE assigned_moderator_name END,
+                            resolved_moderator_uuid = CASE ?1 WHEN 'RESOLVED' THEN ?3 END,
+                            resolved_moderator_name = CASE ?1 WHEN 'RESOLVED' THEN ?4 END
+                        WHERE id = ?5
+                        """)) {
                     update.setString(1, toStatus);
                     update.setLong(2, now);
-                    update.setLong(3, reportId);
+                    update.setString(3, actorId);
+                    update.setString(4, actorName);
+                    update.setLong(5, reportId);
                     update.executeUpdate();
                 }
                 try (var history = connection.prepareStatement(
                         "INSERT INTO report_status_history(report_id, actor_uuid, actor_name, from_status, to_status, changed_at) "
                                 + "VALUES(?,?,?,?,?,?)")) {
                     history.setLong(1, reportId);
-                    history.setString(2, actorUuid.toString());
+                    history.setString(2, actorId);
                     history.setString(3, actorName);
                     history.setString(4, fromStatus);
                     history.setString(5, toStatus);
