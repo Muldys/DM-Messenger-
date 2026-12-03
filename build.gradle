@@ -7,6 +7,10 @@ version = project.mod_version
 group = project.maven_group
 base { archivesName = project.archives_base_name }
 
+tasks.named('remapJar') {
+    archiveFileName = "DM-Messenger-${project.version}-fabric.jar"
+}
+
 repositories { mavenCentral() }
 
 loom {
@@ -82,7 +86,7 @@ tasks.named('check') {
 tasks.register('checkModuleBoundaries') {
     group = 'verification'
     description = 'Rejects platform dependencies in shared module sources.'
-    def sharedSources = files(subprojects.collect {
+    def sharedSources = files(subprojects.findAll { it.name != 'dm-server-paper' }.collect {
         it.fileTree('src/main/java') { include '**/*.java' }
     })
     inputs.files(sharedSources)

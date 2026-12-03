@@ -141,7 +141,7 @@ class ChatServiceTest {
     }
 
     @Test
-    void groupRequiresMembershipAndDeliversOnlyToOnlineModdedMembers() {
+    void groupRequiresMembershipAndDeliversToOnlineVanillaAndModdedMembers() {
         Fixture rejected = new Fixture();
         UUID outsider = rejected.add("outsider", "overworld", 0, 0);
         rejected.service.handleTabChat(outsider, "group:7", "hello");
@@ -160,7 +160,7 @@ class ChatServiceTest {
         f.groupResult.complete(f.group(sender, vanilla, offline));
         assertTrue(f.deliveries.isEmpty());
         f.runCallbacks();
-        assertEquals(List.of(sender), f.deliveredIds());
+        assertEquals(List.of(sender, vanilla), f.deliveredIds());
         assertEquals(List.of(sender, vanilla, offline), f.history.getFirst());
     }
 

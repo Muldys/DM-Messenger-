@@ -33,13 +33,26 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     private final ThreadPoolExecutor executor;
     private final Path file;
     private final int busyTimeout;
+    private final ConnectionFactory connectionFactory;
     private Connection connection;
     private volatile String engineVersion = "not opened";
     private boolean closing;
 
+    @FunctionalInterface
+    public interface ConnectionFactory { Connection open(Path file) throws Exception; }
+
     public SqliteStore(Path file, int busyTimeout, int queueCapacity) {
+        this(file, busyTimeout, queueCapacity, path -> {
+            Class.forName("org.sqlite.JDBC");
+            return DriverManager.getConnection("jdbc:sqlite:" + path);
+        });
+    }
+
+    /** Allows an adapter to isolate its JDBC driver from other server plugins. */
+    public SqliteStore(Path file, int busyTimeout, int queueCapacity, ConnectionFactory connectionFactory) {
         this.file = file.toAbsolutePath().normalize();
         this.busyTimeout = busyTimeout;
+        this.connectionFactory = java.util.Objects.requireNonNull(connectionFactory);
         this.executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(queueCapacity), task -> {
                     Thread thread = new Thread(task, "dmmessenger-sqlite");
@@ -53,8 +66,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
         return execute(c -> {
             if (connection != null) throw new IllegalStateException("БД уже открыта");
             Files.createDirectories(file.getParent());
-            Class.forName("org.sqlite.JDBC");
-            connection = DriverManager.getConnection("jdbc:sqlite:" + file);
+            connection = connectionFactory.open(file);
             try (var statement = connection.createStatement()) {
                 statement.execute("PRAGMA foreign_keys=ON");
                 statement.execute("PRAGMA busy_timeout=" + busyTimeout);
@@ -225,6 +237,23 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                 }
             }
             return result;
+        });
+    }
+
+    @Override
+    public CompletableFuture<ReportSummary> getReport(long reportId) {
+        return submit(connection -> {
+            try (var query = connection.prepareStatement(
+                    "SELECT id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z FROM reports WHERE id = ?")) {
+                query.setLong(1, reportId);
+                try (var result = query.executeQuery()) {
+                    if (!result.next()) return null;
+                    return new ReportSummary(result.getLong("id"), result.getString("author_uuid"),
+                            result.getString("author_name"), result.getString("body"), result.getString("status"),
+                            result.getLong("created_at"), result.getString("dimension_id"),
+                            result.getDouble("x"), result.getDouble("y"), result.getDouble("z"));
+                }
+            }
         });
     }
 

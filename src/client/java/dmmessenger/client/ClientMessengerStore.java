@@ -1,6 +1,7 @@
 package dmmessenger.client;
 
 import net.minecraft.client.MinecraftClient;
+import dmmessenger.messenger.DialogOrder;
 import dmmessenger.client.ui.MessengerScreen;
 import dmmessenger.network.MessengerDialogsPayload;
 import dmmessenger.network.MessengerEventPayload;
@@ -53,7 +54,15 @@ public final class ClientMessengerStore {
     }
 
     public synchronized void onDialogs(MessengerDialogsPayload payload) {
-        this.dialogs = payload.dialogs();
+        List<MessengerDialogsPayload.DialogEntry> incoming = new ArrayList<>();
+        for (var entry : payload.dialogs()) {
+            var recent = this.dialogs.stream().filter(old -> old.peerUuid().equals(entry.peerUuid())).findFirst().orElse(null);
+            // A snapshot started before a live event must not undo that event's activity.
+            incoming.add(recent != null && recent.lastMessageAt() > entry.lastMessageAt()
+                    ? new MessengerDialogsPayload.DialogEntry(entry.peerUuid(), entry.peerName(), entry.peerPrefix(), entry.online(),
+                            recent.lastPreview(), recent.lastMessageAt(), recent.unreadCount()) : entry);
+        }
+        this.dialogs = ordered(incoming);
         this.searchResults = payload.searchResults();
     }
 
@@ -68,7 +77,7 @@ public final class ClientMessengerStore {
         if (!samePeer || this.messages.isEmpty()) {
             this.messages.clear();
             this.messages.addAll(payload.messages());
-            if (MinecraftClient.getInstance().currentScreen instanceof MessengerScreen screen) {
+            if (openScreen() instanceof MessengerScreen screen) {
                 screen.scrollToBottom();
             }
         } else {
@@ -116,7 +125,7 @@ public final class ClientMessengerStore {
             boolean exists = this.messages.stream().anyMatch(m -> m.id() == msg.id());
             if (!exists) {
                 this.messages.add(msg);
-                if (MinecraftClient.getInstance().currentScreen instanceof MessengerScreen screen) {
+                if (openScreen() instanceof MessengerScreen screen) {
                     screen.onNewMessage(msg);
                     if (!msg.outgoing()) {
                         screen.markActiveRead();
@@ -136,13 +145,13 @@ public final class ClientMessengerStore {
                 updated.add(d);
             }
         }
-        boolean viewingNow = MinecraftClient.getInstance().currentScreen instanceof MessengerScreen
+        boolean viewingNow = openScreen() != null
                 && payload.peerUuid().equals(this.activePeerUuid);
         int newUnread = (msg.outgoing() || viewingNow) ? 0 : prevUnread + 1;
         updated.add(0, new MessengerDialogsPayload.DialogEntry(
                 payload.peerUuid(), payload.peerName(), payload.peerPrefix(), payload.online(),
                 preview, msg.createdAt(), newUnread));
-        this.dialogs = List.copyOf(updated);
+        this.dialogs = ordered(updated);
     }
 
     public synchronized void removeMessageLocally(long messageId) {
@@ -155,6 +164,7 @@ public final class ClientMessengerStore {
     }
 
     public synchronized void removeDialogLocally(String peerUuid) {
+        if (DialogOrder.pinned(peerUuid)) return;
         this.dialogs = this.dialogs.stream().filter(d -> !d.peerUuid().equals(peerUuid)).toList();
         if (peerUuid.equals(this.activePeerUuid)) {
             this.activePeerUuid = "";
@@ -165,6 +175,16 @@ public final class ClientMessengerStore {
     }
 
     public synchronized List<MessengerDialogsPayload.DialogEntry> dialogs() { return dialogs; }
+
+    private static List<MessengerDialogsPayload.DialogEntry> ordered(List<MessengerDialogsPayload.DialogEntry> entries) {
+        return entries.stream().sorted((left, right) -> DialogOrder.compare(left.peerUuid(), left.lastMessageAt(),
+                right.peerUuid(), right.lastMessageAt())).toList();
+    }
+
+    private static net.minecraft.client.gui.screen.Screen openScreen() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client == null ? null : client.currentScreen;
+    }
     public synchronized List<MessengerDialogsPayload.PlayerSearchEntry> searchResults() { return searchResults; }
     public synchronized String activePeerUuid() { return activePeerUuid; }
     public synchronized String activePeerName() { return activePeerName; }

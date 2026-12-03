@@ -22,7 +22,7 @@ public record VoiceDataPayload(long voiceId, int durationMs, byte[] audioData) i
         return new Messages.VoiceData(voiceId, durationMs, audioData);
     }
 
-    private static VoiceDataPayload fromProtocol(Messages.VoiceData value) {
+    public static VoiceDataPayload fromProtocol(Messages.VoiceData value) {
         return new VoiceDataPayload(value.voiceId(), value.durationMs(), value.audioData());
     }
 

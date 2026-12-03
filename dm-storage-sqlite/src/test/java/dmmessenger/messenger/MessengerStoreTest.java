@@ -24,6 +24,27 @@ class MessengerStoreTest {
     }
 
     @Test
+    void joinedIdentityRepairsLabelsWithoutChangingMessageRecipientOrPrivateSettings() {
+        UUID sender = UUID.randomUUID(), receiver = UUID.randomUUID();
+        try (var db = open()) {
+            MessengerStore messages = new MessengerStore(db);
+            String prefix = receiver.toString().substring(0, 8);
+            messages.saveMessage(sender, "Alice", receiver, prefix, "original", null, false).join();
+            messages.setPmEnabled(receiver, prefix, false).join();
+            messages.rememberPlayer(receiver, "Muldys").join();
+            assertEquals(receiver, messages.findKnownPlayer("muldys").join().uuid());
+            assertEquals("Muldys", messages.findKnownPlayer(receiver).join().name());
+            assertNull(messages.findKnownPlayer(prefix).join());
+            assertEquals("Muldys", messages.loadDialogs(sender, 10).join().getFirst().peerName());
+            assertFalse(messages.loadPmSettings().join().get(receiver));
+            var history = messages.loadHistory(receiver, sender, 0, 10).join();
+            assertEquals(1, history.size());
+            assertEquals(receiver, history.getFirst().receiverUuid());
+            assertEquals("original", history.getFirst().body());
+        }
+    }
+
+    @Test
     void messagesPersistAcrossRestartWithPaginationAndReadReceipts() {
         UUID alice = UUID.randomUUID();
         UUID bob = UUID.randomUUID();
@@ -74,6 +95,8 @@ class MessengerStoreTest {
             assertEquals(1, found.size());
             assertEquals("BuilderBob", found.getFirst().name());
             assertTrue(ms.searchKnownPlayers("builder", bob, 10).join().isEmpty());
+            assertEquals(found.getFirst(), ms.findKnownPlayer("builderbob").join());
+            assertNull(ms.findKnownPlayer("builder").join());
         }
     }
 }

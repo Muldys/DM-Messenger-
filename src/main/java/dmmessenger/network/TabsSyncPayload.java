@@ -43,7 +43,7 @@ public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPayload {
         return new Messages.TabsSync(tabs.stream().map(TabEntry::toProtocol).toList());
     }
 
-    private static TabsSyncPayload fromProtocol(Messages.TabsSync value) {
+    public static TabsSyncPayload fromProtocol(Messages.TabsSync value) {
         return new TabsSyncPayload(value.tabs().stream().map(TabEntry::fromProtocol).toList());
     }
 

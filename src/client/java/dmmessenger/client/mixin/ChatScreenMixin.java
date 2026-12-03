@@ -1,6 +1,6 @@
 package dmmessenger.client.mixin;
 
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import dmmessenger.client.network.ClientTransport;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.Screen;
@@ -58,7 +58,9 @@ public abstract class ChatScreenMixin extends Screen {
     @Inject(method = "init", at = @At("TAIL"))
     private void dmmessenger$onInit(CallbackInfo ci) {
         this.dmmessenger$textColorPicker.close();
-        if (this.chatField != null) this.chatField.setWidth(Math.max(40, this.chatField.getWidth() - 24));
+        if (this.chatField != null && !ClientTabStore.get().tabs().isEmpty()) {
+            this.chatField.setWidth(Math.max(40, this.chatField.getWidth() - 24));
+        }
         ClientTabStore.get().clearActiveUnread();
         this.contextPlayer = null;
         this.contextPlayerColor = null;
@@ -144,8 +146,8 @@ public abstract class ChatScreenMixin extends Screen {
                     playUiClick();
                     if (option.command().startsWith("__open_messenger:")) {
                         String target = option.command().substring("__open_messenger:".length());
-                        if (ClientPlayNetworking.canSend(MessengerActionPayload.ID)) {
-                            ClientPlayNetworking.send(new MessengerActionPayload("OPEN_BY_NAME", "", 0L, target));
+                        if (ClientTransport.canSend(MessengerActionPayload.ID)) {
+                            ClientTransport.send(new MessengerActionPayload("OPEN_BY_NAME", "", 0L, target));
                         }
                     } else if (this.chatField != null) {
                         this.chatField.setText(option.command());
@@ -169,24 +171,20 @@ public abstract class ChatScreenMixin extends Screen {
         ChatUiRenderer.TabBarLayout layout = ChatUiRenderer.computeTabBarLayout(
                 this.textRenderer, tabs, this.width, this.height, this.tabScrollOffset);
         if (layout.messengerButtonContains(mouseX, mouseY)) {
-            playUiClick();
-            if (ClientPlayNetworking.canSend(MessengerActionPayload.ID)) {
-                ClientPlayNetworking.send(new MessengerActionPayload("LOAD_DIALOGS", "", 0L, ""));
-            }
-            if (this.client != null) {
-                this.client.setScreen(new MessengerScreen());
+            if (ClientTransport.canSend(MessengerActionPayload.ID)) {
+                playUiClick();
+                ClientTransport.send(new MessengerActionPayload("LOAD_DIALOGS", "", 0L, ""));
+                if (this.client != null) this.client.setScreen(new MessengerScreen());
             }
             cir.setReturnValue(true);
             return;
         }
         if (layout.groupsButtonContains(mouseX, mouseY)) {
-            playUiClick();
-            ClientGroupsStore.get().clearStatus();
-            if (ClientPlayNetworking.canSend(GroupActionPayload.ID)) {
-                ClientPlayNetworking.send(new GroupActionPayload("LIST_MY", 0, "", ""));
-            }
-            if (this.client != null) {
-                this.client.setScreen(new GroupsScreen());
+            if (ClientTransport.canSend(GroupActionPayload.ID)) {
+                playUiClick();
+                ClientGroupsStore.get().clearStatus();
+                ClientTransport.send(new GroupActionPayload("LIST_MY", 0, "", ""));
+                if (this.client != null) this.client.setScreen(new GroupsScreen());
             }
             cir.setReturnValue(true);
             return;
@@ -237,12 +235,12 @@ public abstract class ChatScreenMixin extends Screen {
     private void dmmessenger$onSendMessage(String chatText, boolean addToHistory, CallbackInfo ci) {
         if (chatText == null || chatText.isEmpty() || chatText.startsWith("/")) return;
         if (ClientTabStore.get().tabs().isEmpty()) return;
-        if (!ClientPlayNetworking.canSend(TabChatSendPayload.ID)) return;
+        if (!ClientTransport.canSend(TabChatSendPayload.ID)) return;
 
         if (addToHistory && this.client != null) {
             this.client.inGameHud.getChatHud().addToMessageHistory(chatText);
         }
-        ClientPlayNetworking.send(new TabChatSendPayload(ClientTabStore.get().activeTabId(), chatText));
+        ClientTransport.send(new TabChatSendPayload(ClientTabStore.get().activeTabId(), chatText));
         ci.cancel();
     }
 
@@ -257,10 +255,10 @@ public abstract class ChatScreenMixin extends Screen {
                     byte[] cached = VoiceAudioEngine.get().cachedVoice(voiceId);
                     if (cached != null) {
                         VoiceAudioEngine.get().play(voiceId, cached);
-                    } else if (ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+                    } else if (ClientTransport.canSend(VoiceRequestPayload.ID)) {
                         boolean alreadyPending = VoiceAudioEngine.get().isPending(voiceId);
                         VoiceAudioEngine.get().markPending(voiceId);
-                        if (!alreadyPending) ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
+                        if (!alreadyPending) ClientTransport.send(new VoiceRequestPayload(voiceId));
                     }
                     return true;
                 } catch (NumberFormatException ignored) { return true; }
