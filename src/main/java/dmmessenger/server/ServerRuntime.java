@@ -8,6 +8,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
 import dmmessenger.DMMessenger;
 import dmmessenger.chat.ChatRouter;
+import dmmessenger.chat.EmojiCatalog;
 import dmmessenger.config.ConfigLoader;
 import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.config.TabDefinition;
@@ -625,7 +626,7 @@ public final class ServerRuntime implements AutoCloseable {
             return 0;
         }
         int maxLen = config.get().messenger().maxMessageLength();
-        String trimmed = message.trim();
+        String trimmed = EmojiCatalog.replaceAliases(message).trim();
         if (trimmed.isEmpty()) return 0;
         if (trimmed.length() > maxLen) {
             trimmed = trimmed.substring(0, maxLen);
@@ -1081,7 +1082,8 @@ public final class ServerRuntime implements AutoCloseable {
 
         if (target.startsWith("group:")) {
             if (!opts.groupsChatsVoice()) {
-                sender.sendMessage(Text.literal("[DM] Voice messages are disabled in group chats."), false);
+                sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_groups",
+                        "[DM] Голосовые сообщения в групповых чатах отключены."), false);
                 return;
             }
             long groupId;
@@ -1091,7 +1093,8 @@ public final class ServerRuntime implements AutoCloseable {
                 if (closed.get() || sender.isDisconnected() || error != null || details == null) return;
                 if (!details.members().stream().anyMatch(m -> m.playerUuid().equals(sender.getUuid()))) return;
                 if (!details.voiceEnabled()) {
-                    sender.sendMessage(Text.literal("[DM] Voice messages are disabled in this group."), false);
+                    sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_group",
+                            "[DM] В этой группе голосовые сообщения отключены."), false);
                     return;
                 }
                 List<ServerPlayerEntity> recipients = new ArrayList<>();
@@ -1119,7 +1122,8 @@ public final class ServerRuntime implements AutoCloseable {
         if (("local".equals(subType) && !opts.localChatVoice())
                 || ("global".equals(subType) && !opts.globalChatVoice())
                 || ("admin".equals(subType) && !opts.adminChatVoice())) {
-            sender.sendMessage(Text.literal("[DM] Voice messages are disabled in this chat."), false);
+            sender.sendMessage(Text.translatableWithFallback("dmmessenger.voice.disabled_chat",
+                    "[DM] В этом чате голосовые сообщения отключены."), false);
             return;
         }
         var channel = config.get().channels().get(subType);
@@ -1164,17 +1168,20 @@ public final class ServerRuntime implements AutoCloseable {
                 if (!sender.isDisconnected()) sender.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
                 return;
             }
-            String prefix = "local".equals(subType) ? "[Л] " : ("global".equals(subType) ? "[Г] " : "");
-            String body = prefix + sender.getName().getString() + ": Голосовое сообщение";
             String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
-            Text line = Text.literal(prefix + sender.getName().getString() + ": ")
-                    .append(Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).styled(style -> style
+            Text voice = Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).styled(style -> style
                             .withColor(0x75B7FF)
                             .withClickEvent(new net.minecraft.text.ClickEvent(
                                     net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND,
-                                    "__dm_voice:" + saved.voiceId()))));
+                                    "__dm_voice:" + saved.voiceId())));
+            Text line = "group".equals(channelType)
+                    ? Text.literal(sender.getName().getString() + ": ").append(voice)
+                    : chat.formatVoiceMessage(sender, subType, voice);
+            String body = line.getString();
+            boolean hasListener = false;
             for (ServerPlayerEntity recipient : recipients) {
                 if (recipient.isDisconnected() || !hasClient(recipient.getUuid())) continue;
+                if (!recipient.getUuid().equals(sender.getUuid())) hasListener = true;
                 ServerPlayNetworking.send(recipient, new TabMessagePayload(
                         "group".equals(channelType) ? dialogId : ("admin".equals(channelType) ? "admin" : "general"), line));
                 if (ServerPlayNetworking.canSend(recipient, MessengerEventPayload.ID)) {
@@ -1184,6 +1191,10 @@ public final class ServerRuntime implements AutoCloseable {
                                     recipient.getUuid().equals(sender.getUuid()), body,
                                     saved.voiceId(), durationMs, saved.createdAt(), true)));
                 }
+            }
+            if ("local".equals(subType) && !hasListener && !sender.isDisconnected() && hasClient(sender.getUuid())) {
+                ServerPlayNetworking.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
+                        "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
             }
         }));
     }

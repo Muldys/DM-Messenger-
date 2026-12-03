@@ -62,15 +62,33 @@ public final class ModText {
 
     /** Translate only structured mod labels, keeping player text and click styles intact. */
     public static Text localizeChatMessage(Text message) {
+        return localizeChatMessage(message, isEnglish());
+    }
+
+    static Text localizeChatMessage(Text message, boolean english) {
         MutableText localized;
-        if (message.getContent() instanceof TranslatableTextContent content
-                && "dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
-            localized = Text.literal("[▶ " + tr("Голосовое", "Voice") + " " + content.getArgs()[0] + "]");
+        if (message.getContent() instanceof TranslatableTextContent content) {
+            String notice = switch (content.getKey()) {
+                case "dmmessenger.voice.disabled_group" -> english
+                        ? "[DM] Voice messages are disabled in this group." : "[DM] В этой группе голосовые сообщения отключены.";
+                case "dmmessenger.voice.disabled_groups" -> english
+                        ? "[DM] Voice messages are disabled in group chats." : "[DM] Голосовые сообщения в групповых чатах отключены.";
+                case "dmmessenger.voice.disabled_chat" -> english
+                        ? "[DM] Voice messages are disabled in this chat." : "[DM] В этом чате голосовые сообщения отключены.";
+                case "dmmessenger.local.no_receivers" -> english ? "Nobody is close enough to hear you."
+                        : content.getFallback() != null ? content.getFallback() : "Поблизости нет игроков, которые могли бы вас услышать";
+                default -> null;
+            };
+            if ("dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
+                localized = Text.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + content.getArgs()[0] + "]");
+            } else {
+                localized = notice == null ? MutableText.of(message.getContent()) : Text.literal(notice);
+            }
         } else {
             localized = MutableText.of(message.getContent());
         }
         localized.setStyle(message.getStyle());
-        for (Text child : message.getSiblings()) localized.append(localizeChatMessage(child));
+        for (Text child : message.getSiblings()) localized.append(localizeChatMessage(child, english));
         return localized;
     }
 
