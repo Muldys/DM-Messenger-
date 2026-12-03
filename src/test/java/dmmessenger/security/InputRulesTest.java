@@ -1,5 +1,6 @@
 package dmmessenger.security;
 
+import dmmessenger.network.TabChatSendPayload;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.registry.DynamicRegistryManager;
@@ -20,7 +21,8 @@ class InputRulesTest {
         var buf = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
         try {
             buf.writeString("a".repeat(65));
-            assertThrows(io.netty.handler.codec.DecoderException.class, () -> InputRules.string(64).decode(buf));
+            buf.writeString("message");
+            assertThrows(io.netty.handler.codec.DecoderException.class, () -> TabChatSendPayload.CODEC.decode(buf));
         } finally { buf.release(); }
     }
 }

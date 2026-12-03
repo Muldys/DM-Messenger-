@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 import java.util.List;
 
@@ -18,6 +19,10 @@ public record MessengerDialogsPayload(
 ) implements CustomPayload {
     public static final Id<MessengerDialogsPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_dialogs"));
 
+    public static final PacketCodec<RegistryByteBuf, MessengerDialogsPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.MESSENGER_DIALOGS, MessengerDialogsPayload::toProtocol, MessengerDialogsPayload::fromProtocol
+    );
+
     public record DialogEntry(
             String peerUuid,
             String peerName,
@@ -27,46 +32,44 @@ public record MessengerDialogsPayload(
             long lastMessageAt,
             int unreadCount
     ) {
-        public static final PacketCodec<RegistryByteBuf, DialogEntry> CODEC =
-                PacketCodec.ofStatic(DialogEntry::write, DialogEntry::read);
+        public static final PacketCodec<RegistryByteBuf, DialogEntry> CODEC = FabricPayloadCodec.bind(
+                V4Codecs.DIALOG_ENTRY, DialogEntry::toProtocol, DialogEntry::fromProtocol
+        );
 
-        private static void write(RegistryByteBuf buf, DialogEntry e) {
-            buf.writeString(e.peerUuid());
-            buf.writeString(e.peerName());
-            buf.writeString(e.peerPrefix());
-            buf.writeBoolean(e.online());
-            buf.writeString(e.lastPreview());
-            buf.writeVarLong(e.lastMessageAt());
-            buf.writeVarInt(e.unreadCount());
+        Messages.DialogEntry toProtocol() {
+            return new Messages.DialogEntry(peerUuid, peerName, peerPrefix, online, lastPreview, lastMessageAt,
+                    unreadCount);
         }
 
-        private static DialogEntry read(RegistryByteBuf buf) {
-            return new DialogEntry(
-                    buf.readString(),
-                    buf.readString(),
-                    buf.readString(),
-                    buf.readBoolean(),
-                    buf.readString(),
-                    buf.readVarLong(),
-                    buf.readVarInt());
+        static DialogEntry fromProtocol(Messages.DialogEntry value) {
+            return new DialogEntry(value.peerUuid(), value.peerName(), value.peerPrefix(), value.online(),
+                    value.lastPreview(), value.lastMessageAt(), value.unreadCount());
         }
     }
 
     public record PlayerSearchEntry(String uuid, String name, String prefix, boolean online) {
-        public static final PacketCodec<RegistryByteBuf, PlayerSearchEntry> CODEC = PacketCodec.tuple(
-                PacketCodecs.STRING, PlayerSearchEntry::uuid,
-                PacketCodecs.STRING, PlayerSearchEntry::name,
-                PacketCodecs.STRING, PlayerSearchEntry::prefix,
-                PacketCodecs.BOOL, PlayerSearchEntry::online,
-                PlayerSearchEntry::new
+        public static final PacketCodec<RegistryByteBuf, PlayerSearchEntry> CODEC = FabricPayloadCodec.bind(
+                V4Codecs.PLAYER_SEARCH_ENTRY, PlayerSearchEntry::toProtocol, PlayerSearchEntry::fromProtocol
         );
+
+        Messages.PlayerSearchEntry toProtocol() {
+            return new Messages.PlayerSearchEntry(uuid, name, prefix, online);
+        }
+
+        static PlayerSearchEntry fromProtocol(Messages.PlayerSearchEntry value) {
+            return new PlayerSearchEntry(value.uuid(), value.name(), value.prefix(), value.online());
+        }
     }
 
-    public static final PacketCodec<RegistryByteBuf, MessengerDialogsPayload> CODEC = PacketCodec.tuple(
-            DialogEntry.CODEC.collect(PacketCodecs.toList()), MessengerDialogsPayload::dialogs,
-            PlayerSearchEntry.CODEC.collect(PacketCodecs.toList()), MessengerDialogsPayload::searchResults,
-            MessengerDialogsPayload::new
-    );
+    private Messages.MessengerDialogs toProtocol() {
+        return new Messages.MessengerDialogs(dialogs.stream().map(DialogEntry::toProtocol).toList(),
+                searchResults.stream().map(PlayerSearchEntry::toProtocol).toList());
+    }
+
+    private static MessengerDialogsPayload fromProtocol(Messages.MessengerDialogs value) {
+        return new MessengerDialogsPayload(value.dialogs().stream().map(DialogEntry::fromProtocol).toList(),
+                value.searchResults().stream().map(PlayerSearchEntry::fromProtocol).toList());
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {

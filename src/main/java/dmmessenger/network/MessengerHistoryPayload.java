@@ -1,11 +1,12 @@
 package dmmessenger.network;
 
+import dmmessenger.DMMessenger;
+import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.V4Codecs;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
 import net.minecraft.network.packet.CustomPayload;
 import net.minecraft.util.Identifier;
-import dmmessenger.DMMessenger;
 
 import java.util.List;
 
@@ -22,6 +23,10 @@ public record MessengerHistoryPayload(
 ) implements CustomPayload {
     public static final Id<MessengerHistoryPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_history"));
 
+    public static final PacketCodec<RegistryByteBuf, MessengerHistoryPayload> CODEC = FabricPayloadCodec.bind(
+            V4Codecs.MESSENGER_HISTORY, MessengerHistoryPayload::toProtocol, MessengerHistoryPayload::fromProtocol
+    );
+
     public record MessageEntry(
             long id,
             boolean outgoing,
@@ -31,40 +36,29 @@ public record MessengerHistoryPayload(
             long createdAt,
             boolean read
     ) {
-        public static final PacketCodec<RegistryByteBuf, MessageEntry> CODEC =
-                PacketCodec.ofStatic(MessageEntry::write, MessageEntry::read);
+        public static final PacketCodec<RegistryByteBuf, MessageEntry> CODEC = FabricPayloadCodec.bind(
+                V4Codecs.MESSAGE_ENTRY, MessageEntry::toProtocol, MessageEntry::fromProtocol
+        );
 
-        private static void write(RegistryByteBuf buf, MessageEntry e) {
-            buf.writeVarLong(e.id());
-            buf.writeBoolean(e.outgoing());
-            buf.writeString(e.body());
-            buf.writeVarLong(e.voiceId());
-            buf.writeVarInt(e.voiceDurationMs());
-            buf.writeVarLong(e.createdAt());
-            buf.writeBoolean(e.read());
+        Messages.MessageEntry toProtocol() {
+            return new Messages.MessageEntry(id, outgoing, body, voiceId, voiceDurationMs, createdAt, read);
         }
 
-        private static MessageEntry read(RegistryByteBuf buf) {
-            return new MessageEntry(
-                    buf.readVarLong(),
-                    buf.readBoolean(),
-                    buf.readString(),
-                    buf.readVarLong(),
-                    buf.readVarInt(),
-                    buf.readVarLong(),
-                    buf.readBoolean());
+        static MessageEntry fromProtocol(Messages.MessageEntry value) {
+            return new MessageEntry(value.id(), value.outgoing(), value.body(), value.voiceId(),
+                    value.voiceDurationMs(), value.createdAt(), value.read());
         }
     }
 
-    public static final PacketCodec<RegistryByteBuf, MessengerHistoryPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.STRING, MessengerHistoryPayload::peerUuid,
-            PacketCodecs.STRING, MessengerHistoryPayload::peerName,
-            PacketCodecs.STRING, MessengerHistoryPayload::peerPrefix,
-            PacketCodecs.BOOL, MessengerHistoryPayload::online,
-            PacketCodecs.BOOL, MessengerHistoryPayload::hasMore,
-            MessageEntry.CODEC.collect(PacketCodecs.toList()), MessengerHistoryPayload::messages,
-            MessengerHistoryPayload::new
-    );
+    private Messages.MessengerHistory toProtocol() {
+        return new Messages.MessengerHistory(peerUuid, peerName, peerPrefix, online, hasMore,
+                messages.stream().map(MessageEntry::toProtocol).toList());
+    }
+
+    private static MessengerHistoryPayload fromProtocol(Messages.MessengerHistory value) {
+        return new MessengerHistoryPayload(value.peerUuid(), value.peerName(), value.peerPrefix(), value.online(),
+                value.hasMore(), value.messages().stream().map(MessageEntry::fromProtocol).toList());
+    }
 
     @Override
     public Id<? extends CustomPayload> getId() {
