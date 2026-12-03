@@ -14,6 +14,8 @@ import dmmessenger.groups.GroupStore;
 import dmmessenger.moderation.MuteDurationParser;
 import dmmessenger.network.TabMessagePayload;
 import dmmessenger.permissions.PermissionService;
+import dmmessenger.security.InputRules;
+import dmmessenger.security.RequestGuard;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +38,9 @@ public final class ChatRouter {
     private final GroupStore groupStore;
     private final ChatFormatter formatter = new ChatFormatter();
     private ChannelMessageListener channelListener;
+    private RequestGuard requestGuard;
+
+    public void setRequestGuard(RequestGuard guard) { this.requestGuard = guard; }
 
     @FunctionalInterface
     public interface ChannelMessageListener {
@@ -64,6 +69,7 @@ public final class ChatRouter {
         this.customNicknameLookup = customNicknameLookup;
         this.isGlobalDefault = isGlobalDefault;
         this.groupStore = groupStore;
+        this.requestGuard = new RequestGuard(config.get().security());
     }
 
     public static boolean inLocalRange(double x1, double z1, double x2, double z2, double radius) {
@@ -71,7 +77,8 @@ public final class ChatRouter {
     }
 
     public void handleTabChat(ServerPlayerEntity sender, String tabId, String message) {
-        if (message == null || message.isBlank()) return;
+        if (!InputRules.text(tabId, InputRules.MAX_TARGET, false)
+                || !InputRules.text(message, Math.min(config.get().messenger().maxMessageLength(), config.get().security().limits().maxTextLength()), false)) return;
         if ("admin".equals(tabId)) {
             handleAdminCommand(sender.getCommandSource(), message);
         } else if (tabId != null && tabId.startsWith("group:")) {
@@ -87,6 +94,7 @@ public final class ChatRouter {
     }
 
     private void sendGroupMessage(ServerPlayerEntity sender, long groupId, String message) {
+        if (!acceptMessage(sender, message)) return;
         String body = EmojiCatalog.replaceAliases(message);
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
         if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
@@ -126,7 +134,7 @@ public final class ChatRouter {
     }
 
     public void handleGeneralChatMessage(ServerPlayerEntity sender, String rawMessage, boolean selectedGlobal) {
-        if (rawMessage == null || rawMessage.isBlank()) return;
+        if (!acceptMessage(sender, rawMessage)) return;
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
         if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
             sendMuteNotice(sender, mute);
@@ -151,7 +159,8 @@ public final class ChatRouter {
     }
 
     public int handleAdminCommand(ServerCommandSource source, String message) {
-        if (message == null || message.isBlank()) return 0;
+        if (!InputRules.text(message, Math.min(config.get().messenger().maxMessageLength(), config.get().security().limits().maxTextLength()), false)) return 0;
+        if (source.getPlayer() != null && !acceptMessage(source.getPlayer(), message)) return 0;
         message = EmojiCatalog.replaceAliases(message);
         ConfigSnapshot snap = config.get();
         ChannelDefinition admin = snap.channels().get("admin");
@@ -364,6 +373,14 @@ public final class ChatRouter {
         ChannelDefinition channel = config.get().channels().get(channelId);
         return formatChannelMessage(sender, channelId, channel == null ? "{player}: {message}" : channel.format(),
                 "", null, voice);
+    }
+
+    private boolean acceptMessage(ServerPlayerEntity sender, String message) {
+        if (!InputRules.text(message, Math.min(config.get().messenger().maxMessageLength(), config.get().security().limits().maxTextLength()), false)) return false;
+        if (requestGuard.allow(sender.getUuid(), RequestGuard.Action.CHAT)) return true;
+        if (requestGuard.shouldNotify(sender.getUuid())) sender.sendMessage(Text.translatableWithFallback(
+                "dmmessenger.security.throttled", "[DM] Слишком много запросов. Повторите позже."), false);
+        return false;
     }
 
     private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message) {

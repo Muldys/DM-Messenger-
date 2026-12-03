@@ -16,7 +16,15 @@ class ConfigLoaderTest {
         assertEquals(6, config.channels().size());
         assertEquals(2, config.tabs().size());
         assertEquals("refresh", config.reportButtons().get(49));
-        try (var files = Files.list(directory)) { assertEquals(7, files.count()); }
+        try (var files = Files.list(directory)) { assertEquals(8, files.count()); }
+        assertEquals(SecurityOptions.DEFAULTS, config.security());
+    }
+
+    @Test void rejectsUnsafeSecurityBudgets() throws Exception {
+        var loader = new ConfigLoader(directory);
+        loader.load();
+        replace("security.yml", "player_budget_percent: 100", "player_budget_percent: 0");
+        assertThrows(ConfigException.class, loader::load);
     }
 
     @Test void acceptsBothYamlOnOffRepresentations() {

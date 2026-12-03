@@ -8,6 +8,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModTextTest {
     @Test
+    void throttlingNoticeFollowsModLanguage() {
+        Text notice = Text.translatableWithFallback("dmmessenger.security.throttled", "fallback");
+        assertEquals("[DM] Слишком много запросов. Повторите позже.", ModText.localizeChatMessage(notice, false).getString());
+        assertEquals("[DM] Too many requests. Please try again later.", ModText.localizeChatMessage(notice, true).getString());
+    }
+    @Test
     void voiceDisabledNoticesFollowTheModLanguage() {
         Text notice = Text.translatableWithFallback("dmmessenger.voice.disabled_group", "English server fallback");
         assertEquals("[DM] В этой группе голосовые сообщения отключены.", ModText.localizeChatMessage(notice, false).getString());

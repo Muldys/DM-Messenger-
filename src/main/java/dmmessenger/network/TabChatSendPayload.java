@@ -14,8 +14,8 @@ public record TabChatSendPayload(String tabId, String message) implements Custom
     public static final Id<TabChatSendPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "tab_chat_send"));
 
     public static final PacketCodec<RegistryByteBuf, TabChatSendPayload> CODEC = PacketCodec.tuple(
-            PacketCodecs.STRING, TabChatSendPayload::tabId,
-            PacketCodecs.STRING, TabChatSendPayload::message,
+            dmmessenger.security.InputRules.string(64), TabChatSendPayload::tabId,
+            dmmessenger.security.InputRules.string(2000), TabChatSendPayload::message,
             TabChatSendPayload::new
     );
 
