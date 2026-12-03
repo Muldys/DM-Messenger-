@@ -3,6 +3,7 @@ package dmmessenger.client;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.option.KeyBinding;
@@ -12,6 +13,7 @@ import dmmessenger.DMMessenger;
 import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.client.ui.GroupsScreen;
 import dmmessenger.client.ui.MessengerScreen;
+import dmmessenger.client.ui.ModText;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
 import dmmessenger.network.HelloPayload;
@@ -31,6 +33,7 @@ public final class DMMessengerClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> ModText.localizeChatMessage(message));
         messengerKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.dmmessenger.messenger",
                 InputUtil.Type.KEYSYM,
@@ -77,11 +80,13 @@ public final class DMMessengerClient implements ClientModInitializer {
                 context.client().execute(() -> ClientMessengerStore.get().onHistory(payload)));
         ClientPlayNetworking.registerGlobalReceiver(MessengerEventPayload.ID, (payload, context) ->
                 context.client().execute(() -> ClientMessengerStore.get().onEvent(payload)));
-        ClientPlayNetworking.registerGlobalReceiver(VoiceDataPayload.ID, (payload, context) ->
+        ClientPlayNetworking.registerGlobalReceiver(VoiceDataPayload.ID, (payload, context) -> {
+                var sourcePlayer = context.player();
                 context.client().execute(() -> {
-                    VoiceAudioEngine.get().cacheVoice(payload.voiceId(), payload.audioData());
-                    VoiceAudioEngine.get().play(payload.voiceId(), payload.audioData());
-                }));
+                    if (context.client().player != sourcePlayer) return;
+                    VoiceAudioEngine.get().receiveVoice(payload.voiceId(), payload.audioData());
+                });
+        });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             ClientTabStore.get().reset();
             ClientGroupsStore.get().reset();

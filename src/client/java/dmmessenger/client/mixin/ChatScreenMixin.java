@@ -13,6 +13,7 @@ import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -23,6 +24,8 @@ import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.client.ui.ChatUiRenderer;
 import dmmessenger.client.ui.GroupsScreen;
 import dmmessenger.client.ui.MessengerScreen;
+import dmmessenger.client.ui.TextColorPicker;
+import dmmessenger.client.ui.InputPreview;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.MessengerActionPayload;
 import dmmessenger.network.TabChatSendPayload;
@@ -45,6 +48,8 @@ public abstract class ChatScreenMixin extends Screen {
     private int contextX;
     private int contextY;
     private int tabScrollOffset;
+    @Unique
+    private final TextColorPicker dmmessenger$textColorPicker = new TextColorPicker();
 
     protected ChatScreenMixin(Text title) {
         super(title);
@@ -52,6 +57,8 @@ public abstract class ChatScreenMixin extends Screen {
 
     @Inject(method = "init", at = @At("TAIL"))
     private void dmmessenger$onInit(CallbackInfo ci) {
+        this.dmmessenger$textColorPicker.close();
+        if (this.chatField != null) this.chatField.setWidth(Math.max(40, this.chatField.getWidth() - 24));
         ClientTabStore.get().clearActiveUnread();
         this.contextPlayer = null;
         this.contextPlayerColor = null;
@@ -80,10 +87,24 @@ public abstract class ChatScreenMixin extends Screen {
             ChatUiRenderer.renderContextMenu(context, this.textRenderer,
                     this.contextPlayer, this.contextPlayerColor, menu, mouseX, mouseY);
         }
+        if (!ClientTabStore.get().tabs().isEmpty()) {
+            TextColorPicker.renderButton(context, this.width - 22, this.height - 14, 20, 12,
+                    this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseX,
+                    this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseY);
+            Text preview = this.chatField == null ? null : InputPreview.formatted(this.chatField.getText());
+            int previewHeight = InputPreview.height(this.textRenderer, preview, this.width - 8);
+            InputPreview.render(context, this.textRenderer, preview, 4,
+                    ChatUiRenderer.tabsTopY(this.height) - previewHeight - 4, this.width - 8);
+        }
+        this.dmmessenger$textColorPicker.render(context, this.textRenderer, this.width, this.height, mouseX, mouseY, delta);
     }
 
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
     private void dmmessenger$onKeyPressed(int keyCode, int scanCode, int modifiers, CallbackInfoReturnable<Boolean> cir) {
+        if (this.dmmessenger$textColorPicker.isOpen()) {
+            cir.setReturnValue(this.dmmessenger$textColorPicker.keyPressed(keyCode, scanCode, modifiers));
+            return;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.contextPlayer != null) {
             this.contextPlayer = null;
             this.contextPlayerColor = null;
@@ -93,6 +114,20 @@ public abstract class ChatScreenMixin extends Screen {
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
     private void dmmessenger$onMouseClicked(double mouseX, double mouseY, int button, CallbackInfoReturnable<Boolean> cir) {
+        if (this.dmmessenger$textColorPicker.isOpen()) {
+            cir.setReturnValue(this.dmmessenger$textColorPicker.mouseClicked(mouseX, mouseY, button));
+            return;
+        }
+        if (button == 0 && !ClientTabStore.get().tabs().isEmpty()
+                && mouseX >= this.width - 22 && mouseX < this.width - 2
+                && mouseY >= this.height - 14 && mouseY < this.height - 2 && this.chatField != null) {
+            this.contextPlayer = null;
+            this.contextPlayerColor = null;
+            this.dmmessenger$textColorPicker.open(this.textRenderer, this.chatField, 256, false);
+            playUiClick();
+            cir.setReturnValue(true);
+            return;
+        }
         if (button == 0 && this.contextPlayer != null) {
             ChatUiRenderer.MenuLayout menu = ChatUiRenderer.computeMenuLayout(
                     this.contextPlayer, this.contextX, this.contextY, this.width, this.height);
@@ -186,6 +221,7 @@ public abstract class ChatScreenMixin extends Screen {
     private void dmmessenger$onMouseScrolled(
             double mouseX, double mouseY, double horizontalAmount, double verticalAmount,
             CallbackInfoReturnable<Boolean> cir) {
+        if (this.dmmessenger$textColorPicker.isOpen()) { cir.setReturnValue(true); return; }
         List<TabsSyncPayload.TabEntry> tabs = ClientTabStore.get().tabs();
         if (tabs.isEmpty()) return;
         ChatUiRenderer.TabBarLayout layout = ChatUiRenderer.computeTabBarLayout(
@@ -221,10 +257,10 @@ public abstract class ChatScreenMixin extends Screen {
                     byte[] cached = VoiceAudioEngine.get().cachedVoice(voiceId);
                     if (cached != null) {
                         VoiceAudioEngine.get().play(voiceId, cached);
-                    } else if (!VoiceAudioEngine.get().isPending(voiceId)
-                            && ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+                    } else if (ClientPlayNetworking.canSend(VoiceRequestPayload.ID)) {
+                        boolean alreadyPending = VoiceAudioEngine.get().isPending(voiceId);
                         VoiceAudioEngine.get().markPending(voiceId);
-                        ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
+                        if (!alreadyPending) ClientPlayNetworking.send(new VoiceRequestPayload(voiceId));
                     }
                     return true;
                 } catch (NumberFormatException ignored) { return true; }
@@ -248,5 +284,23 @@ public abstract class ChatScreenMixin extends Screen {
         if (this.client != null) {
             this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0F));
         }
+    }
+
+    @Override
+    public boolean charTyped(char chr, int modifiers) {
+        return this.dmmessenger$textColorPicker.isOpen()
+                ? this.dmmessenger$textColorPicker.charTyped(chr, modifiers) : super.charTyped(chr, modifiers);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        return this.dmmessenger$textColorPicker.isOpen()
+                ? this.dmmessenger$textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY)
+                : super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return this.dmmessenger$textColorPicker.isOpen() || super.mouseReleased(mouseX, mouseY, button);
     }
 }

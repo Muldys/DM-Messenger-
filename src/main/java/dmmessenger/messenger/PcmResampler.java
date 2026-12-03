@@ -2,6 +2,7 @@ package dmmessenger.messenger;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.function.BooleanSupplier;
 
 /** Band-limited resampling for signed 16-bit little-endian mono PCM. */
 public final class PcmResampler {
@@ -13,8 +14,13 @@ public final class PcmResampler {
     }
 
     public static byte[] resample(byte[] pcm, int from, int to) {
+        return resample(pcm, from, to, () -> false);
+    }
+
+    public static byte[] resample(byte[] pcm, int from, int to, BooleanSupplier cancelled) {
         if (pcm == null || pcm.length == 0 || (pcm.length & 1) != 0
-                || from < 8_000 || from > 192_000 || to < 8_000 || to > 192_000) return EMPTY;
+                || from < 8_000 || from > 192_000 || to < 8_000 || to > 192_000
+                || cancelled.getAsBoolean()) return EMPTY;
         if (from == to) return pcm;
 
         int inputSamples = pcm.length / 2;
@@ -38,9 +44,11 @@ public final class PcmResampler {
             for (int tap = 0; tap < kernel.length; tap++) kernel[tap] /= sum;
         }
 
+        if (cancelled.getAsBoolean()) return EMPTY;
         ByteBuffer input = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer output = ByteBuffer.allocate((int) outputSamples * 2).order(ByteOrder.LITTLE_ENDIAN);
         for (long position = 0; output.hasRemaining(); position += from) {
+            if ((output.position() & 511) == 0 && cancelled.getAsBoolean()) return EMPTY;
             int center = (int) (position / to);
             int phase = (int) ((position % to * PHASES + to / 2) / to);
             double[] kernel = kernels[phase];

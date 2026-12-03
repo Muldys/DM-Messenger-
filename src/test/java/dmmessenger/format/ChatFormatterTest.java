@@ -14,9 +14,25 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatFormatterTest {
+    @Test
+    void structuredVoiceUsesChannelTemplateAndKeepsPlaybackClick() {
+        ChatFormatter.Context context = new ChatFormatter.Context(
+                "Legend", "RealSteve", "uuid-1", "&6[VIP] ", "", "world", "local", "", "",
+                true, true, true, true);
+        Text voice = Text.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", "0:01")
+                .styled(style -> style.withColor(0x75B7FF).withClickEvent(
+                        new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "__dm_voice:123")));
+        Text result = new ChatFormatter().format("&7[&aL&7] {prefix}{player}&7 » {message}", context, null, voice);
+        assertEquals("[L] [VIP] Legend » [▶ Голосовое 0:01]", result.getString());
+        assertTrue(hasSuggestClick(result, "Legend", "/msg RealSteve "));
+        assertTrue(hasSuggestClick(result, "[▶ Голосовое 0:01]", "__dm_voice:123"));
+        assertEquals(0x75B7FF, result.getSiblings().getLast().getStyle().getColor().getRgb());
+    }
+
 
     @Test
     void localRangeChecksXzIndependentlyWithoutHypotenuse() {
@@ -43,6 +59,17 @@ class ChatFormatterTest {
         Text withHex = ChatFormatter.parseLegacy("&#FF00AAHi", false, true, false);
         assertEquals("Hi", withHex.getString());
         assertEquals(0xFF00AA, withHex.getSiblings().getFirst().getStyle().getColor().getRgb());
+    }
+
+    @Test
+    void solidColorWithResetLeavesAdjacentTextUncolored() {
+        Text colored = ChatFormatter.parseLegacy("A&#FF00AA😀я&rB", true, true, true, true);
+        assertEquals("A😀яB", colored.getString());
+        List<Text> parts = colored.getSiblings();
+        assertNull(parts.getFirst().getStyle().getColor());
+        assertEquals("😀я", parts.get(1).getString());
+        assertEquals(0xFF00AA, parts.get(1).getStyle().getColor().getRgb());
+        assertNull(parts.getLast().getStyle().getColor());
     }
 
     @Test
@@ -75,11 +102,41 @@ class ChatFormatterTest {
     }
 
     @Test
-    void gradientColorsWholeUnicodeCodePoints() {
-        Text gradient = ChatFormatter.parseLegacy("<gradient:#FF0000:#0000FF>😀B</gradient>", true, true, true);
-        assertEquals("😀B", gradient.getString());
-        assertEquals(2, gradient.getSiblings().size());
-        assertEquals("😀", gradient.getSiblings().getFirst().getString());
+    void gradientBodyParsesLegacyStylesOnlyWhenAllowed() {
+        String input = "<gradient:#FF0000:#0000FF>&lд😀&rя</gradient>!";
+        Text styled = ChatFormatter.parseLegacy(input, false, false, true, true);
+        assertEquals("д😀я!", styled.getString());
+        List<Text> parts = styled.getSiblings();
+        assertTrue(parts.get(0).getStyle().isBold());
+        assertTrue(parts.get(1).getStyle().isBold());
+        assertEquals(0x800080, parts.get(1).getStyle().getColor().getRgb());
+        assertFalse(parts.get(2).getStyle().isBold());
+        assertFalse(parts.get(3).getStyle().isBold());
+
+        Text noStyle = ChatFormatter.parseLegacy(input, false, false, false, true);
+        assertEquals("&lд😀&rя!", noStyle.getString());
+        assertTrue(noStyle.getSiblings().stream().noneMatch(part -> part.getStyle().isBold()));
+    }
+
+    @Test
+    void gradientPermissionDoesNotEnableLegacyColorsInsideGradient() {
+        String input = "<gradient:#FF0000:#0000FF>&aA&#FF00AAB</gradient>";
+        Text gradient = ChatFormatter.parseLegacy(input, false, false, true, true);
+        assertEquals("&aA&#FF00AAB", gradient.getString());
+    }
+
+    @Test
+    void gradientColorsWholeUnicodeCodePointsAndLeavesAdjacentTextUncolored() {
+        Text gradient = ChatFormatter.parseLegacy("A<gradient:#FF0000:#0000FF>д😀я</gradient>B", true, true, true, true);
+        assertEquals("Aд😀яB", gradient.getString());
+        List<Text> parts = gradient.getSiblings();
+        assertEquals(5, parts.size());
+        assertNull(parts.getFirst().getStyle().getColor());
+        assertEquals(0xFF0000, parts.get(1).getStyle().getColor().getRgb());
+        assertEquals("😀", parts.get(2).getString());
+        assertEquals(0x800080, parts.get(2).getStyle().getColor().getRgb());
+        assertEquals(0x0000FF, parts.get(3).getStyle().getColor().getRgb());
+        assertNull(parts.getLast().getStyle().getColor());
     }
 
     @Test

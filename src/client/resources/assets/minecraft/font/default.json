@@ -1,0 +1,13 @@
+{
+  "providers": [
+    {
+      "type": "bitmap",
+      "file": "dm_messenger:font/emoji.png",
+      "ascent": 8,
+      "height": 9,
+      "chars": [
+        "\u263a\u2639\u2665\u2600\u2601\u2602\u26a1\u266a\u266b\u2713"
+      ]
+    }
+  ]
+}

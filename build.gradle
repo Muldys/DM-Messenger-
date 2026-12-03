@@ -58,7 +58,15 @@ processResources {
     inputs.property 'version', project.version
     filesMatching('fabric.mod.json') { expand version: project.version }
 }
-test { useJUnitPlatform() }
+sourceSets.test {
+    compileClasspath += sourceSets.client.output
+    runtimeClasspath += sourceSets.client.output
+}
+
+test {
+    useJUnitPlatform()
+    dependsOn tasks.named('clientClasses')
+}
 tasks.named('wrapper') {
     gradleVersion = '8.12'
     distributionType = Wrapper.DistributionType.BIN

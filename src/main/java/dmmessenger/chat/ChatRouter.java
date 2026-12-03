@@ -87,6 +87,7 @@ public final class ChatRouter {
     }
 
     private void sendGroupMessage(ServerPlayerEntity sender, long groupId, String message) {
+        String body = EmojiCatalog.replaceAliases(message);
         SqliteStore.ActiveMute mute = activeMuteLookup.apply(sender.getUuid());
         if (mute != null && !permissions.allowed(sender, "dmmessenger.mute.bypass")) {
             sendMuteNotice(sender, mute);
@@ -102,7 +103,7 @@ public final class ChatRouter {
             }
             String template = config.get().groupChatFormat();
             Text groupName = dmmessenger.groups.GroupAppearance.renderName(details.name(), details.chatColor());
-            Text formatted = formatChannelMessage(sender, "group:" + groupId, template, message, groupName);
+            Text formatted = formatChannelMessage(sender, "group:" + groupId, template, body, groupName);
             String tabId = "group:" + groupId;
             for (var member : details.members()) {
                 ServerPlayerEntity target = server.getPlayerManager().getPlayer(member.playerUuid());
@@ -110,10 +111,10 @@ public final class ChatRouter {
                     deliver(target, tabId, formatted);
                 }
             }
-            DMMessenger.LOGGER.info("[Group:{}] {}: {}", details.name(), sender.getName().getString(), message);
+            DMMessenger.LOGGER.info("[Group:{}] {}: {}", details.name(), sender.getName().getString(), body);
             if (channelListener != null) {
                 List<UUID> recips = details.members().stream().map(GroupStore.GroupMember::playerUuid).toList();
-                channelListener.onChannelMessage(tabId, "group", sender.getUuid(), sender.getName().getString(), message, recips);
+                channelListener.onChannelMessage(tabId, "group", sender.getUuid(), sender.getName().getString(), body, recips);
             }
         }));
     }
@@ -137,19 +138,21 @@ public final class ChatRouter {
         GeneralChatMessage routed = GeneralChatMessage.resolve(rawMessage, selectedGlobal,
                 global != null && global.enabled() ? global.globalSymbol() : null);
         if (routed.text().isBlank()) return;
+        String body = EmojiCatalog.replaceAliases(routed.text());
         if (routed.global()) {
-            if (global != null && global.enabled()) sendGlobal(sender, snap, global, routed.text());
+            if (global != null && global.enabled()) sendGlobal(sender, snap, global, body);
             return;
         }
 
         ChannelDefinition local = snap.channels().get("local");
         if (local != null && local.enabled()) {
-            sendLocal(sender, snap, local, routed.text());
+            sendLocal(sender, snap, local, body);
         }
     }
 
     public int handleAdminCommand(ServerCommandSource source, String message) {
         if (message == null || message.isBlank()) return 0;
+        message = EmojiCatalog.replaceAliases(message);
         ConfigSnapshot snap = config.get();
         ChannelDefinition admin = snap.channels().get("admin");
         if (admin == null || !admin.enabled()) return 0;
@@ -357,11 +360,22 @@ public final class ChatRouter {
         return formatChannelMessage(sender, channel.id(), channel.format(), message);
     }
 
+    public Text formatVoiceMessage(ServerPlayerEntity sender, String channelId, Text voice) {
+        ChannelDefinition channel = config.get().channels().get(channelId);
+        return formatChannelMessage(sender, channelId, channel == null ? "{player}: {message}" : channel.format(),
+                "", null, voice);
+    }
+
     private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message) {
         return formatChannelMessage(sender, channelId, template, message, null);
     }
 
     private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message, Text channelDisplay) {
+        return formatChannelMessage(sender, channelId, template, message, channelDisplay, null);
+    }
+
+    private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message,
+                                     Text channelDisplay, Text messageDisplay) {
         ChatFormatter.Context ctx = new ChatFormatter.Context(
                 displayName(sender),
                 sender.getName().getString(),
@@ -374,6 +388,6 @@ public final class ChatRouter {
                 message,
                 true, true, true, true
         );
-        return formatter.format(template, ctx, channelDisplay);
+        return formatter.format(template, ctx, channelDisplay, messageDisplay);
     }
 }

@@ -6,4 +6,5 @@ backups/
 .idea/
 *.iml
 *.log
+/logs/
 local.properties

@@ -60,6 +60,11 @@ public final class ChatFormatter {
     }
 
     public Text format(String template, Context ctx, Text channelDisplay) {
+        return format(template, ctx, channelDisplay, null);
+    }
+
+    /** Keeps structured message content, including voice playback clicks, inside the channel template. */
+    public Text format(String template, Context ctx, Text channelDisplay, Text messageDisplay) {
         MutableText root = Text.empty();
         String safeTemplate = template != null ? template : "{message}";
         int msgIndex = safeTemplate.indexOf("{message}");
@@ -75,7 +80,9 @@ public final class ChatFormatter {
         if (!before.isEmpty()) {
             root.append(formatTemplatePart(before, ctx, channelDisplay));
         }
-        if (ctx.message() != null && !ctx.message().isEmpty()) {
+        if (messageDisplay != null) {
+            root.append(messageDisplay);
+        } else if (ctx.message() != null && !ctx.message().isEmpty()) {
             root.append(parseLegacy(ctx.message(), ctx.allowColor(), ctx.allowHex(), ctx.allowStyle(), ctx.allowGradient()));
         }
         if (!after.isEmpty()) {
@@ -191,7 +198,8 @@ public final class ChatFormatter {
             if (c1 == null || c2 == null || body.isEmpty()) {
                 root.append(Text.literal(input.substring(start, endTag + "</gradient>".length())));
             } else {
-                appendGradient(root, Text.literal(body), c1, c2);
+                Text styledBody = parseLegacyWithStyle(body, Style.EMPTY, allowColor, allowHex, allowStyle).text();
+                appendGradient(root, styledBody, c1, c2);
             }
             idx = endTag + "</gradient>".length();
         }

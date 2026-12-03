@@ -9,6 +9,7 @@ import io.github.jaredmdobson.concentus.OpusPacketInfo;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.function.BooleanSupplier;
 
 public final class VoiceMessageCodec {
     public static final int DEFAULT_SAMPLE_RATE = 48_000;
@@ -72,8 +73,13 @@ public final class VoiceMessageCodec {
     }
 
     public static Decoded decode(byte[] audio) {
+        return decode(audio, () -> false);
+    }
+
+    public static Decoded decode(byte[] audio, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) return new Decoded(EMPTY, DEFAULT_SAMPLE_RATE);
         Header header = inspect(audio, MAX_DURATION_MS);
-        if (header == null) return new Decoded(EMPTY, DEFAULT_SAMPLE_RATE);
+        if (header == null || cancelled.getAsBoolean()) return new Decoded(EMPTY, DEFAULT_SAMPLE_RATE);
 
         try {
             OpusDecoder decoder = new OpusDecoder(header.rate(), 1);
@@ -82,6 +88,7 @@ public final class VoiceMessageCodec {
             ByteBuffer input = ByteBuffer.wrap(audio).position(HEADER_BYTES);
             int skip = header.preSkip();
             while (input.hasRemaining()) {
+                if (cancelled.getAsBoolean()) return new Decoded(EMPTY, header.rate());
                 int length = Short.toUnsignedInt(input.getShort());
                 int decoded = decoder.decode(audio, input.position(), length, frame, 0, frame.length, false);
                 if (decoded != frame.length) return new Decoded(EMPTY, header.rate());
