@@ -18,6 +18,7 @@ public final class DMMessengerPlugin extends JavaPlugin implements Listener {
         try {
             runtime = new PaperRuntime(this);
             getServer().getPluginManager().registerEvents(this, this);
+            getServer().getPluginManager().registerEvents(runtime.reportsMenu, this);
             var commands = new PaperCommands(runtime);
             for (String name : List.of("dmmessenger", "chatmode", "ac", "msg", "r", "msgt", "ignore",
                     "messenger", "groups", "report", "reports", "myreports", "mute", "unmute", "customnickname")) {
@@ -26,7 +27,7 @@ public final class DMMessengerPlugin extends JavaPlugin implements Listener {
                 command.setTabCompleter(commands);
             }
             for (var player : getServer().getOnlinePlayers()) runtime.join(player);
-            getLogger().info("DM Messenger " + getPluginMeta().getVersion() + " Paper alpha ready; SQLite V008");
+            getLogger().info("DM Messenger " + getPluginMeta().getVersion() + " Paper alpha ready; SQLite V009");
         } catch (Throwable error) {
             getLogger().log(java.util.logging.Level.SEVERE, "Cannot start DM Messenger", error);
             getServer().getPluginManager().disablePlugin(this);

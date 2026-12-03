@@ -30,6 +30,8 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.permissions.PermissionService;
+import dmmessenger.security.RequestGuard.Action;
 
 import java.time.Instant;
 import java.time.ZoneId;
@@ -39,10 +41,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Server-side 6x9 chest GUI for viewing reports, filtering by status, sorting, paginating,
- * changing report statuses, and teleporting to report coordinates.
+ * changing report statuses, and teleporting to report players or coordinates.
  */
 public final class ReportsGui {
     private static final int PAGE_SIZE = 45;
@@ -59,18 +65,28 @@ public final class ReportsGui {
     private ReportsGui() {
     }
 
+    public record SavedPosition(Identifier dimension, double x, double y, double z) { }
+
     public static void open(
-            ServerPlayerEntity player, SqliteStore store, UUID authorFilterOrNull,
-            boolean canManageStatus, boolean canTeleport) {
-        openPage(player, store, authorFilterOrNull, canManageStatus, canTeleport, "OPEN", true, 0);
+            ServerPlayerEntity player, SqliteStore store, PermissionService permissions,
+            UUID authorFilter, boolean readOnly, BooleanSupplier runtimeOpen, Predicate<Action> allowRequest,
+            Function<UUID, CompletableFuture<SavedPosition>> loadSavedPosition) {
+        ReportsView view = new ReportsView(player, store, permissions, authorFilter, readOnly, runtimeOpen,
+                allowRequest, loadSavedPosition);
+        openPage(view, player.currentScreenHandler, "OPEN", true, 0);
     }
 
-    private static void openPage(
-            ServerPlayerEntity player, SqliteStore store, UUID authorFilterOrNull,
-            boolean canManageStatus, boolean canTeleport, String statusFilter, boolean newestFirst, int page) {
-        store.listReports(authorFilterOrNull, 250).whenComplete((all, error) ->
+    private static void openPage(ReportsView view, ScreenHandler previous, String statusFilter,
+                                 boolean newestFirst, int page) {
+        if (!view.isCurrent(previous) || !view.canView() || !view.allowRequest().test(Action.READ)) return;
+        ServerPlayerEntity player = view.player();
+        view.store().listReports(view.authorFilter(), 250).whenComplete((all, error) ->
                 player.getServer().execute(() -> {
-                    if (error != null || player.isDisconnected()) return;
+                    if (!view.isCurrent(previous) || !view.canView()) return;
+                    if (error != null) {
+                        view.sendError("Не удалось загрузить список репортов.");
+                        return;
+                    }
 
                     long openCount = all.stream().filter(r -> "OPEN".equals(r.status())).count();
                     long inProgressCount = all.stream().filter(r -> "IN_PROGRESS".equals(r.status())).count();
@@ -93,6 +109,8 @@ public final class ReportsGui {
                     List<SqliteStore.ReportSummary> pageItems =
                             filtered.subList(start, Math.min(filtered.size(), start + PAGE_SIZE));
 
+                    boolean canManageStatus = view.canManageStatus();
+                    boolean canTeleport = view.canTeleport();
                     for (int i = 0; i < pageItems.size(); i++) {
                         inv.setStack(i, buildReportHead(player.getServer(), pageItems.get(i), canManageStatus, canTeleport));
                     }
@@ -122,8 +140,7 @@ public final class ReportsGui {
 
                         @Override
                         public ScreenHandler createMenu(int syncId, PlayerInventory playerInv, PlayerEntity p) {
-                            return new ReportsContainerHandler(syncId, playerInv, inv,
-                                    player, store, authorFilterOrNull, canManageStatus, canTeleport,
+                            return new ReportsContainerHandler(syncId, playerInv, inv, view,
                                     statusFilter, newestFirst, safePage, totalPages, pageItems);
                         }
                     });
@@ -146,6 +163,11 @@ public final class ReportsGui {
 
         List<Text> lore = new ArrayList<>();
         lore.add(Text.empty());
+        boolean hasTarget = r.targetUuid() != null;
+        lore.add(kvLine("Тип", hasTarget ? "На игрока" : "На сервер"));
+        if (hasTarget && r.targetName() != null) {
+            lore.add(kvLine("Игрок", r.targetName()));
+        }
         for (String line : wrapText(r.body(), 38)) {
             lore.add(Text.literal(line).setStyle(italicFalse(COLOR_TEXT)));
         }
@@ -153,6 +175,12 @@ public final class ReportsGui {
         lore.add(kvLine("Дата", DATE_FMT.format(Instant.ofEpochMilli(r.createdAt()))));
         lore.add(kvLine("Мир", friendlyDimension(r.dimensionId())));
         lore.add(kvLine("Координаты", String.format("%.0f, %.0f, %.0f", r.x(), r.y(), r.z())));
+        if (("IN_PROGRESS".equals(r.status()) || "RESOLVED".equals(r.status())) && r.assignedModeratorName() != null) {
+            lore.add(kvLine("Взял в работу", r.assignedModeratorName()));
+        }
+        if ("RESOLVED".equals(r.status()) && r.resolvedModeratorName() != null) {
+            lore.add(kvLine("Решил", r.resolvedModeratorName()));
+        }
 
         if (canManageStatus || canTeleport) {
             lore.add(Text.empty());
@@ -163,7 +191,10 @@ public final class ReportsGui {
             }
             if (canTeleport) {
                 lore.add(Text.literal("✦ ПКМ").setStyle(italicFalse(COLOR_CYAN))
-                        .append(Text.literal(" — телепорт к месту").setStyle(italicFalse(COLOR_HINT))));
+                        .append(Text.literal(hasTarget ? " — телепорт к игроку" : " — телепорт к месту")
+                                .setStyle(italicFalse(COLOR_HINT))));
+                lore.add(Text.literal("✦ Shift+ПКМ").setStyle(italicFalse(COLOR_CYAN))
+                        .append(Text.literal(" — телепорт к автору").setStyle(italicFalse(COLOR_HINT))));
             }
         }
         head.set(DataComponentTypes.LORE, new LoreComponent(lore));
@@ -306,30 +337,52 @@ public final class ReportsGui {
         return lines;
     }
 
+    private record ReportsView(ServerPlayerEntity player, SqliteStore store, PermissionService permissions,
+                               UUID authorFilter, boolean readOnly, BooleanSupplier runtimeOpen,
+                               Predicate<Action> allowRequest,
+                               Function<UUID, CompletableFuture<SavedPosition>> loadSavedPosition) {
+        private boolean isCurrent(ScreenHandler screen) {
+            return player.currentScreenHandler == screen && isConnected();
+        }
+
+        private boolean isConnected() {
+            return runtimeOpen.getAsBoolean() && !player.isDisconnected()
+                    && player.getServer().getPlayerManager().getPlayer(player.getUuid()) == player;
+        }
+
+        private boolean canView() {
+            String permission = authorFilter == null ? "dmmessenger.report.view.all" : "dmmessenger.report.view.own";
+            return permissions.allowed(player, permission);
+        }
+
+        private boolean canManageStatus() {
+            return !readOnly && permissions.allowed(player, "dmmessenger.report.status");
+        }
+
+        private boolean canTeleport() {
+            return !readOnly && permissions.allowed(player, "dmmessenger.report.teleport");
+        }
+
+        private void sendError(String message) {
+            player.sendMessage(Text.literal("§c[DM] " + message), false);
+        }
+    }
+
     private static final class ReportsContainerHandler extends GenericContainerScreenHandler {
-        private final ServerPlayerEntity viewer;
-        private final SqliteStore store;
-        private final UUID authorFilter;
-        private final boolean canManageStatus;
-        private final boolean canTeleport;
+        private final ReportsView view;
         private final String statusFilter;
         private final boolean newestFirst;
         private final int page;
         private final int totalPages;
         private final List<SqliteStore.ReportSummary> pageReports;
+        private boolean statusUpdatePending;
 
         ReportsContainerHandler(
-                int syncId, PlayerInventory playerInventory, Inventory inventory,
-                ServerPlayerEntity viewer, SqliteStore store, UUID authorFilter,
-                boolean canManageStatus, boolean canTeleport, String statusFilter,
-                boolean newestFirst, int page, int totalPages,
+                int syncId, PlayerInventory playerInventory, Inventory inventory, ReportsView view,
+                String statusFilter, boolean newestFirst, int page, int totalPages,
                 List<SqliteStore.ReportSummary> pageReports) {
             super(ScreenHandlerType.GENERIC_9X6, syncId, playerInventory, inventory, 6);
-            this.viewer = viewer;
-            this.store = store;
-            this.authorFilter = authorFilter;
-            this.canManageStatus = canManageStatus;
-            this.canTeleport = canTeleport;
+            this.view = view;
             this.statusFilter = statusFilter;
             this.newestFirst = newestFirst;
             this.page = page;
@@ -340,66 +393,128 @@ public final class ReportsGui {
         @Override
         public void onSlotClick(int slotIndex, int button, SlotActionType actionType, PlayerEntity player) {
             if (slotIndex < 0 || slotIndex >= 54) return;
+            if (player != view.player() || !view.isCurrent(this) || !view.canView()) return;
             if (slotIndex < pageReports.size()) {
                 SqliteStore.ReportSummary report = pageReports.get(slotIndex);
-                if (button == 1 && canTeleport) {
-                    teleportToReport(report);
-                    return;
-                }
-                if (button == 0 && canManageStatus) {
-                    String next = nextStatus(report.status());
-                    store.updateReportStatus(report.id(), viewer.getUuid(), viewer.getName().getString(), next)
-                            .whenComplete((ok, err) -> viewer.getServer().execute(() -> {
-                                if (err == null && Boolean.TRUE.equals(ok)) {
-                                    viewer.playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.2F);
-                                    openPage(viewer, store, authorFilter, canManageStatus, canTeleport, statusFilter, newestFirst, page);
-                                }
-                            }));
+                if (button == 1 && (actionType == SlotActionType.PICKUP || actionType == SlotActionType.QUICK_MOVE)) {
+                    if (view.canTeleport()) teleportToReport(report, actionType == SlotActionType.QUICK_MOVE);
+                } else if (button == 0 && actionType == SlotActionType.PICKUP && view.canManageStatus()) {
+                    changeStatus(report);
                 }
                 return;
             }
+            if (actionType != SlotActionType.PICKUP) return;
             if (slotIndex == 45 && page > 0) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, statusFilter, newestFirst, page - 1);
+                navigate(statusFilter, newestFirst, page - 1);
             } else if (slotIndex == 47) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, "OPEN", newestFirst, 0);
+                navigate("OPEN", newestFirst, 0);
             } else if (slotIndex == 48) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, "IN_PROGRESS", newestFirst, 0);
+                navigate("IN_PROGRESS", newestFirst, 0);
             } else if (slotIndex == 49) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, statusFilter, newestFirst, page);
+                navigate(statusFilter, newestFirst, page);
             } else if (slotIndex == 50) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, "RESOLVED", newestFirst, 0);
+                navigate("RESOLVED", newestFirst, 0);
             } else if (slotIndex == 51) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, statusFilter, !newestFirst, 0);
+                navigate(statusFilter, !newestFirst, 0);
             } else if (slotIndex == 53 && page + 1 < totalPages) {
-                playClick();
-                openPage(viewer, store, authorFilter, canManageStatus, canTeleport, statusFilter, newestFirst, page + 1);
+                navigate(statusFilter, newestFirst, page + 1);
             }
         }
 
-        private void teleportToReport(SqliteStore.ReportSummary report) {
-            Identifier dimId = Identifier.tryParse(report.dimensionId());
-            if (dimId == null) return;
-            RegistryKey<World> key = RegistryKey.of(RegistryKeys.WORLD, dimId);
-            ServerWorld targetWorld = viewer.getServer().getWorld(key);
-            if (targetWorld == null) return;
-
-            viewer.closeHandledScreen();
-            viewer.teleport(targetWorld, report.x(), report.y(), report.z(), viewer.getYaw(), viewer.getPitch());
-            viewer.playSoundToPlayer(SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.MASTER, 0.7F, 1.0F);
-            viewer.sendMessage(Text.literal("[DM] ").setStyle(Style.EMPTY.withColor(COLOR_GOLD))
-                    .append(Text.literal("Телепортация к репорту #" + report.id()
-                            + String.format(" (%.0f, %.0f, %.0f)", report.x(), report.y(), report.z()))
-                            .setStyle(Style.EMPTY.withColor(COLOR_TEXT))), false);
+        private void changeStatus(SqliteStore.ReportSummary report) {
+            if (statusUpdatePending || !view.allowRequest().test(Action.GROUP_WRITE)) return;
+            statusUpdatePending = true;
+            ServerPlayerEntity viewer = view.player();
+            view.store().updateReportStatus(report.id(), viewer.getUuid(), viewer.getGameProfile().getName(),
+                            nextStatus(report.status()), report.status())
+                    .whenComplete((updated, error) -> viewer.getServer().execute(() -> {
+                        statusUpdatePending = false;
+                        if (!view.isCurrent(this) || !view.canView() || !view.canManageStatus()) return;
+                        if (error != null) {
+                            view.sendError("Не удалось изменить статус репорта.");
+                            return;
+                        }
+                        if (Boolean.TRUE.equals(updated)) {
+                            viewer.playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.2F);
+                        } else {
+                            view.sendError("Статус репорта уже изменён другим модератором.");
+                        }
+                        openPage(view, this, statusFilter, newestFirst, page);
+                    }));
         }
 
-        private void playClick() {
-            viewer.playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.0F);
+        private void teleportToReport(SqliteStore.ReportSummary report, boolean toAuthor) {
+            if (!view.allowRequest().test(Action.READ)) return;
+            if (toAuthor || report.targetUuid() != null) {
+                teleportToPlayer(toAuthor ? report.authorUuid() : report.targetUuid(), toAuthor);
+                return;
+            }
+            Identifier dimension = report.dimensionId() == null ? null : Identifier.tryParse(report.dimensionId());
+            ServerWorld world = findWorld(dimension);
+            if (world == null) {
+                view.sendError("Мир репорта недоступен.");
+                return;
+            }
+            teleport(world, report.x(), report.y(), report.z());
+        }
+
+        private void teleportToPlayer(String playerId, boolean toAuthor) {
+            String unavailable = toAuthor ? "Последнее местоположение автора репорта недоступно."
+                    : "Последнее местоположение игрока недоступно.";
+            UUID uuid = parsePlayerId(playerId);
+            if (uuid == null) {
+                view.sendError(unavailable);
+                return;
+            }
+            if (teleportToOnlinePlayer(uuid)) return;
+            MinecraftServer server = view.player().getServer();
+            view.loadSavedPosition().apply(uuid).whenComplete((saved, error) -> server.execute(() -> {
+                if (!view.isCurrent(this) || !view.canView() || !view.canTeleport()) return;
+                if (teleportToOnlinePlayer(uuid)) return;
+                ServerWorld world = saved == null ? null : findWorld(saved.dimension());
+                if (error != null || world == null) {
+                    view.sendError(unavailable);
+                    return;
+                }
+                teleport(world, saved.x(), saved.y(), saved.z());
+            }));
+        }
+
+        private static UUID parsePlayerId(String playerId) {
+            if (playerId == null) return null;
+            try {
+                UUID uuid = UUID.fromString(playerId);
+                return uuid.toString().equalsIgnoreCase(playerId) ? uuid : null;
+            } catch (IllegalArgumentException ignored) {
+                return null;
+            }
+        }
+
+        private boolean teleportToOnlinePlayer(UUID uuid) {
+            ServerPlayerEntity destination = view.player().getServer().getPlayerManager().getPlayer(uuid);
+            if (destination == null || destination.isDisconnected()) return false;
+            teleport(destination.getServerWorld(), destination.getX(), destination.getY(), destination.getZ());
+            return true;
+        }
+
+        private ServerWorld findWorld(Identifier dimension) {
+            return dimension == null ? null : view.player().getServer().getWorld(RegistryKey.of(RegistryKeys.WORLD, dimension));
+        }
+
+        private void teleport(ServerWorld world, double x, double y, double z) {
+            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+                view.sendError("Координаты телепортации недоступны.");
+                return;
+            }
+            ServerPlayerEntity viewer = view.player();
+            viewer.closeHandledScreen();
+            viewer.teleport(world, x, y, z, viewer.getYaw(), viewer.getPitch());
+            viewer.playSoundToPlayer(SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.MASTER, 0.7F, 1.0F);
+        }
+
+        private void navigate(String status, boolean newestFirst, int page) {
+            view.player().playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.0F);
+            openPage(view, this, status, newestFirst, page);
         }
 
         @Override
@@ -409,7 +524,7 @@ public final class ReportsGui {
 
         @Override
         public boolean canUse(PlayerEntity player) {
-            return true;
+            return player == view.player() && view.isConnected() && view.canView();
         }
     }
 }

@@ -64,6 +64,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     final PaperVoice voice;
     final GroupActions groupActions;
     final ReportActions reports;
+    final PaperReportsMenu reportsMenu;
     private final PaperTransport transport;
     private final Map<UUID, Long> sessions = new HashMap<>();
     private final Map<UUID, ModerationRepository.ActiveMute> mutes = new HashMap<>();
@@ -101,6 +102,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             voice = new PaperVoice(this);
             groupActions = new GroupActions(this);
             reports = new ReportActions(this);
+            reportsMenu = new PaperReportsMenu(this, reports, new PaperReportsInventory(plugin));
             transport = new PaperTransport(plugin, this::ready, this::message,
                     player -> guard.allow(player.getUniqueId(), RequestGuard.Action.HELLO),
                     (player, bytes) -> bytes <= config().security().limits().maxVoiceBytes()
@@ -176,7 +178,15 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 }));
     }
 
-    public void quit(Player player) { sessions.remove(player.getUniqueId()); globalDefaults.remove(player.getUniqueId()); }
+    public void quit(Player player) { reportsMenu.quit(player); sessions.remove(player.getUniqueId()); globalDefaults.remove(player.getUniqueId()); }
+
+    @Override public void openReports(Player player, boolean ownOnly) { reportsMenu.open(player, ownOnly); }
+
+    @Override public CompletableFuture<MessengerRepository.KnownPlayer> reportTarget(String exactName) {
+        for (Player online : Bukkit.getOnlinePlayers()) if (current(online) && online.getName().equalsIgnoreCase(exactName))
+            return CompletableFuture.completedFuture(new MessengerRepository.KnownPlayer(online.getUniqueId(), online.getName()));
+        return messenger.findKnownPlayer(exactName);
+    }
     public boolean hasClient(UUID id) {
         Player player = Bukkit.getPlayer(id);
         return current(player) && transport.hasClient(player);
@@ -356,6 +366,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
 
     @Override public void close() {
         if (closed) return;
+        reportsMenu.close();
         closed = true;
         transport.close();
         files.shutdown();

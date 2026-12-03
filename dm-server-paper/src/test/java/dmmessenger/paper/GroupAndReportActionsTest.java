@@ -166,5 +166,9 @@ class GroupAndReportActionsTest {
         @Override public boolean hasClient(UUID player) { return true; }
         @Override public void groupChat(Player player, long groupId, String message) { throw new UnsupportedOperationException(); }
         @Override public void notifyReports(String text) { throw new UnsupportedOperationException(); }
+        @Override public void openReports(Player player, boolean ownOnly) { calls.add(ownOnly ? "ownMenu" : "reportsMenu"); }
+        @Override public CompletableFuture<dmmessenger.messenger.MessengerRepository.KnownPlayer> reportTarget(String exactName) {
+            return CompletableFuture.completedFuture(null);
+        }
     }
 }
