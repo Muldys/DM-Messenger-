@@ -14,7 +14,7 @@ import net.minecraft.util.Identifier;
 public record GroupActionPayload(String action, long groupId, String arg1, String arg2) implements CustomPayload {
     public static final Id<GroupActionPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "group_action"));
 
-    public static final PacketCodec<RegistryByteBuf, GroupActionPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, GroupActionPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.GROUP_ACTION, GroupActionPayload::toProtocol, GroupActionPayload::fromProtocol
     );
 

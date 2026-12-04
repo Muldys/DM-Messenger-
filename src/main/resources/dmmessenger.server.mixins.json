@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dmmessenger.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["ServerDecoderMixin"],
+  "injectors": {"defaultRequire": 1}
+}

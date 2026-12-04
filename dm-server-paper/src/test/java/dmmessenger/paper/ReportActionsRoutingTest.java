@@ -26,6 +26,15 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReportActionsRoutingTest {
+    @Test void reportFloodWithExhaustedWriteBudgetDoesNotReachLookupOrPersistence() {
+        Fixture f = new Fixture();
+        for (int i = 0; i < 4; i++) assertTrue(f.guard.allow(f.moderatorId, RequestGuard.Action.GROUP_WRITE));
+        for (int i = 0; i < 1000; i++) f.actions.command(f.moderator, "report", new String[]{"target", "reason"});
+        f.drain();
+        assertEquals(0, f.nameLookups);
+        assertNull(f.createdBody);
+        assertEquals(1, f.notices.size());
+    }
     @Test void targetedCreationStoresCanonicalUuidReasonAndOriginalSubmissionPosition() {
         Fixture f = new Fixture();
         f.actions.command(f.moderator, "report", new String[]{"TaRgEt", "мешает", "строить"});
@@ -164,7 +173,7 @@ class ReportActionsRoutingTest {
     private static final class Fixture implements ReportActions.Context {
         final UUID moderatorId = UUID.randomUUID(), targetId = UUID.randomUUID(), authorId = UUID.randomUUID();
         final ConfigSnapshot config = new ConfigSnapshot(null, Map.of(), List.of(), Map.of("command.no_permission", "denied"), Map.of(), Map.of());
-        final RequestGuard guard = new RequestGuard(config.security());
+        final RequestGuard guard = new RequestGuard(config.security(), () -> 0L);
         final Set<String> permissions = new HashSet<>(Set.of("dmmessenger.report.view.all", "dmmessenger.report.create",
                 "dmmessenger.report.status", "dmmessenger.report.teleport"));
         final Map<UUID, Player> online = new HashMap<>();

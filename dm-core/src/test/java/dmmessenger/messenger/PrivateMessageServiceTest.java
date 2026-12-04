@@ -144,6 +144,47 @@ class PrivateMessageServiceTest {
         assertEquals(List.of(Notice.NO_PERMISSION), f.notices);
     }
 
+    @Test void privateVoiceRechecksSenderAfterFilePreparation() {
+        for (String change : List.of("mute", "permission", "reconnect", "client")) {
+            Fixture f = new Fixture();
+            var prepared = new CompletableFuture<Long>();
+            assertEquals(1, f.sendVoice(prepared));
+            switch (change) {
+                case "mute" -> f.mute = new ActiveMute(SENDER, "Alex", "Admin", null, 0, null);
+                case "permission" -> f.denied.add("dmmessenger.private.send");
+                case "reconnect" -> f.players.put(SENDER, new Session(SENDER, "Alex", 3));
+                case "client" -> f.voiceAllowed = false;
+                default -> throw new AssertionError(change);
+            }
+            prepared.complete(42L);
+            assertTrue(f.saved.isEmpty(), change);
+            assertTrue(f.deliveries.isEmpty(), change);
+        }
+    }
+
+    @Test void privateVoiceRechecksIgnoreAfterFilePreparation() {
+        Fixture f = new Fixture();
+        var prepared = new CompletableFuture<Long>();
+        assertEquals(1, f.sendVoice(prepared));
+        f.service.toggleIgnore(RECEIVER, "Alex");
+        prepared.complete(42L);
+        assertTrue(f.saved.isEmpty());
+        assertEquals(Notice.IGNORED, f.notices.getLast());
+    }
+
+    @Test void privateVoiceIsDiscardedWhenSenderReconnectsDuringMessageWrite() {
+        Fixture f = new Fixture();
+        f.nextSave = new CompletableFuture<>();
+        assertEquals(1, f.sendVoice(CompletableFuture.completedFuture(42L)));
+        var stored = f.saved.getFirst();
+        assertEquals(42L, stored.voiceId());
+        assertEquals(1_000, stored.voiceDurationMs());
+        f.players.put(SENDER, new Session(SENDER, "Alex", 3));
+        f.nextSave.complete(stored);
+        assertTrue(f.deliveries.isEmpty());
+        assertEquals(List.of(stored.id()), f.discarded);
+    }
+
     @Test
     void ignoresStaleAuthorizationWhenRecipientTogglesIgnore() {
         Fixture f = new Fixture();
@@ -187,6 +228,48 @@ class PrivateMessageServiceTest {
 
     private record Delivery(Session receiver, SavedMessage message) { }
 
+    @Test void forbiddenFormattingIsRejectedForGuiCommandsAndRepliesWithoutSaving() {
+        for (String entry : List.of("gui", "command", "reply")) {
+            Fixture f = new Fixture();
+            if (entry.equals("reply")) f.send("establish reply peer");
+            int before = f.saved.size();
+            f.denied.add("dmmessenger.format.gradient");
+            String body = "<gradient:#680CC3:#D200FF>Hello</gradient>";
+            int result = switch (entry) {
+                case "gui" -> f.send(body);
+                case "command" -> f.service.send(SENDER, "Steve", body);
+                default -> f.service.reply(SENDER, body);
+            };
+            assertEquals(0, result, entry);
+            assertEquals(before, f.saved.size(), entry);
+            assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+        }
+    }
+
+    @Test void formattingPermissionRevokedDuringIgnoreCheckPreventsPersistence() {
+        Fixture f = new Fixture();
+        CompletableFuture<Boolean> lookup = new CompletableFuture<>();
+        f.nextLookup = lookup;
+        f.send("&aHello");
+        f.denied.add("dmmessenger.format.color");
+        lookup.complete(false);
+        assertTrue(f.saved.isEmpty());
+        assertTrue(f.deliveries.isEmpty());
+        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+    }
+
+    @Test void formattingPermissionRevokedDuringSaveDiscardsMessageBeforeDelivery() {
+        Fixture f = new Fixture();
+        f.nextSave = new CompletableFuture<>();
+        f.send("<gradient:#680CC3:#D200FF>Hello</gradient>");
+        assertEquals(1, f.saved.size());
+        f.denied.add("dmmessenger.format.gradient");
+        f.nextSave.complete(f.saved.getFirst());
+        assertTrue(f.deliveries.isEmpty());
+        assertEquals(List.of(f.saved.getFirst().id()), f.discarded);
+        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+    }
+
     private static final class Fixture implements PrivateMessagePlatform {
         final Map<UUID, Session> players = new HashMap<>(Map.of(
                 SENDER, new Session(SENDER, "Alex", 1), RECEIVER, new Session(RECEIVER, "Steve", 2)));
@@ -204,6 +287,7 @@ class PrivateMessageServiceTest {
         int lookups;
         int muteNotices;
         boolean ignored;
+        boolean voiceAllowed = true;
         ActiveMute mute;
         KnownPlayer known;
         CompletableFuture<Boolean> nextLookup;
@@ -214,13 +298,18 @@ class PrivateMessageServiceTest {
             return service.send(SENDER, RECEIVER, "Steve", body, true);
         }
 
+        int sendVoice(CompletableFuture<Long> prepared) {
+            return service.sendVoice(SENDER, RECEIVER, "Steve", "Voice message", 1_000, () -> voiceAllowed, () -> prepared);
+        }
+
         private Object messages(String method, Object[] args) {
             return switch (method) {
                 case "findKnownPlayer" -> CompletableFuture.completedFuture(known);
                 case "saveMessage" -> {
-                    assertEquals(false, args[6]);
+                    assertEquals(false, args[args.length - 1]);
                     SavedMessage message = new SavedMessage(saved.size() + 1L, (UUID) args[0], (String) args[1],
-                            (UUID) args[2], (String) args[3], (String) args[4], null, 0, 100, null);
+                            (UUID) args[2], (String) args[3], (String) args[4], (Long) args[5],
+                            args.length == 8 ? (int) args[6] : 0, 100, null);
                     saved.add(message);
                     yield nextSave == null ? CompletableFuture.completedFuture(message) : nextSave;
                 }

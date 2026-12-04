@@ -14,7 +14,7 @@ import net.minecraft.util.Identifier;
 public record VoiceRequestPayload(long voiceId) implements CustomPayload {
     public static final Id<VoiceRequestPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "voice_request"));
 
-    public static final PacketCodec<RegistryByteBuf, VoiceRequestPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, VoiceRequestPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.VOICE_REQUEST, VoiceRequestPayload::toProtocol, VoiceRequestPayload::fromProtocol
     );
 

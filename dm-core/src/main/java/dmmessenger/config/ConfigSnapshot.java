@@ -1,5 +1,6 @@
 package dmmessenger.config;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -8,9 +9,15 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons,
         int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat,
         MessengerOptions messenger, SecurityOptions security) {
+    static final String FORMAT_NO_PERMISSION = "format.no_permission";
+
     public ConfigSnapshot {
         channels = Map.copyOf(channels);
         tabs = List.copyOf(tabs);
+        if (!messages.containsKey(FORMAT_NO_PERMISSION)) {
+            messages = new HashMap<>(messages);
+            messages.put(FORMAT_NO_PERMISSION, "Для такого оформления нужно право {permission}.");
+        }
         messages = Map.copyOf(messages);
         permissionDefaults = Map.copyOf(permissionDefaults);
         reportButtons = Map.copyOf(reportButtons);

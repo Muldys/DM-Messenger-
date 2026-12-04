@@ -95,13 +95,19 @@ class ConfigLanguageTest {
     @Test void missingInlineDocumentationIsAddedWithoutChangingPermissionValuesOrCustomNotes() throws Exception {
         String source = "schema_version: 1\ndefaults:\n  dmmessenger.general: false\n"
                 + "  dmmessenger.local.send: true # My custom policy\n"
-                + "  dmmessenger.format.color: false # &0-&f\n";
+                + "  dmmessenger.format.color: false # &0-&f\n"
+                + "  dmmessenger.format.hex: false # Reserved permission for &#RRGGBB; formatting is currently available to everyone.\n"
+                + "  dmmessenger.format.gradient: false # Резерв права на <gradient:#A:#B>; оформление сейчас доступно всем.\n"
+                + "  dmmessenger.format.style: false # Styles reserved for our moderation team\n";
         Object before = ConfigComments.yaml().load(source);
         String ru = ConfigComments.translate(source, "permissions.yml", "ru");
         assertEquals(before, ConfigComments.yaml().load(ru));
         assertTrue(ru.contains("dmmessenger.general: false  # Чтение общего чата"));
         assertTrue(ru.contains("dmmessenger.local.send: true # My custom policy"));
-        assertTrue(ru.contains("dmmessenger.format.color: false # Резерв права"));
+        assertTrue(ru.contains("dmmessenger.format.color: false # Однотонные цвета"));
+        assertTrue(ru.contains("dmmessenger.format.hex: false # Дополнительное право"));
+        assertTrue(ru.contains("dmmessenger.format.gradient: false # Двухцветные градиенты"));
+        assertTrue(ru.contains("dmmessenger.format.style: false # Styles reserved for our moderation team"));
         String en = ConfigComments.translate(ru, "permissions.yml", "en");
         assertEquals(before, ConfigComments.yaml().load(en));
         assertTrue(en.contains("dmmessenger.general: false  # Read general chat"));

@@ -14,7 +14,7 @@ import net.minecraft.util.Identifier;
 public record TabChatSendPayload(String tabId, String message) implements CustomPayload {
     public static final Id<TabChatSendPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "tab_chat_send"));
 
-    public static final PacketCodec<RegistryByteBuf, TabChatSendPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, TabChatSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.TAB_CHAT_SEND, TabChatSendPayload::toProtocol, TabChatSendPayload::fromProtocol
     );
 

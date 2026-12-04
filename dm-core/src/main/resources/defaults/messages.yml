@@ -10,6 +10,7 @@ messages:  # Server response and notification texts; preserve placeholders.
   command.reload.failed: "DM Messenger: конфигурация отклонена. Прежние настройки сохранены; подробности в журнале сервера."  # Reload failure response; previous runtime settings remain active.
   command.reload.restart: "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена."  # Shown when SQLite changes require a restart.
   command.no_permission: "DM Messenger: недостаточно прав."  # Access-denied response.
+  format.no_permission: "Для такого оформления нужно право {permission}."  # Formatting rejection; preserve the {permission} placeholder.
   local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"  # Notice when nobody can hear the local message.
   private.disabled: "У данного игрока выключен ЛС"  # Shown when the recipient disabled private messages.
   private.ignored: "Вы в чёрном списке у игрока {player}"  # Reserved ignore notice; current refusals use built-in text.

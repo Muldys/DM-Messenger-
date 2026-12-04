@@ -45,10 +45,20 @@ defaults:  # Значения при UNDEFINED в LuckPerms; явно задан
   dmmessenger.mute.bypass: false  # Отправка сообщений в обход мута DM Messenger.
 
   # --- Форматирование в сообщениях игроков ---
-  dmmessenger.format.color: false  # Резерв права на &0-&f; оформление сейчас доступно всем.
-  dmmessenger.format.hex: false  # Резерв права на &#RRGGBB; оформление сейчас доступно всем.
-  dmmessenger.format.gradient: false  # Резерв права на <gradient:#A:#B>; оформление сейчас доступно всем.
-  dmmessenger.format.style: false  # Резерв права на &l, &o, &n, &m, &k, &r; оформление сейчас доступно всем.
+  dmmessenger.format.color: false  # Однотонные цвета в сообщениях: &0-&f и &#RRGGBB.
+  dmmessenger.format.hex: false  # Дополнительное право на однотонные HEX-цвета (&#RRGGBB) в сообщениях.
+  dmmessenger.format.gradient: false  # Двухцветные градиенты в сообщениях; отдельное право от однотонных цветов.
+  dmmessenger.format.style: false  # Коды стиля в сообщениях: &l, &o, &n, &m и &k.
+
+  # --- Форматирование в отображаемых никах ---
+  dmmessenger.customnickname.color: false  # Однотонные цвета в /customnickname; требуется dmmessenger.customnickname.
+  dmmessenger.customnickname.gradient: false  # Градиенты в /customnickname; требуется dmmessenger.customnickname.
+  dmmessenger.customnickname.style: false  # Стили в /customnickname; требуется dmmessenger.customnickname.
+
+  # --- Форматирование в названиях групп ---
+  dmmessenger.groups.color: false  # Однотонные цвета в названиях и явная смена цвета группы; действуют роли группы.
+  dmmessenger.groups.gradient: false  # Градиенты в названиях групп; действуют роли группы.
+  dmmessenger.groups.style: false  # Стили в названиях групп; действуют роли группы.
 
   # --- Кнопки в контекстном меню по клику на ник ---
   dmmessenger.context.mute: false  # Резерв флага меню; /mute сейчас проверяет dmmessenger.mute.

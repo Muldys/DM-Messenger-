@@ -166,6 +166,45 @@ class ChatServiceTest {
 
     private record Delivery(UUID uuid, String tab, String body) { }
 
+    @Test void deniedColorsNeverReachChatOrHistoryThroughGeneralAdminAndGroupRoutes() {
+        for (String route : List.of("local", "global", "admin", "group:7")) {
+            Fixture f = new Fixture();
+            UUID sender = f.add("sender", "overworld", 0, 0);
+            f.denied.add(sender + ":dmmessenger.format.color");
+            f.denied.add(sender + ":dmmessenger.format.hex");
+            if (route.equals("local") || route.equals("global"))
+                f.service.handleGeneralChatMessage(sender, "&#680CC3Hello", route.equals("global"));
+            else f.service.handleTabChat(sender, route, "&#680CC3Hello");
+            assertTrue(f.deliveries.isEmpty(), route);
+            assertTrue(f.history.isEmpty(), route);
+            assertEquals(1, f.notices.size(), route);
+            assertTrue(f.notices.getFirst().contains("dmmessenger.format.color"));
+        }
+    }
+
+    @Test void gradientDoesNotRequireSolidColorPermissionAndPlainChatStillWorks() {
+        Fixture f = new Fixture();
+        UUID sender = f.add("sender", "overworld", 0, 0);
+        f.denied.add(sender + ":dmmessenger.format.color");
+        f.denied.add(sender + ":dmmessenger.format.hex");
+        f.service.handleGeneralChatMessage(sender, "<gradient:#000000:#FFFFFF>Hi</gradient>", true);
+        f.service.handleGeneralChatMessage(sender, "Plain ☺", true);
+        assertEquals(2, f.history.size());
+        assertTrue(f.notices.isEmpty());
+    }
+
+    @Test void groupFormattingPermissionIsRecheckedAfterAsyncMembershipLookup() {
+        Fixture f = new Fixture();
+        UUID sender = f.add("sender", "overworld", 0, 0);
+        f.service.handleTabChat(sender, "group:7", "<gradient:#000000:#FFFFFF>Hi</gradient>");
+        f.denied.add(sender + ":dmmessenger.format.gradient");
+        f.groupResult.complete(f.group(sender));
+        f.runCallbacks();
+        assertTrue(f.deliveries.isEmpty());
+        assertTrue(f.history.isEmpty());
+        assertTrue(f.notices.getFirst().contains("dmmessenger.format.gradient"));
+    }
+
     private static final class Fixture implements ChatPlatform<String> {
         final Map<UUID, PlayerSnapshot> online = new LinkedHashMap<>();
         final Set<String> denied = new HashSet<>();
@@ -173,6 +212,7 @@ class ChatServiceTest {
         final Map<UUID, ActiveMute> mutes = new HashMap<>();
         final List<Delivery> deliveries = new ArrayList<>();
         final List<UUID> muted = new ArrayList<>();
+        final List<String> notices = new ArrayList<>();
         final List<List<UUID>> history = new ArrayList<>();
         final List<Runnable> callbacks = new ArrayList<>();
         final CompletableFuture<GroupDetails> groupResult = new CompletableFuture<>();
@@ -227,7 +267,7 @@ class ChatServiceTest {
         @Override public String literal(String message) { return message; }
         @Override public String systemMessage(String message) { return message; }
         @Override public void deliver(UUID recipient, String tab, String body) { deliveries.add(new Delivery(recipient, tab, body)); }
-        @Override public void notice(UUID recipient, String message) { }
+        @Override public void notice(UUID recipient, String message) { notices.add(message); }
         @Override public void throttled(UUID recipient) { }
         @Override public void muted(UUID recipient, ActiveMute mute) { muted.add(recipient); }
         @Override public void log(String channel, String sender, String body) { }

@@ -4,6 +4,8 @@ import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.protocol.WireDecodeException;
+import dmmessenger.config.SecurityOptions;
+import dmmessenger.security.PacketIngressGuard;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import org.bukkit.entity.Player;
@@ -23,6 +25,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static dmmessenger.protocol.V5Protocol.CHANNEL;
 import static dmmessenger.protocol.V5Protocol.Direction.CLIENT_TO_SERVER;
@@ -35,6 +38,8 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     private final BiConsumer<Player, V5Protocol.Message<?>> onMessage;
     private final Predicate<Player> allowHandshake;
     private final BiPredicate<Player, Integer> allowUploadBytes;
+    private final PacketIngressGuard ingress;
+    private final Supplier<SecurityOptions> security;
     private final Map<Player, Session> sessions = new IdentityHashMap<>();
     private final V5Frames.Quota quota = new V5Frames.Quota(8 * 1024 * 1024);
     private final V5Frames.Reader handshakes = new V5Frames.Reader(CLIENT_TO_SERVER, quota);
@@ -42,12 +47,15 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
 
     public PaperTransport(JavaPlugin plugin, Consumer<Player> onReady,
                           BiConsumer<Player, V5Protocol.Message<?>> onMessage,
-                          Predicate<Player> allowHandshake, BiPredicate<Player, Integer> allowUploadBytes) {
+                          Predicate<Player> allowHandshake, BiPredicate<Player, Integer> allowUploadBytes,
+                          PacketIngressGuard ingress, Supplier<SecurityOptions> security) {
         this.plugin = plugin;
         this.onReady = onReady;
         this.onMessage = onMessage;
         this.allowHandshake = allowHandshake;
         this.allowUploadBytes = allowUploadBytes;
+        this.ingress = ingress;
+        this.security = security;
         var server = plugin.getServer();
         server.getMessenger().registerOutgoingPluginChannel(plugin, CHANNEL);
         server.getMessenger().registerIncomingPluginChannel(plugin, CHANNEL, this);
@@ -98,11 +106,17 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     public void onPluginMessageReceived(String channel, Player player, byte[] frame) {
         if (!CHANNEL.equals(channel) || !listens(player)) return;
         Session session = sessions.get(player);
+        if (!ingress.allow(player.getUniqueId(), frame.length)) {
+            if (session != null) session.receiver.close();
+            return;
+        }
+        quota.configure(security.get().transport().assemblyQuotaBytes());
         V5Frames.Reader receiver = session == null ? handshakes : session.receiver;
         V5Protocol.Message<?> message;
         try {
             message = receiver.accept(frame, session != null, System.nanoTime());
         } catch (WireDecodeException exception) {
+            ingress.malformed(player.getUniqueId());
             return;
         }
         if (message == null) return;
@@ -110,7 +124,8 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
             if (message.value() instanceof Messages.Hello hello && allowHandshake.test(player)) {
                 V5Protocol.negotiate(hello).ifPresent(welcome -> {
                     var ready = new Session(new V5Frames.Reader(CLIENT_TO_SERVER, quota,
-                            bytes -> allowUploadBytes.test(player, bytes)));
+                            bytes -> allowUploadBytes.test(player, bytes),
+                            () -> security.get().transport().assemblyTimeoutSeconds() * 1_000_000_000L));
                     if (sendFrame(player, ready, V5Protocol.WELCOME, welcome)) {
                         sessions.put(player, ready);
                         onReady.accept(player);

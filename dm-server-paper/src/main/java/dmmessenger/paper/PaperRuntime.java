@@ -8,6 +8,8 @@ import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.database.SqliteStore;
 import dmmessenger.format.ChatTemplate;
 import dmmessenger.format.TextFormatter;
+import dmmessenger.format.FormattingPermissions;
+import dmmessenger.security.PacketIngressGuard;
 import dmmessenger.groups.GroupNames;
 import dmmessenger.groups.GroupRepository;
 import dmmessenger.groups.GroupStore;
@@ -106,7 +108,8 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             transport = new PaperTransport(plugin, this::ready, this::message,
                     player -> guard.allow(player.getUniqueId(), RequestGuard.Action.HELLO),
                     (player, bytes) -> bytes <= config().security().limits().maxVoiceBytes()
-                            && guard.allow(player.getUniqueId(), RequestGuard.Action.UPLOAD_BYTES, bytes));
+                            && guard.allow(player.getUniqueId(), RequestGuard.Action.UPLOAD_BYTES, bytes),
+                    new PacketIngressGuard(guard, () -> config().security()), () -> config().security());
         } catch (Throwable error) {
             files.shutdownNow();
             database.close();
@@ -263,8 +266,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
 
     Component format(Player player, String id, String template, String body, GroupRepository.GroupDetails group, Component display) {
         String real = player == null ? "Console" : player.getName();
-        String nick = player == null ? null : nicknames.get(player.getUniqueId());
-        var context = new ChatTemplate.Context(nick == null ? real : "#" + nick, real,
+        String displayName = player == null ? real : FormattingPermissions.nickname(nicknames.get(player.getUniqueId()),
+                real, node -> allowed(player, node));
+        var context = new ChatTemplate.Context(displayName, real,
                 player == null ? "" : player.getUniqueId().toString(), prefix(player), player == null ? "" : suffix(player),
                 player == null ? "" : player.getWorld().getKey().asString(), id, "", body, true, true, true, true);
         Component channel = group == null ? null : PaperText.render(TextFormatter.parseDecoratedName(group.name()))
@@ -311,9 +315,15 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         if (!allowed(player, "dmmessenger.customnickname")) { notice(player, config().message("command.no_permission")); return; }
         if (!InputRules.text(raw, InputRules.MAX_TEXT, false)) return;
         String value = raw.equalsIgnoreCase("reset") || raw.equalsIgnoreCase("off") ? null : raw;
+        String missing = FormattingPermissions.missing(value, FormattingPermissions.Scope.NICKNAME,
+                node -> allowed(player, node));
+        if (missing != null) {
+            notice(player, config().message("format.no_permission").replace("{permission}", missing));
+            return;
+        }
         String plain = value == null ? "" : TextFormatter.parseDecoratedName(value).plainText();
-        if (plain.codePointCount(0, plain.length()) > 32) {
-            notice(player, "[DM] Максимум 32 видимых символа."); return;
+        if (value != null && (plain.isBlank() || plain.codePointCount(0, plain.length()) > 32)) {
+            notice(player, "[DM] От 1 до 32 видимых символов в нике."); return;
         }
         database.setCustomNickname(player.getUniqueId(), player.getName(), value).whenComplete((ignored, error) -> execute(() -> {
             if (!current(player)) return;
@@ -410,6 +420,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         public void notice(UUID id, Notice notice, String target, Throwable error) {
             String text = switch (notice) {
                 case NO_PERMISSION -> config().message("command.no_permission");
+                case FORMAT_NO_PERMISSION -> config().message("format.no_permission").replace("{permission}", target);
                 case TARGET_DISABLED -> config().message("private.disabled");
                 case IGNORED -> config().message("private.ignored").replace("{player}", target);
                 case PLAYER_NOT_FOUND -> "[DM] Игрок не найден: " + target;
