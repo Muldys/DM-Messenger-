@@ -60,6 +60,10 @@
 | `dmmessenger.reload` | Проверка состояния и перезагрузка настроек. |
 | `dmmessenger.format.color` | Цветные сообщения. |
 | `dmmessenger.format.gradient` | Градиент в сообщениях. |
+| `dmmessenger.customnickname.color` | Цвет отображаемого ника. |
+| `dmmessenger.customnickname.gradient` | Градиент отображаемого ника. |
+| `dmmessenger.groups.color` | Цвет названия группы. |
+| `dmmessenger.groups.gradient` | Градиент названия группы. |
 
 ## Основные команды
 

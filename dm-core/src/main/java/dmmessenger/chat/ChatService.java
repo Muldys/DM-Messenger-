@@ -2,6 +2,7 @@ package dmmessenger.chat;
 
 import dmmessenger.config.ChannelDefinition;
 import dmmessenger.config.ConfigSnapshot;
+import dmmessenger.format.FormattingPermissions;
 import dmmessenger.groups.GroupRepository;
 import dmmessenger.moderation.ModerationRepository.ActiveMute;
 import dmmessenger.security.InputRules;
@@ -85,6 +86,7 @@ public final class ChatService<T> {
             platform.notice(senderId, snapshot.message("command.no_permission"));
             return;
         }
+        if (!formatAllowed(senderId, body)) return;
         T formatted = platform.format(sender, channel.id(), channel.format(), body, null);
         List<UUID> recipients = new ArrayList<>();
         if (!routed.global()) recipients.add(senderId);
@@ -113,6 +115,7 @@ public final class ChatService<T> {
             PlayerSnapshot sender = platform.player(senderId);
             if (error != null || details == null || sender == null || sender.sessionId() != original.sessionId()) return;
             if (muted(senderId)) return;
+            if (!formatAllowed(senderId, body)) return;
             if (details.members().stream().noneMatch(member -> member.playerUuid().equals(senderId))) {
                 platform.deliver(senderId, "general", platform.literal(
                         "§c[DM] Вы больше не состоите в группе «" + details.name() + "»."));
@@ -142,6 +145,7 @@ public final class ChatService<T> {
         PlayerSnapshot sender = senderId == null ? null : platform.player(senderId);
         if (senderId != null && sender == null) return 0;
         String body = EmojiCatalog.replaceAliases(message);
+        if (senderId != null && !formatAllowed(senderId, body)) return 0;
         T formatted = platform.format(sender, admin.id(), admin.format(), body, null);
         List<UUID> recipients = new ArrayList<>();
         for (PlayerSnapshot player : platform.players()) {
@@ -177,7 +181,7 @@ public final class ChatService<T> {
 
     private boolean accept(UUID sender, String message) {
         if (!validMessage(message) || platform.player(sender) == null) return false;
-        if (guard.allow(sender, RequestGuard.Action.CHAT)) return true;
+        if (guard.allow(sender, RequestGuard.Action.CHAT)) return formatAllowed(sender, message);
         if (guard.shouldNotify(sender)) platform.throttled(sender);
         return false;
     }
@@ -187,6 +191,14 @@ public final class ChatService<T> {
         if (mute == null || platform.allowed(sender, "dmmessenger.mute.bypass")) return false;
         platform.muted(sender, mute);
         return true;
+    }
+
+    private boolean formatAllowed(UUID sender, String message) {
+        String missing = FormattingPermissions.missing(message, FormattingPermissions.Scope.MESSAGE,
+                node -> platform.allowed(sender, node));
+        if (missing == null) return true;
+        platform.notice(sender, config.get().message("format.no_permission").replace("{permission}", missing));
+        return false;
     }
 
     private void emit(String tab, String type, PlayerSnapshot sender, String body, List<UUID> recipients) {

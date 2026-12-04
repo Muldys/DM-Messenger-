@@ -1,6 +1,7 @@
 package dmmessenger.paper;
 
 import dmmessenger.config.ConfigSnapshot;
+import dmmessenger.format.FormattingPermissions;
 import dmmessenger.groups.GroupActionService;
 import dmmessenger.groups.GroupRepository;
 import dmmessenger.protocol.Messages;
@@ -59,6 +60,11 @@ public final class GroupActions {
         if (!budget(player, GroupActionService.budget(action))) return;
         if (GroupActionService.privileged(action) && !context.allowed(player, ADMIN)) {
             denied(player);
+            return;
+        }
+        String missing = FormattingPermissions.missingGroupAction(action, arg1, node -> context.allowed(player, node));
+        if (missing != null) {
+            context.notice(player, context.config().message("format.no_permission").replace("{permission}", missing));
             return;
         }
         switch (action) {

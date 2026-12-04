@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import dmmessenger.database.SqliteStore;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -78,6 +79,41 @@ class VoiceSystemTest {
             assertNotNull(messages.getAuthorizedVoiceNote(groupVoice, bob).join());
             groups.leaveGroup(groupId, bob).join();
             assertNull(messages.getAuthorizedVoiceNote(groupVoice, bob).join());
+        }
+    }
+
+    @Test
+    void groupVoiceWriteRequiresCurrentSenderAndRecordsOnlyCurrentAudience() {
+        UUID owner = UUID.randomUUID();
+        UUID sender = UUID.randomUUID();
+        UUID listener = UUID.randomUUID();
+        SqliteStore db = new SqliteStore(directory.resolve("group-voice.db"), 5000, 64);
+        db.initialize().join();
+        try (db; var groups = new dmmessenger.groups.GroupStore(db)) {
+            MessengerStore messages = new MessengerStore(db);
+            long groupId = groups.createGroup(owner, "Owner", "Team", "").join().details().id();
+            String key = Long.toString(groupId);
+            assertTrue(groups.joinGroup(groupId, sender, "Sender", "").join().ok());
+            assertTrue(groups.joinGroup(groupId, listener, "Listener", "").join().ok());
+            long voice = messages.saveVoiceNote(sender, "sender/recording.dmv", 3000, 200).join();
+
+            assertTrue(groups.kickMember(groupId, owner, listener).join().ok());
+            var saved = messages.saveChannelVoice("group", key, "group", sender, "Sender", voice,
+                    3000, List.of(owner, sender, listener)).join();
+            assertEquals(List.of(owner, sender), saved.viewers());
+            assertNotNull(messages.getAuthorizedVoiceNote(voice, owner).join());
+            assertTrue(groups.joinGroup(groupId, listener, "Listener", "").join().ok());
+            assertNull(messages.getAuthorizedVoiceNote(voice, listener).join());
+
+            long pending = messages.saveVoiceNote(sender, "sender/pending.dmv", 3000, 200).join();
+            assertTrue(groups.setVoiceEnabled(groupId, owner, false).join().ok());
+            assertNull(messages.saveChannelVoice("group", key, "group", sender, "Sender", pending,
+                    3000, List.of(owner, sender)).join());
+            assertTrue(groups.setVoiceEnabled(groupId, owner, true).join().ok());
+            assertTrue(groups.kickMember(groupId, owner, sender).join().ok());
+            assertNull(messages.saveChannelVoice("group", key, "group", sender, "Sender", pending,
+                    3000, List.of(owner, sender)).join());
+            assertNull(messages.getAuthorizedVoiceNote(pending, owner).join());
         }
     }
 }

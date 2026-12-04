@@ -31,8 +31,12 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
                 throw new IllegalStateException("DM Messenger: установите серверный LuckPerms для Fabric 1.21.1");
             runtime = ServerRuntime.start(server,
                     ConfigPaths.serverDirectory(FabricLoader.getInstance().getConfigDir()));
+            ServerRuntime started = runtime;
+            dmmessenger.network.FabricPacketIngress.activate(new dmmessenger.security.PacketIngressGuard(
+                    started.requestGuard(), started::securityOptions));
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            dmmessenger.network.FabricPacketIngress.close();
             if (runtime != null) {
                 try { runtime.close(); } finally { runtime = null; }
             }

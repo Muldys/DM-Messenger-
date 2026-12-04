@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -362,48 +363,96 @@ public final class MessengerStore implements MessengerRepository {
             String channelType, String channelKey, String subType,
             UUID senderUuid, String senderName, String body, Long voiceId, int voiceDurationMs,
             List<UUID> localViewers) {
+        return saveChannel(channelType, channelKey, subType, senderUuid, senderName, body, voiceId, voiceDurationMs, localViewers)
+                .thenApply(saved -> saved == null ? null : saved.message());
+    }
+
+    @Override
+    public CompletableFuture<SavedChannelVoice> saveChannelVoice(
+            String channelType, String channelKey, String subType, UUID senderUuid, String senderName,
+            long voiceId, int voiceDurationMs, List<UUID> viewers) {
+        return saveChannel(channelType, channelKey, subType, senderUuid, senderName, "Voice message", voiceId, voiceDurationMs, viewers);
+    }
+
+    private CompletableFuture<SavedChannelVoice> saveChannel(
+            String channelType, String channelKey, String subType, UUID senderUuid, String senderName,
+            String body, Long voiceId, int voiceDurationMs, List<UUID> requestedViewers) {
+        List<UUID> candidates = requestedViewers == null ? List.of() : List.copyOf(requestedViewers);
         return store.submit(c -> {
-            long now = Instant.now().toEpochMilli();
-            try (var ps = c.prepareStatement(
-                    "INSERT INTO channel_messages(channel_type, channel_key, sub_type, sender_uuid, sender_name, body, voice_id, created_at) "
-                            + "VALUES(?,?,?,?,?,?,?,?)")) {
-                ps.setString(1, channelType);
-                ps.setString(2, channelKey);
-                ps.setString(3, subType);
-                ps.setString(4, senderUuid.toString());
-                ps.setString(5, senderName);
-                ps.setString(6, body);
-                if (voiceId != null) ps.setLong(7, voiceId);
-                else ps.setNull(7, java.sql.Types.BIGINT);
-                ps.setLong(8, now);
-                ps.executeUpdate();
-            }
-            long id;
-            try (var idStmt = c.createStatement();
-                 var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
-                if (!keys.next()) throw new SQLException("Не получен ID сообщения канала");
-                id = keys.getLong(1);
-            }
-            if (localViewers != null && !localViewers.isEmpty()) {
-                try (var vps = c.prepareStatement(
-                        "INSERT OR IGNORE INTO channel_message_visibility(message_id, viewer_uuid) VALUES(?,?)")) {
-                    for (UUID v : localViewers) {
-                        vps.setLong(1, id);
-                        vps.setString(2, v.toString());
-                        vps.addBatch();
+            c.setAutoCommit(false);
+            try {
+                List<UUID> viewers = candidates;
+                if (voiceId != null && "group".equals(channelType)) {
+                    var members = new HashSet<UUID>();
+                    try (var ps = c.prepareStatement("SELECT gm.player_uuid FROM chat_group_members gm "
+                            + "JOIN chat_groups g ON g.id = gm.group_id WHERE g.id = ? AND g.voice_enabled = 1")) {
+                        ps.setLong(1, Long.parseLong(channelKey));
+                        try (var rows = ps.executeQuery()) {
+                            while (rows.next()) members.add(UUID.fromString(rows.getString(1)));
+                        }
                     }
-                    vps.executeBatch();
+                    if (!members.contains(senderUuid)) {
+                        c.rollback();
+                        return null;
+                    }
+                    viewers = candidates.stream().filter(members::contains).toList();
                 }
+                ChannelMessage message = insertChannelMessage(c, channelType, channelKey, subType, senderUuid,
+                        senderName, body, voiceId, voiceDurationMs, viewers);
+                c.commit();
+                return new SavedChannelVoice(message, viewers);
+            } catch (Exception failure) {
+                try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                throw failure;
+            } finally {
+                c.setAutoCommit(true);
             }
-            String dKey = "group".equals(channelType) ? "group:" + channelKey : channelType;
-            try (var ups = c.prepareStatement(
-                    "UPDATE messenger_dialog_state SET hidden = 0 WHERE dialog_key = ? AND hidden = 1")) {
-                ups.setString(1, dKey);
-                ups.executeUpdate();
-            }
-            return new ChannelMessage(id, channelType, channelKey, subType, senderUuid, senderName,
-                    body, voiceId, voiceDurationMs, now);
         });
+    }
+
+    private static ChannelMessage insertChannelMessage(Connection c, String channelType, String channelKey, String subType,
+                                                       UUID senderUuid, String senderName, String body, Long voiceId,
+                                                       int voiceDurationMs, List<UUID> viewers) throws SQLException {
+        long now = Instant.now().toEpochMilli();
+        try (var ps = c.prepareStatement(
+                "INSERT INTO channel_messages(channel_type, channel_key, sub_type, sender_uuid, sender_name, body, voice_id, created_at) "
+                        + "VALUES(?,?,?,?,?,?,?,?)")) {
+            ps.setString(1, channelType);
+            ps.setString(2, channelKey);
+            ps.setString(3, subType);
+            ps.setString(4, senderUuid.toString());
+            ps.setString(5, senderName);
+            ps.setString(6, body);
+            if (voiceId != null) ps.setLong(7, voiceId);
+            else ps.setNull(7, java.sql.Types.BIGINT);
+            ps.setLong(8, now);
+            ps.executeUpdate();
+        }
+        long id;
+        try (var idStmt = c.createStatement();
+             var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+            if (!keys.next()) throw new SQLException("Не получен ID сообщения канала");
+            id = keys.getLong(1);
+        }
+        if (!viewers.isEmpty()) {
+            try (var vps = c.prepareStatement(
+                    "INSERT OR IGNORE INTO channel_message_visibility(message_id, viewer_uuid) VALUES(?,?)")) {
+                for (UUID viewer : viewers) {
+                    vps.setLong(1, id);
+                    vps.setString(2, viewer.toString());
+                    vps.addBatch();
+                }
+                vps.executeBatch();
+            }
+        }
+        String dKey = "group".equals(channelType) ? "group:" + channelKey : channelType;
+        try (var ups = c.prepareStatement(
+                "UPDATE messenger_dialog_state SET hidden = 0 WHERE dialog_key = ? AND hidden = 1")) {
+            ups.setString(1, dKey);
+            ups.executeUpdate();
+        }
+        return new ChannelMessage(id, channelType, channelKey, subType, senderUuid, senderName,
+                body, voiceId, voiceDurationMs, now);
     }
 
     public CompletableFuture<List<ChannelMessage>> loadChannelHistory(

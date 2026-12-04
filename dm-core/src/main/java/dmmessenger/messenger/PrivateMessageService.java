@@ -2,6 +2,7 @@ package dmmessenger.messenger;
 
 import dmmessenger.chat.EmojiCatalog;
 import dmmessenger.config.ConfigSnapshot;
+import dmmessenger.format.FormattingPermissions;
 import dmmessenger.messenger.MessengerRepository.KnownPlayer;
 import dmmessenger.messenger.MessengerRepository.SavedMessage;
 import dmmessenger.messenger.PrivateMessagePlatform.Notice;
@@ -16,8 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Private message policy and asynchronous send flow shared by server platforms. */
@@ -105,12 +106,25 @@ public final class PrivateMessageService {
     }
 
     /** The caller validates voice data and reserves its upload budget before entering private routing. */
-    public int sendVoice(UUID sender, UUID target, String targetName,
-                         Function<KnownPlayer, CompletableFuture<SavedMessage>> persist) {
+    public int sendVoice(UUID sender, UUID target, String targetName, String body, int durationMs,
+                         BooleanSupplier uploadAllowed, Supplier<CompletableFuture<Long>> prepare) {
         if (target == null || !InputRules.text(targetName, InputRules.MAX_TARGET, false)) return 0;
         Session session = current(sender);
-        if (session == null || !config.get().messenger().voiceEnabled()) return 0;
-        return sendTo(session, new KnownPlayer(target, targetName), true, persist);
+        BooleanSupplier voiceAllowed = () -> VoiceRoutingPolicy.enabled(config.get()) && uploadAllowed.getAsBoolean();
+        if (session == null || !voiceAllowed.getAsBoolean()) return 0;
+        return sendTo(session, new KnownPlayer(target, targetName), true, (peer, finish) ->
+                onServer(prepare.get(), (voiceId, error) -> {
+                    if (!sameSession(session)) return;
+                    if (error != null || voiceId == null) {
+                        platform.notice(sender, Notice.SAVE_FAILED, peer.name(), error);
+                        return;
+                    }
+                    checkIgnore(session, peer, true, permitted -> {
+                        if (!permitted || !voiceAllowed.getAsBoolean()) return;
+                        finish.accept(messages.saveMessage(sender, session.name(), peer.uuid(), peer.name(),
+                                body, voiceId, durationMs, false));
+                    });
+                }), voiceAllowed);
     }
 
     public int toggleMessages(UUID uuid) {
@@ -162,7 +176,7 @@ public final class PrivateMessageService {
     private Session startText(UUID sender, String message, boolean fromGui) {
         Session session = current(sender);
         return session != null && validText(message) && senderAllowed(sender, fromGui)
-                && takeBudget(sender, Action.CHAT) ? session : null;
+                && takeBudget(sender, Action.CHAT) && formatAllowed(sender, message) ? session : null;
     }
 
     private boolean validText(String message) {
@@ -174,14 +188,15 @@ public final class PrivateMessageService {
     private int sendText(Session sender, KnownPlayer target, String message, boolean fromGui) {
         if (!validText(message)) return 0;
         String body = EmojiCatalog.replaceAliases(message).trim();
-        return sendTo(sender, target, fromGui, peer -> messages.saveMessage(sender.uuid(), sender.name(),
-                peer.uuid(), peer.name(), body, null, false));
+        return sendTo(sender, target, fromGui, (peer, finish) -> finish.accept(messages.saveMessage(sender.uuid(), sender.name(),
+                peer.uuid(), peer.name(), body, null, false)), () -> formatAllowed(sender.uuid(), body));
     }
 
     private int sendTo(Session sender, KnownPlayer target, boolean fromGui,
-                       Function<KnownPlayer, CompletableFuture<SavedMessage>> persist) {
+                       BiConsumer<KnownPlayer, Consumer<CompletableFuture<SavedMessage>>> persist,
+                       BooleanSupplier contentAllowed) {
         if (!senderAllowed(sender.uuid(), fromGui) || !recipientAllowed(sender.uuid(), target)) return 0;
-        resolveTarget(sender, target.uuid(), exact -> sendResolved(sender, exact, fromGui, persist));
+        resolveTarget(sender, target.uuid(), exact -> sendResolved(sender, exact, fromGui, persist, contentAllowed));
         return 1;
     }
 
@@ -203,33 +218,37 @@ public final class PrivateMessageService {
     }
 
     private void sendResolved(Session sender, KnownPlayer target, boolean fromGui,
-                              Function<KnownPlayer, CompletableFuture<SavedMessage>> persist) {
+                              BiConsumer<KnownPlayer, Consumer<CompletableFuture<SavedMessage>>> persist,
+                              BooleanSupplier contentAllowed) {
         if (!sameSession(sender) || !senderAllowed(sender.uuid(), fromGui) || !recipientAllowed(sender.uuid(), target)) return;
         Session receiver = current(target.uuid());
         KnownPlayer exact = receiver == null ? target : new KnownPlayer(receiver.uuid(), receiver.name());
         checkIgnore(sender, exact, fromGui, permitted -> {
-            if (!permitted) return;
-            onServer(persist.apply(exact), (saved, error) -> {
-                if (!sameSession(sender)) return;
+            if (!permitted || !contentAllowed.getAsBoolean()) return;
+            persist.accept(exact, task -> onServer(task, (saved, error) -> {
+                if (!sameSession(sender)) {
+                    if (saved != null && saved.voiceId() != null) discard(sender, saved);
+                    return;
+                }
                 if (error != null || saved == null) {
                     platform.notice(sender.uuid(), Notice.SAVE_FAILED, exact.name(), error);
                     return;
                 }
                 checkIgnore(sender, exact, fromGui, stillPermitted -> {
-                    if (!stillPermitted) {
-                        discard(sender, saved);
+                    if (!stillPermitted || !contentAllowed.getAsBoolean()) {
+                        if (sameSession(sender) || saved.voiceId() != null) discard(sender, saved);
                         return;
                     }
                     replyPeers.put(sender.uuid(), exact);
                     replyPeers.put(exact.uuid(), new KnownPlayer(sender.uuid(), sender.name()));
                     platform.delivered(sender, sameSession(receiver) ? receiver : null, saved, fromGui);
                 });
-            });
+            }));
         });
     }
 
     private void checkIgnore(Session sender, KnownPlayer target, boolean fromGui, Consumer<Boolean> result) {
-        if (!sameSession(sender)) return;
+        if (!sameSession(sender)) { result.accept(false); return; }
         if (!senderAllowed(sender.uuid(), fromGui) || !recipientAllowed(sender.uuid(), target)) {
             result.accept(false);
             return;
@@ -243,7 +262,7 @@ public final class PrivateMessageService {
         onServer(lookup, (ignored, error) -> {
             state.checks--;
             clearIgnoreState(pair, state);
-            if (!sameSession(sender)) return;
+            if (!sameSession(sender)) { result.accept(false); return; }
             if (!senderAllowed(sender.uuid(), fromGui) || !recipientAllowed(sender.uuid(), target)) {
                 result.accept(false);
                 return;
@@ -308,6 +327,14 @@ public final class PrivateMessageService {
     private boolean allowed(UUID uuid, String permission) {
         if (platform.allowed(uuid, permission)) return true;
         platform.notice(uuid, Notice.NO_PERMISSION, null, null);
+        return false;
+    }
+
+    private boolean formatAllowed(UUID sender, String body) {
+        String missing = FormattingPermissions.missing(body, FormattingPermissions.Scope.MESSAGE,
+                node -> platform.allowed(sender, node));
+        if (missing == null) return true;
+        platform.notice(sender, Notice.FORMAT_NO_PERMISSION, missing, null);
         return false;
     }
 
