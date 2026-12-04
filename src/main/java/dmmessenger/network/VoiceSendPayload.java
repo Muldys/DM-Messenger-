@@ -17,7 +17,7 @@ public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioDa
 
     public static final Id<VoiceSendPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "voice_send"));
 
-    public static final PacketCodec<RegistryByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.VOICE_SEND, VoiceSendPayload::toProtocol, VoiceSendPayload::fromProtocol
     );
 

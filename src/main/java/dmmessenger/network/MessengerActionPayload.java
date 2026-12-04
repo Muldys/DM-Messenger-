@@ -14,7 +14,7 @@ import net.minecraft.util.Identifier;
 public record MessengerActionPayload(String action, String targetUuid, long beforeId, String text) implements CustomPayload {
     public static final Id<MessengerActionPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_action"));
 
-    public static final PacketCodec<RegistryByteBuf, MessengerActionPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, MessengerActionPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.MESSENGER_ACTION, MessengerActionPayload::toProtocol, MessengerActionPayload::fromProtocol
     );
 

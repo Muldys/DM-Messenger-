@@ -192,11 +192,8 @@ public final class ChatRouter {
     }
 
     private String displayName(ServerPlayerEntity player) {
-        String custom = customNicknameLookup.apply(player.getUuid());
-        if (custom != null && !custom.isBlank()) {
-            return custom.startsWith("#") ? custom : "#" + custom;
-        }
-        return player.getName().getString();
+        return dmmessenger.format.FormattingPermissions.nickname(customNicknameLookup.apply(player.getUuid()),
+                player.getName().getString(), node -> permissions.allowed(player, node));
     }
 
     private void deliver(ServerPlayerEntity player, String tabId, Text formatted) {

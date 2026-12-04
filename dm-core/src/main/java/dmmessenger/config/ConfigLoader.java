@@ -30,6 +30,13 @@ public final class ConfigLoader {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([a-z_]+)}");
     private static final Set<String> REQUIRED_CHANNELS = Set.of("local", "global", "private", "system", "admin", "admin_system");
     private static final Set<String> RESERVED_PRIVATE = Set.of("admin", "admin_system", "spy_local", "spy_private");
+    private static final Set<String> FORMATTING_PERMISSIONS = Set.of(
+            "dmmessenger.format.color", "dmmessenger.format.hex", "dmmessenger.format.gradient", "dmmessenger.format.style",
+            "dmmessenger.customnickname.color", "dmmessenger.customnickname.gradient", "dmmessenger.customnickname.style",
+            "dmmessenger.groups.color", "dmmessenger.groups.gradient", "dmmessenger.groups.style");
+    private static final Set<String> PLAYER_PERMISSIONS = Set.of("dmmessenger.general", "dmmessenger.local.send",
+            "dmmessenger.global.send", "dmmessenger.private.send", "dmmessenger.private.toggle", "dmmessenger.ignore.use",
+            "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use");
     private static final Map<Integer, String> BUTTONS = Map.of(
             45, "previous", 46, "decoration", 47, "open", 48, "in_progress", 49, "refresh",
             50, "resolved", 51, "sort", 52, "decoration", 53, "next");
@@ -161,12 +168,14 @@ public final class ConfigLoader {
             for (var item : map(read("permissions.yml").get("defaults"), "defaults").entrySet()) {
                 if (!(item.getValue() instanceof Boolean value)) throw new ConfigException("Default permission не boolean");
                 String canonicalKey = requirePermission(item.getKey());
-                boolean ordinary = Set.of("dmmessenger.general", "dmmessenger.local.send", "dmmessenger.global.send",
-                        "dmmessenger.private.send", "dmmessenger.private.toggle", "dmmessenger.ignore.use",
-                        "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use").contains(canonicalKey);
-                if (value && !ordinary) throw new ConfigException("Административные права требуют явного разрешения LP: " + item.getKey());
-                defaults.put(item.getKey(), value);
+                if (value && !PLAYER_PERMISSIONS.contains(canonicalKey) && !FORMATTING_PERMISSIONS.contains(canonicalKey)) {
+                    throw new ConfigException("Административные права требуют явного разрешения LP: " + canonicalKey);
+                }
+                defaults.put(canonicalKey, value);
             }
+            Set<String> missingFormattingPermissions = new HashSet<>(FORMATTING_PERMISSIONS);
+            missingFormattingPermissions.removeAll(defaults.keySet());
+            for (String node : missingFormattingPermissions) defaults.put(node, false);
             Map<String, Object> report = read("reports.yml");
             integer(report, "page_size", 45, 45);
             Map<Integer, String> buttons = new HashMap<>();
@@ -187,7 +196,10 @@ public final class ConfigLoader {
             SecurityOptions securityOptions = SecurityOptions.parse(security);
             ConfigSnapshot snapshot = new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
                     maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions);
-            ConfigComments.update(directory, FILES, language);
+            ConfigComments.update(directory, FILES, language, Map.of(
+                    "permissions.yml", missingFormattingPermissions,
+                    "messages.yml", messages.containsKey(ConfigSnapshot.FORMAT_NO_PERMISSION) ? Set.of()
+                            : Set.of(ConfigSnapshot.FORMAT_NO_PERMISSION)), security);
             return snapshot;
         } catch (ConfigException e) {
             throw e;

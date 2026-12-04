@@ -15,7 +15,7 @@ public record HelloPayload(int protocol, int capabilities) implements CustomPayl
 
     public static final Id<HelloPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "hello_v1"));
 
-    public static final PacketCodec<RegistryByteBuf, HelloPayload> CODEC = FabricPayloadCodec.bind(
+    public static final PacketCodec<RegistryByteBuf, HelloPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.HELLO, HelloPayload::message, HelloPayload::fromProtocol
     );
 

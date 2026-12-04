@@ -15,6 +15,16 @@ final class FabricPayloadCodec {
 
     static <P, M> PacketCodec<RegistryByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
                                                        Function<M, P> fromProtocol) {
+        return bind(codec, toProtocol, fromProtocol, false);
+    }
+
+    static <P, M> PacketCodec<RegistryByteBuf, P> bindServerbound(WireCodec<M> codec, Function<P, M> toProtocol,
+                                                                 Function<M, P> fromProtocol) {
+        return bind(codec, toProtocol, fromProtocol, true);
+    }
+
+    private static <P, M> PacketCodec<RegistryByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
+                                                            Function<M, P> fromProtocol, boolean serverbound) {
         return PacketCodec.ofStatic((buffer, payload) -> {
             try {
                 codec.encode(new FabricBuffer(buffer), toProtocol.apply(payload));
@@ -22,9 +32,13 @@ final class FabricPayloadCodec {
                 throw new EncoderException(exception.getMessage(), exception);
             }
         }, buffer -> {
+            if (serverbound) FabricPacketIngress.beforeDecode(buffer.readableBytes());
             try {
-                return fromProtocol.apply(codec.decode(new FabricBuffer(buffer)));
+                M value = codec.decode(new FabricBuffer(buffer));
+                if (serverbound && buffer.isReadable()) throw new WireDecodeException("Trailing payload bytes");
+                return fromProtocol.apply(value);
             } catch (WireDecodeException exception) {
+                if (serverbound) FabricPacketIngress.malformed();
                 throw new DecoderException(exception.getMessage(), exception);
             }
         });

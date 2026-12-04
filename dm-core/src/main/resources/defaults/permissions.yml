@@ -45,10 +45,20 @@ defaults:  # Fallback values when LuckPerms is UNDEFINED; explicit LuckPerms val
   dmmessenger.mute.bypass: false  # Send messages despite a DM Messenger mute.
 
   # --- Formatting in player messages ---
-  dmmessenger.format.color: false  # Reserved permission for &0-&f; formatting is currently available to everyone.
-  dmmessenger.format.hex: false  # Reserved permission for &#RRGGBB; formatting is currently available to everyone.
-  dmmessenger.format.gradient: false  # Reserved permission for <gradient:#A:#B>; formatting is currently available to everyone.
-  dmmessenger.format.style: false  # Reserved permission for &l, &o, &n, &m, &k, &r; formatting is currently available to everyone.
+  dmmessenger.format.color: false  # Solid colors in messages: &0-&f and &#RRGGBB.
+  dmmessenger.format.hex: false  # Additional grant for solid HEX colors (&#RRGGBB) in messages.
+  dmmessenger.format.gradient: false  # Two-color gradients in messages; independent of solid color permissions.
+  dmmessenger.format.style: false  # Style codes in messages: &l, &o, &n, &m and &k.
+
+  # --- Formatting in display nicknames ---
+  dmmessenger.customnickname.color: false  # Solid colors in /customnickname; requires dmmessenger.customnickname.
+  dmmessenger.customnickname.gradient: false  # Gradients in /customnickname; requires dmmessenger.customnickname.
+  dmmessenger.customnickname.style: false  # Styles in /customnickname; requires dmmessenger.customnickname.
+
+  # --- Formatting in group names ---
+  dmmessenger.groups.color: false  # Solid colors in group names and explicit changes to the group color; group roles apply.
+  dmmessenger.groups.gradient: false  # Gradients in group names; group roles apply.
+  dmmessenger.groups.style: false  # Styles in group names; group roles apply.
 
   # --- Context menu buttons when clicking a player name ---
   dmmessenger.context.mute: false  # Reserved menu flag; /mute currently checks dmmessenger.mute.

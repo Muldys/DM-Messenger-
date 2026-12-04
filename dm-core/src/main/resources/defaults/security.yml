@@ -64,6 +64,11 @@ passwords:  # Group-password hashing and input settings.
   # Lowering this may require owners to replace existing longer passwords.
   max_length: 128  # Password limit in UTF-16 units; 1..128.
 
+transport:  # Network admission and Paper fragment assembly settings.
+  assembly_quota_bytes: 8388608  # Shared Paper assembly memory in bytes; 1049600..268435456.
+  assembly_timeout_seconds: 5  # Paper assembly lifetime in seconds; 1..120.
+  malformed_penalty_seconds: 5  # Pause after the malformed-packet budget runs out, seconds; 0..300.
+
 # Token buckets allow a short burst, then refill continuously. Failed attempts also consume tokens.
 # Request buckets use request counts; *_bytes buckets use bytes. Percent multipliers above apply.
 # Refill values accept decimals, 0.001..1073741824; bursts accept 1..1073741824.
@@ -200,3 +205,24 @@ rate_limits:  # Per-action request and byte token buckets.
     server_burst: 16777216  # Maximum server-wide token reserve before percentage scaling.
     # Refilled bytes per second shared by all players before percentage scaling.
     server_per_second: 8388608  # Server-wide token refill per second before percentage scaling.
+
+  packet:  # Incoming mod packets or Paper frames counted before decoding.
+    enabled: true  # Enable this bucket; other limits still apply.
+    player_burst: 128  # Maximum accumulated tokens per UUID before percentage scaling.
+    player_per_second: 64  # Tokens refilled per UUID each second before percentage scaling.
+    server_burst: 16384  # Maximum server-wide token reserve before percentage scaling.
+    server_per_second: 8192  # Server-wide token refill per second before percentage scaling.
+
+  packet_bytes:  # Incoming mod payload bytes counted before decoding.
+    enabled: true  # Enable this bucket; other limits still apply.
+    player_burst: 2097152  # Maximum accumulated tokens per UUID before percentage scaling.
+    player_per_second: 1048576  # Tokens refilled per UUID each second before percentage scaling.
+    server_burst: 67108864  # Maximum server-wide token reserve before percentage scaling.
+    server_per_second: 33554432  # Server-wide token refill per second before percentage scaling.
+
+  malformed:  # Malformed incoming mod packets or Paper frames counted on rejection.
+    enabled: true  # Enable this bucket; other limits still apply.
+    player_burst: 8  # Maximum accumulated tokens per UUID before percentage scaling.
+    player_per_second: 1  # Tokens refilled per UUID each second before percentage scaling.
+    server_burst: 512  # Maximum server-wide token reserve before percentage scaling.
+    server_per_second: 128  # Server-wide token refill per second before percentage scaling.

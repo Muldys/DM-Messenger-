@@ -2,6 +2,8 @@ package dmmessenger.security;
 
 import dmmessenger.config.SecurityOptions;
 import org.junit.jupiter.api.Test;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -78,5 +80,37 @@ class RequestGuardTest {
             for (int i = 0; i < 20; i++) assertTrue(guard.allow(players[(second * 20 + i) % 200], CHAT));
             time.addAndGet(1_000_000_000L);
         }
+    }
+
+    @Test void threeHundredPlayersHitTransportServerCapsAndRecoverAtTheRefillRate() {
+        AtomicLong time = new AtomicLong();
+        RequestGuard guard = new RequestGuard(new SecurityOptions(100, 100, 300, 2), time::get);
+        List<UUID> players = new ArrayList<>();
+        for (int i = 0; i < 300; i++) players.add(new UUID(0, i));
+        assertEquals(16_384, accepted(guard, players, PACKET, 128, 1));
+        assertEquals(64, accepted(guard, players, PACKET_BYTES, 2, 1_048_576));
+        assertEquals(512, accepted(guard, players, MALFORMED, 8, 1));
+        assertEquals(300, guard.trackedPlayers());
+        assertFalse(guard.allow(new UUID(0, 300), PACKET));
+
+        time.addAndGet(1_000_000_000L);
+        assertEquals(8_192, accepted(guard, players, PACKET, 64, 1));
+        assertEquals(32, accepted(guard, players, PACKET_BYTES, 1, 1_048_576));
+        assertEquals(128, accepted(guard, players, MALFORMED, 1, 1));
+
+        time.addAndGet(600_000_000_000L);
+        assertTrue(guard.allow(new UUID(0, 300), PACKET));
+        assertEquals(1, guard.trackedPlayers());
+    }
+
+    private static int accepted(RequestGuard guard, List<UUID> players, RequestGuard.Action action, int attempts,
+                                long cost) {
+        int accepted = 0;
+        for (UUID player : players) {
+            for (int i = 0; i < attempts; i++) {
+                if (guard.allow(player, action, cost)) accepted++;
+            }
+        }
+        return accepted;
     }
 }

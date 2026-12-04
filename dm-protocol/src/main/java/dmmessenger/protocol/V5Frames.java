@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
+import java.util.function.LongSupplier;
 
 /** Framing for an ordered plugin-message channel. A reader belongs to one connection. */
 public final class V5Frames {
@@ -44,10 +45,15 @@ public final class V5Frames {
 
     /** Shared quota for all readers serviced by one thread. */
     public static final class Quota {
-        private final int limit;
+        private int limit;
         private int reserved;
 
         public Quota(int limit) {
+            configure(limit);
+        }
+
+        /** Existing reservations remain charged if an administrator lowers the limit. */
+        public void configure(int limit) {
             if (limit < V5Protocol.MAX_BODY_BYTES) {
                 throw new IllegalArgumentException("Quota must fit one maximum-sized message");
             }
@@ -69,6 +75,7 @@ public final class V5Frames {
         private final V5Protocol.Direction direction;
         private final Quota quota;
         private final IntPredicate allowVoiceUploadBytes;
+        private final LongSupplier timeoutNanos;
         private Assembly pending;
 
         public Reader(V5Protocol.Direction direction, Quota quota) {
@@ -76,9 +83,14 @@ public final class V5Frames {
         }
 
         public Reader(V5Protocol.Direction direction, Quota quota, IntPredicate allowVoiceUploadBytes) {
+            this(direction, quota, allowVoiceUploadBytes, () -> ASSEMBLY_TIMEOUT_NANOS);
+        }
+
+        public Reader(V5Protocol.Direction direction, Quota quota, IntPredicate allowVoiceUploadBytes, LongSupplier timeoutNanos) {
             this.direction = direction;
             this.quota = quota;
             this.allowVoiceUploadBytes = allowVoiceUploadBytes;
+            this.timeoutNanos = timeoutNanos;
         }
 
         /**
@@ -149,7 +161,7 @@ public final class V5Frames {
         }
 
         public void expire(long now) {
-            if (pending != null && now - pending.started >= ASSEMBLY_TIMEOUT_NANOS) close();
+            if (pending != null && now - pending.started >= timeoutNanos.getAsLong()) close();
         }
 
         @Override

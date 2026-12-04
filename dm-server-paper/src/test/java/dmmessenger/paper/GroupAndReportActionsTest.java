@@ -108,6 +108,48 @@ class GroupAndReportActionsTest {
         assertTrue(f.notices.isEmpty());
     }
 
+    @Test void appearancePacketsRequireTheirOwnPermissionsBeforeAnyStorageCall() {
+        for (var request : List.of(new Messages.GroupAction("CREATE", 0, "&aName", ""),
+                new Messages.GroupAction("RENAME", 7, "<gradient:#000000:#FFFFFF>Name</gradient>", ""),
+                new Messages.GroupAction("SET_COLOR", 7, "#680CC3", ""))) {
+            Fixture f = new Fixture();
+            f.permissions.addAll(Set.of("dmmessenger.groups.use", "dmmessenger.format.color", "dmmessenger.format.gradient",
+                    "dmmessenger.customnickname.color", "dmmessenger.customnickname.gradient"));
+            new GroupActions(f).handle(f.player, request);
+            assertTrue(f.calls.isEmpty(), request.action());
+            assertEquals(1, f.notices.size());
+            assertTrue(f.notices.getFirst().contains("dmmessenger.groups."));
+        }
+    }
+
+    @Test void vanillaGroupCommandsEnforceTheSameAppearancePermissions() {
+        Fixture f = new Fixture();
+        f.permissions.add("dmmessenger.groups.use");
+        new GroupActions(f).command(f.player, new String[]{"rename", "7", "<red>Name</red>"});
+        assertTrue(f.calls.isEmpty());
+        assertTrue(f.notices.getFirst().contains("dmmessenger.groups.color"));
+    }
+
+    @Test void gradientGroupCreationDoesNotNeedSolidColorOrMessageFormattingRights() {
+        Fixture f = new Fixture();
+        f.permissions.addAll(Set.of("dmmessenger.groups.use", "dmmessenger.groups.gradient"));
+        new GroupActions(f).handle(f.player, new Messages.GroupAction("CREATE", 0,
+                "<gradient:#000000:#FFFFFF>Name</gradient>", ""));
+        assertEquals(List.of("createGroup"), f.calls);
+        assertTrue(f.notices.isEmpty());
+    }
+
+    @Test void groupCreationFloodIsRejectedBeforeStorageAndDoesNotExhaustReadBudget() {
+        Fixture f = new Fixture();
+        f.permissions.add("dmmessenger.groups.use");
+        var actions = new GroupActions(f);
+        for (int i = 0; i < 1000; i++) actions.handle(f.player, new Messages.GroupAction("CREATE", 0, "Plain", ""));
+        assertEquals(List.of("createGroup"), f.calls);
+        assertEquals(1, f.notices.size());
+        actions.handle(f.player, new Messages.GroupAction("GET_DETAILS", 7, "", ""));
+        assertEquals(List.of("createGroup", "getGroupDetails"), f.calls);
+    }
+
     private static final class Fixture implements GroupActions.Context, ReportActions.Context {
         final UUID uuid = UUID.randomUUID();
         final Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
@@ -118,7 +160,7 @@ class GroupAndReportActionsTest {
                 });
         final ConfigSnapshot config = new ConfigSnapshot(null, Map.of(), List.of(),
                 Map.of("command.no_permission", "denied"), Map.of(), Map.of());
-        final RequestGuard guard = new RequestGuard(config.security());
+        final RequestGuard guard = new RequestGuard(config.security(), () -> 0L);
         final Set<String> permissions = new HashSet<>();
         final List<String> calls = new ArrayList<>(), notices = new ArrayList<>();
         final List<Object> sent = new ArrayList<>();
@@ -134,7 +176,7 @@ class GroupAndReportActionsTest {
         final GroupRepository groups = (GroupRepository) Proxy.newProxyInstance(GroupRepository.class.getClassLoader(),
                 new Class<?>[]{GroupRepository.class}, (proxy, method, args) -> {
                     calls.add(method.getName());
-                    return switch (method.getName()) { case "getGroupDetails" -> group; case "leaveGroup" -> mutation;
+                    return switch (method.getName()) { case "getGroupDetails" -> group; case "leaveGroup", "createGroup" -> mutation;
                         default -> throw new UnsupportedOperationException(method.getName()); };
                 });
         final ModerationRepository moderation = (ModerationRepository) Proxy.newProxyInstance(ModerationRepository.class.getClassLoader(),

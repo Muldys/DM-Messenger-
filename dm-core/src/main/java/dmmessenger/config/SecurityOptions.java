@@ -2,19 +2,39 @@ package dmmessenger.config;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 
 public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
         int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads,
         Timing timing, Limits limits, int fileQueueCapacity, PasswordPolicy passwords,
-        Map<String, Budget> rateLimits) {
+        Map<String, Budget> rateLimits, Transport transport) {
     public record Timing(int stateTtlSeconds, int cleanupIntervalSeconds, int warningIntervalSeconds,
                          int minimumVoiceCooldownSeconds) { }
     public record Limits(int maxTextLength, int maxSearchLength, int maxGroupNameRawLength, int maxVoiceBytes) { }
     public record Budget(boolean enabled, double playerBurst, double playerPerSecond,
                          double serverBurst, double serverPerSecond) { }
+    public record Transport(int assemblyQuotaBytes, int assemblyTimeoutSeconds, int malformedPenaltySeconds) {
+        public static final Transport DEFAULTS = new Transport(8_388_608, 5, 5);
+    }
+    static final Set<String> TRANSPORT_ACTIONS = Set.of("packet", "packet_bytes", "malformed");
     public static final SecurityOptions DEFAULTS = new SecurityOptions(100, 100, 4096, 2);
 
-    public SecurityOptions { rateLimits = Map.copyOf(rateLimits); }
+    public SecurityOptions {
+        if (!rateLimits.keySet().containsAll(TRANSPORT_ACTIONS)) {
+            Map<String, Budget> budgets = new LinkedHashMap<>(rateLimits);
+            Map<String, Budget> defaults = defaultBudgets();
+            for (String action : TRANSPORT_ACTIONS) budgets.putIfAbsent(action, defaults.get(action));
+            rateLimits = budgets;
+        }
+        rateLimits = Map.copyOf(rateLimits);
+    }
+    public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
+            int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
+            Limits limits, int fileQueueCapacity, PasswordPolicy passwords, Map<String, Budget> rateLimits) {
+        this(playerBudgetPercent, serverBudgetPercent, maxTrackedPlayers, concurrentDownloads, rateLimitsEnabled,
+                globalConcurrentDownloads, timing, limits, fileQueueCapacity, passwords, rateLimits, Transport.DEFAULTS);
+    }
+
     public SecurityOptions(int playerPercent, int serverPercent, int tracked, int downloads) {
         this(playerPercent, serverPercent, tracked, downloads, true, 12,
                 new Timing(600, 30, 5, 1), new Limits(2000, 64, 512, 1_048_576), 16,
@@ -31,14 +51,17 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
                 Map.entry("voice_upload", new Budget(true, 2, .2, 40, 20)),
                 Map.entry("voice_download", new Budget(true, 6, 2, 200, 100)),
                 Map.entry("upload_bytes", new Budget(true, 2097152, 262144, 16777216, 2097152)),
-                Map.entry("download_bytes", new Budget(true, 2097152, 1048576, 16777216, 8388608)));
+                Map.entry("download_bytes", new Budget(true, 2097152, 1048576, 16777216, 8388608)),
+                Map.entry("packet", new Budget(true, 128, 64, 16_384, 8_192)),
+                Map.entry("packet_bytes", new Budget(true, 2_097_152, 1_048_576, 67_108_864, 33_554_432)),
+                Map.entry("malformed", new Budget(true, 8, 1, 512, 128)));
     }
     /** Missing fields retain defaults so existing configuration files can still be loaded. */
     public static SecurityOptions parse(Map<String, Object> raw) {
         SecurityOptions d = DEFAULTS;
         Map<String, Object> time = section(raw, "timing"), limits = section(raw, "limits"),
                 queues = section(raw, "queues"), passwords = section(raw, "passwords"),
-                rates = section(raw, "rate_limits");
+                rates = section(raw, "rate_limits"), transport = section(raw, "transport");
         Map<String, Budget> budgets = new LinkedHashMap<>();
         for (String key : rates.keySet()) if (!d.rateLimits.containsKey(key))
             throw new ConfigException("Unknown security.rate_limits action: " + key);
@@ -67,7 +90,11 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
                 integer(queues, "file_queue_capacity", 16, 1, 256),
                 new PasswordPolicy(integer(passwords, "iterations", 600000, 100000, 2000000),
                         integer(passwords, "queue_capacity", 8, 1, 128),
-                        integer(passwords, "max_length", 128, 1, 128)), budgets);
+                        integer(passwords, "max_length", 128, 1, 128)), budgets,
+                new Transport(integer(transport, "assembly_quota_bytes", d.transport.assemblyQuotaBytes,
+                                1_049_600, 268_435_456),
+                        integer(transport, "assembly_timeout_seconds", d.transport.assemblyTimeoutSeconds, 1, 120),
+                        integer(transport, "malformed_penalty_seconds", d.transport.malformedPenaltySeconds, 0, 300)));
     }
     @SuppressWarnings("unchecked")
     private static Map<String, Object> section(Map<String, Object> map, String key) {

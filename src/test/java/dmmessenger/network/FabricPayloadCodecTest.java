@@ -16,6 +16,7 @@ import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class FabricPayloadCodecTest {
     @Test
@@ -62,6 +63,20 @@ class FabricPayloadCodecTest {
             assertEquals(expected.durationMs(), actual.durationMs());
             assertArrayEquals(expected.audioData(), actual.audioData());
         });
+    }
+
+    @Test void serverboundPayloadRejectsTrailingBytesAndOversizedDeclaredAudioBeforeAllocation() {
+        var buffer = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+        try {
+            HelloPayload.CODEC.encode(buffer, new HelloPayload(4, 0));
+            buffer.writeByte(0);
+            assertThrows(io.netty.handler.codec.DecoderException.class, () -> HelloPayload.CODEC.decode(buffer));
+            buffer.clear();
+            buffer.writeString("general:local");
+            buffer.writeVarInt(1000);
+            buffer.writeVarInt(Integer.MAX_VALUE);
+            assertThrows(io.netty.handler.codec.DecoderException.class, () -> VoiceSendPayload.CODEC.decode(buffer));
+        } finally { buffer.release(); }
     }
 
     private static <T> void assertCompatible(PacketCodec<RegistryByteBuf, T> legacy,

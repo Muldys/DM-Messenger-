@@ -63,4 +63,40 @@ class SecurityOptionsTest {
         assertThrows(ConfigException.class, () -> SecurityOptions.parse(Map.of("rate_limits", Map.of("chat", Map.of("player_per_second", Double.NaN)))));
         assertThrows(ConfigException.class, () -> SecurityOptions.parse(Map.of("rate_limits", Map.of("chat", Map.of("player_burst", Double.POSITIVE_INFINITY)))));
     }
+
+    @Test void transportSettingsHaveIndependentDefaultsAndBounds() {
+        assertEquals(new SecurityOptions.Transport(8_388_608, 5, 5), SecurityOptions.DEFAULTS.transport());
+        var options = SecurityOptions.parse(Map.of("transport", Map.of(
+                "assembly_quota_bytes", 1_049_600, "assembly_timeout_seconds", 120, "malformed_penalty_seconds", 0)));
+        assertEquals(new SecurityOptions.Transport(1_049_600, 120, 0), options.transport());
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("transport", Map.of("assembly_quota_bytes", 1_049_599))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("transport", Map.of("assembly_quota_bytes", 268_435_457))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("transport", Map.of("assembly_timeout_seconds", 0))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("transport", Map.of("malformed_penalty_seconds", 301))));
+    }
+
+    @Test void reloadCanTuneAndDisableTransportBudgetsWithoutResettingTokens() {
+        AtomicLong time = new AtomicLong();
+        var tuned = SecurityOptions.parse(Map.of("player_budget_percent", 50, "server_budget_percent", 50,
+                "rate_limits", Map.of("packet", Map.of("player_burst", 4, "player_per_second", 2, "server_burst", 4),
+                        "packet_bytes", Map.of("enabled", false))));
+        RequestGuard guard = new RequestGuard(tuned, time::get);
+        UUID id = UUID.randomUUID();
+        assertTrue(guard.allow(id, RequestGuard.Action.PACKET));
+        assertTrue(guard.allow(id, RequestGuard.Action.PACKET));
+        assertFalse(guard.allow(id, RequestGuard.Action.PACKET));
+        assertFalse(guard.allow(UUID.randomUUID(), RequestGuard.Action.PACKET));
+        assertTrue(guard.allow(id, RequestGuard.Action.PACKET_BYTES, 2_097_153));
+        guard.configure(SecurityOptions.parse(Map.of("rate_limits_enabled", false)));
+        assertTrue(guard.allow(id, RequestGuard.Action.PACKET));
+        guard.configure(tuned);
+        assertFalse(guard.allow(id, RequestGuard.Action.PACKET));
+        time.addAndGet(1_000_000_000L);
+        assertTrue(guard.allow(id, RequestGuard.Action.PACKET));
+        assertFalse(guard.allow(id, RequestGuard.Action.PACKET));
+    }
 }

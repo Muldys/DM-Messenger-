@@ -1,5 +1,6 @@
 package dmmessenger.config;
 
+import org.yaml.snakeyaml.DumperOptions.FlowStyle;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -29,6 +31,19 @@ import java.util.Set;
 final class ConfigComments {
     private static final String LANGUAGE_EN = "Configuration comment language: ru, en, or auto.";
     private static final String LANGUAGE_RU = "Язык комментариев конфигов: ru, en или auto.";
+    private static final Map<String, Set<String>> LEGACY_FORMAT_COMMENTS = Map.of(
+            "dmmessenger.format.color", Set.of("&0-&f",
+                    "Reserved permission for &0-&f; formatting is currently available to everyone.",
+                    "Резерв права на &0-&f; оформление сейчас доступно всем."),
+            "dmmessenger.format.hex", Set.of("&#RRGGBB",
+                    "Reserved permission for &#RRGGBB; formatting is currently available to everyone.",
+                    "Резерв права на &#RRGGBB; оформление сейчас доступно всем."),
+            "dmmessenger.format.gradient", Set.of("<gradient:#RRGGBB:#RRGGBB>...</gradient>",
+                    "Reserved permission for <gradient:#A:#B>; formatting is currently available to everyone.",
+                    "Резерв права на <gradient:#A:#B>; оформление сейчас доступно всем."),
+            "dmmessenger.format.style", Set.of("&l, &o, &n, &m, &k, &r",
+                    "Reserved permission for &l, &o, &n, &m, &k, &r; formatting is currently available to everyone.",
+                    "Резерв права на &l, &o, &n, &m, &k, &r; оформление сейчас доступно всем."));
     record Span(int start, int end) { }
     private record Setting(List<String> path, Node key, Node value, boolean flowParent) { }
     private record Replacement(int start, int end, String text) { }
@@ -77,7 +92,7 @@ final class ConfigComments {
         String comment = "# " + ("ru".equals(language) ? LANGUAGE_RU : LANGUAGE_EN);
         if (root instanceof MappingNode mapping) {
             int position = offsets[mapping.getStartMark().getIndex()];
-            if (mapping.getFlowStyle() == org.yaml.snakeyaml.DumperOptions.FlowStyle.FLOW) {
+            if (mapping.getFlowStyle() == FlowStyle.FLOW) {
                 return source.substring(0, position + 1) + "config_language: " + language + ", " + source.substring(position + 1);
             }
             return source.substring(0, position) + comment + newline + "config_language: " + language
@@ -150,14 +165,7 @@ final class ConfigComments {
 
     private static boolean legacyFormatComment(String file, List<String> path, String comment) {
         if (!"permissions.yml".equals(file) || path.size() != 2 || !"defaults".equals(path.get(0))) return false;
-        String old = switch (path.get(1)) {
-            case "dmmessenger.format.color" -> "&0-&f";
-            case "dmmessenger.format.hex" -> "&#RRGGBB";
-            case "dmmessenger.format.gradient" -> "<gradient:#RRGGBB:#RRGGBB>...</gradient>";
-            case "dmmessenger.format.style" -> "&l, &o, &n, &m, &k, &r";
-            default -> null;
-        };
-        return comment.equals(old);
+        return LEGACY_FORMAT_COMMENTS.getOrDefault(path.get(1), Set.of()).contains(comment);
     }
 
     private static int lineStart(String source, int position) { return source.lastIndexOf('\n', position) + 1; }
@@ -180,7 +188,7 @@ final class ConfigComments {
                 List<String> child = new ArrayList<>(path);
                 child.add(key.getValue());
                 result.add(new Setting(List.copyOf(child), key, entry.getValueNode(),
-                        mapping.getFlowStyle() == org.yaml.snakeyaml.DumperOptions.FlowStyle.FLOW));
+                        mapping.getFlowStyle() == FlowStyle.FLOW));
                 collectSettings(entry.getValueNode(), child, result, seen);
             }
         }
@@ -233,12 +241,140 @@ final class ConfigComments {
         return offsets;
     }
 
-    static void update(Path directory, List<String> files, String language) throws IOException {
-        Map<Path, String> changes = new java.util.LinkedHashMap<>();
+    private static String addMissingDefaults(String source, String template, String section, Set<String> missing) {
+        Setting target = settings(source).stream().filter(setting -> setting.path.equals(List.of(section)))
+                .findFirst().orElseThrow();
+        MappingNode mapping = (MappingNode) target.value;
+        // An alias refers to a separate mapping that may be shared by other sections.
+        if (mapping.getStartMark().getIndex() < target.key.getStartMark().getIndex()) return source;
+
+        boolean flow = mapping.getFlowStyle() == FlowStyle.FLOW;
+        int[] templateOffsets = characterOffsets(template);
+        List<String> entries = new ArrayList<>();
+        for (Setting setting : settings(template)) {
+            if (setting.path.size() != 2 || !section.equals(setting.path.getFirst())
+                    || !missing.contains(setting.path.getLast())) continue;
+            int start = templateOffsets[setting.key.getStartMark().getIndex()];
+            int valueEnd = templateOffsets[setting.value.getEndMark().getIndex()];
+            int lineEnd = template.indexOf('\n', valueEnd);
+            if (lineEnd < 0) lineEnd = template.length();
+            entries.add(template.substring(start, flow ? valueEnd : lineEnd).stripTrailing());
+        }
+
+        return insertDefaults(source, mapping, entries, false);
+    }
+
+    private static String insertDefaults(String source, MappingNode mapping, List<String> entries, boolean multilineFlow) {
+        int[] offsets = characterOffsets(source);
+        int start = offsets[mapping.getStartMark().getIndex()];
+        String newline = source.contains("\r\n") ? "\r\n" : "\n";
+        if (mapping.getFlowStyle() == FlowStyle.FLOW) {
+            int position = source.indexOf('{', start) + 1;
+            String separator = mapping.getValue().isEmpty() ? "" : ", ";
+            if (!multilineFlow) {
+                return source.substring(0, position) + String.join(", ", entries) + separator + source.substring(position);
+            }
+            String indent = " ".repeat(mapping.getStartMark().getColumn() + 2);
+            return source.substring(0, position) + newline + indent + String.join(newline + indent, entries)
+                    + newline + indent + source.substring(position);
+        }
+
+        int end = offsets[mapping.getEndMark().getIndex()];
+        int endLine = lineStart(source, end);
+        int position = source.substring(endLine, end).isBlank() ? endLine : end;
+        int indentLine = lineStart(source, start);
+        if (source.charAt(start) == '&' || source.charAt(start) == '!') {
+            int firstKey = offsets[mapping.getValue().getFirst().getKeyNode().getStartMark().getIndex()];
+            indentLine = lineStart(source, firstKey);
+        }
+        int indentEnd = indentLine;
+        while (source.charAt(indentEnd) == ' ') indentEnd++;
+        String indent = source.substring(indentLine, indentEnd);
+        String prefix = position == endLine ? "" : newline;
+        return source.substring(0, position) + prefix + indent + String.join(newline + indent, entries)
+                + newline + source.substring(position);
+    }
+
+    private static String addSecurityDefaults(String source, String template, Map<String, Object> values) {
+        Map<List<String>, List<Setting>> defaults = new LinkedHashMap<>();
+        for (Setting setting : settings(template)) {
+            List<String> path = setting.path;
+            if (path.getFirst().equals("transport") || (path.getFirst().equals("rate_limits")
+                    && (path.size() == 1 || SecurityOptions.TRANSPORT_ACTIONS.contains(path.get(1))))) {
+                defaults.computeIfAbsent(path.subList(0, path.size() - 1), key -> new ArrayList<>()).add(setting);
+            }
+        }
+        int[] templateOffsets = characterOffsets(template);
+        for (var entry : defaults.entrySet()) {
+            Map<?, ?> existing = values;
+            for (String key : entry.getKey()) {
+                existing = existing.get(key) instanceof Map<?, ?> child ? child : null;
+                if (existing == null) break;
+            }
+            if (existing == null) continue;
+            List<Setting> missing = new ArrayList<>();
+            for (Setting setting : entry.getValue()) {
+                if (!existing.containsKey(setting.path.getLast())) missing.add(setting);
+            }
+            if (missing.isEmpty()) continue;
+
+            MappingNode target;
+            if (entry.getKey().isEmpty()) {
+                target = (MappingNode) yaml().compose(new StringReader(source));
+            } else {
+                List<String> path = entry.getKey();
+                List<Setting> sourceSettings = settings(source);
+                Setting section = sourceSettings.stream().filter(setting -> setting.path.equals(path))
+                        .findFirst().orElse(null);
+                // Inherited or anchored mappings may also be used by other settings.
+                if (section == null || !(section.value instanceof MappingNode mapping)
+                        || sourceSettings.stream().anyMatch(setting -> setting.value.getAnchor() != null
+                                && setting.path.size() <= path.size()
+                                && setting.path.equals(path.subList(0, setting.path.size())))) {
+                    continue;
+                }
+                target = mapping;
+            }
+            boolean flow = target.getFlowStyle() == FlowStyle.FLOW;
+            List<String> lines = new ArrayList<>();
+            for (Setting setting : missing) {
+                securityDefaultLines(template, templateOffsets, defaults, setting, "", flow, lines);
+            }
+            source = insertDefaults(source, target, lines, true);
+        }
+        return source;
+    }
+
+    private static void securityDefaultLines(String template, int[] offsets, Map<List<String>, List<Setting>> defaults,
+            Setting setting, String indent, boolean flow, List<String> lines) {
+        int start = offsets[setting.key.getStartMark().getIndex()];
+        int end = template.indexOf('\n', start);
+        String line = template.substring(start, end < 0 ? template.length() : end).stripTrailing();
+        List<Setting> children = defaults.getOrDefault(setting.path, List.of());
+        if (flow) {
+            int comment = line.indexOf('#');
+            String syntax = children.isEmpty() ? "," : " {";
+            line = line.substring(0, comment).stripTrailing() + syntax + "  " + line.substring(comment);
+        }
+        lines.add(indent + line);
+        for (Setting child : children) securityDefaultLines(template, offsets, defaults, child, indent + "  ", flow, lines);
+        if (flow && !children.isEmpty()) lines.add(indent + "},");
+    }
+
+    static void update(Path directory, List<String> files, String language, Map<String, Set<String>> missingDefaults,
+            Map<String, Object> security)
+            throws IOException {
+        Map<Path, String> changes = new LinkedHashMap<>();
         for (String file : files) {
             Path target = directory.resolve(file);
             String before = Files.readString(target, StandardCharsets.UTF_8);
             String prepared = file.equals("config.yml") ? withLanguage(before, language) : before;
+            Set<String> missing = missingDefaults.getOrDefault(file, Set.of());
+            if (!missing.isEmpty()) {
+                String section = file.equals("permissions.yml") ? "defaults" : "messages";
+                prepared = addMissingDefaults(prepared, template(file, language), section, missing);
+            }
+            if (file.equals("security.yml")) prepared = addSecurityDefaults(prepared, template(file, language), security);
             String after = translate(prepared, file, language);
             if (!before.equals(after)) changes.put(target, after);
         }

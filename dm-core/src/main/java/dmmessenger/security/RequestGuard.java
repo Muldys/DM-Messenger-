@@ -11,7 +11,7 @@ import java.util.function.LongSupplier;
 public final class RequestGuard {
     public enum Action {
         HELLO, CHAT, READ, GROUP_WRITE, GROUP_CREATE, PASSWORD_TRY,
-        VOICE_UPLOAD, VOICE_DOWNLOAD, UPLOAD_BYTES, DOWNLOAD_BYTES;
+        VOICE_UPLOAD, VOICE_DOWNLOAD, UPLOAD_BYTES, DOWNLOAD_BYTES, PACKET, PACKET_BYTES, MALFORMED;
         String key() { return name().toLowerCase(java.util.Locale.ROOT); }
     }
     private final Map<UUID, Player> players = new HashMap<>();

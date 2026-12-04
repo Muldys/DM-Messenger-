@@ -5,6 +5,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -90,6 +93,125 @@ class ConfigLoaderTest {
         loader.load();
         replace("permissions.yml", "dmmessenger.admin: false", "dmmessenger.admin: true");
         assertThrows(ConfigException.class, loader::load);
+    }
+
+    @Test void formattingPermissionDefaultsCanBeEnabledIndependently() throws Exception {
+        var loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        Set<String> formatting = Set.of("dmmessenger.format.color", "dmmessenger.format.hex",
+                "dmmessenger.format.gradient", "dmmessenger.format.style", "dmmessenger.customnickname.color",
+                "dmmessenger.customnickname.gradient", "dmmessenger.customnickname.style", "dmmessenger.groups.color",
+                "dmmessenger.groups.gradient", "dmmessenger.groups.style");
+        ConfigSnapshot before = loader.load();
+        for (String node : formatting) {
+            assertEquals(false, before.permissionDefaults().get(node), node);
+            replace("permissions.yml", node + ": false", node + ": true");
+        }
+        ConfigSnapshot after = loader.load();
+        for (String node : formatting) assertEquals(true, after.permissionDefaults().get(node), node);
+        for (String node : List.of("dmmessenger.customnickname", "dmmessenger.group.admin.delete")) {
+            assertEquals(false, after.permissionDefaults().get(node), node);
+        }
+    }
+
+    @Test void existingConfigsReceiveMissingFormattingDefaultsAndKeepCustomSettings() throws Exception {
+        var loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        loader.load();
+        Path permissionsFile = directory.resolve("permissions.yml");
+        Files.writeString(permissionsFile, "schema_version: 1\ndefaults: {dmmessenger.format.color: true,}\n# server policy\n");
+        Path messagesFile = directory.resolve("messages.yml");
+        String oldMessages = Files.readString(messagesFile).replaceAll("(?m)^  format\\.no_permission:.*\\R", "")
+                + "  custom.notice: |- # custom text\n    An existing notice\n# server messages\n";
+        Files.writeString(messagesFile, oldMessages);
+
+        ConfigSnapshot after = loader.load();
+        assertEquals(true, after.permissionDefaults().get("dmmessenger.format.color"));
+        assertEquals(false, after.permissionDefaults().get("dmmessenger.groups.color"));
+        assertEquals("An existing notice", after.message("custom.notice"));
+        assertTrue(after.message("format.no_permission").contains("{permission}"));
+        String permissions = Files.readString(permissionsFile);
+        String messages = Files.readString(messagesFile);
+        assertTrue(permissions.contains("dmmessenger.groups.style: false"));
+        assertTrue(permissions.contains("dmmessenger.format.color: true,}"));
+        assertTrue(permissions.endsWith("# server policy\n"));
+        assertTrue(messages.contains("|- # custom text\n    An existing notice"));
+        assertTrue(messages.contains("format.no_permission:"));
+        assertTrue(messages.contains("# server messages\n"));
+        assertEquals(after, loader.load());
+        assertEquals(permissions, Files.readString(permissionsFile));
+        assertEquals(messages, Files.readString(messagesFile));
+    }
+
+    @Test void migratesMissingTransportSectionsWithLocalizedComments() throws Exception {
+        var loader = new ConfigLoader(directory, "ru", Locale.ENGLISH);
+        loader.load();
+        Path security = directory.resolve("security.yml");
+        Files.writeString(security,
+                "schema_version: 1\r\nrate_limits_enabled: false # server note\r\n# настройки сервера 🌐\r\n");
+
+        var options = loader.load().security();
+        assertFalse(options.rateLimitsEnabled());
+        assertEquals(SecurityOptions.DEFAULTS.transport(), options.transport());
+        assertEquals(SecurityOptions.DEFAULTS.rateLimits(), options.rateLimits());
+        String migrated = Files.readString(security);
+        assertTrue(migrated.contains("rate_limits_enabled: false # server note\r\n# настройки сервера 🌐\r\n"));
+        assertTrue(migrated.contains("assembly_quota_bytes: 8388608  # Общая память для сборки Paper"));
+        assertTrue(migrated.contains("packet_bytes:  # Байты входящих пакетов"));
+        assertFalse(migrated.contains("hello:"));
+        assertFalse(migrated.replace("\r\n", "").contains("\n"));
+        assertEquals(options, loader.load().security());
+        assertEquals(migrated, Files.readString(security));
+    }
+
+    @Test void migratesPartialTransportFlowMapsAndKeepsValuesAndNotes() throws Exception {
+        var loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        loader.load();
+        Path security = directory.resolve("security.yml");
+        Files.writeString(security, """
+                schema_version: 1
+                transport: {malformed_penalty_seconds: 0,} # short penalty
+                rate_limits: {
+                  packet: {enabled: false, player_burst: 256,}, # managed by admin
+                  hello: {player_burst: 3}}
+                """);
+
+        var options = loader.load().security();
+        assertEquals(new SecurityOptions.Transport(8_388_608, 5, 0), options.transport());
+        assertEquals(new SecurityOptions.Budget(false, 256, 64, 16_384, 8_192), options.rateLimits().get("packet"));
+        assertEquals(3, options.rateLimits().get("hello").playerBurst());
+        String migrated = Files.readString(security);
+        assertTrue(migrated.contains("malformed_penalty_seconds: 0,} # short penalty"));
+        assertTrue(migrated.contains("enabled: false, player_burst: 256,}, # managed by admin"));
+        assertTrue(migrated.contains("packet_bytes: {  # Incoming mod payload bytes"));
+        assertTrue(migrated.contains("player_per_second: 64,  # Tokens refilled"));
+        assertEquals(options, loader.load().security());
+        assertEquals(migrated, Files.readString(security));
+    }
+
+    @Test void invalidTransportSettingsDoNotRewriteSecurityFile() throws Exception {
+        var loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        loader.load();
+        Path security = directory.resolve("security.yml");
+        String invalid = "schema_version: 1\ntransport: {assembly_quota_bytes: 0} # invalid\n";
+        Files.writeString(security, invalid);
+
+        assertThrows(ConfigException.class, loader::load);
+        assertEquals(invalid, Files.readString(security));
+    }
+
+    @Test void transportDefaultsDoNotChangeSharedYamlAnchors() throws Exception {
+        var loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        loader.load();
+        Path security = directory.resolve("security.yml");
+        Files.writeString(security, """
+                schema_version: 1
+                transport: &shared {malformed_penalty_seconds: 10} # keep shared YAML
+                notes: *shared
+                """);
+
+        assertEquals(new SecurityOptions.Transport(8_388_608, 5, 10), loader.load().security().transport());
+        String migrated = Files.readString(security);
+        assertTrue(migrated.contains("transport: &shared {malformed_penalty_seconds: 10} # keep shared YAML\nnotes: *shared\n"));
+        assertTrue(migrated.contains("packet_bytes:"));
     }
 
     @Test void snapshotCollectionsAreImmutable() {

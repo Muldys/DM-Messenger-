@@ -38,6 +38,10 @@ public interface MessengerRepository {
     ) {
     }
 
+    public record SavedChannelVoice(ChannelMessage message, List<UUID> viewers) {
+        public SavedChannelVoice { viewers = List.copyOf(viewers); }
+    }
+
     public record ChannelDialogSummary(
             String dialogId,
             String lastPreview,
@@ -87,6 +91,9 @@ public interface MessengerRepository {
             String channelType, String channelKey, String subType,
             UUID senderUuid, String senderName, String body, Long voiceId, int voiceDurationMs,
             List<UUID> localViewers);
+    CompletableFuture<SavedChannelVoice> saveChannelVoice(
+            String channelType, String channelKey, String subType, UUID senderUuid, String senderName,
+            long voiceId, int voiceDurationMs, List<UUID> viewers);
     CompletableFuture<List<ChannelMessage>> loadChannelHistory(
             UUID viewerUuid, String dialogId, long beforeId, int limit);
     CompletableFuture<ChannelDialogSummary> loadChannelDialogSummary(UUID viewerUuid, String dialogId);

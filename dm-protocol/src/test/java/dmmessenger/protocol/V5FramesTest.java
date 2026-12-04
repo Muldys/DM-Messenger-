@@ -199,6 +199,37 @@ class V5FramesTest {
         assertEquals(1, attempts.get());
     }
 
+    @Test void quotaReloadKeepsExistingReservationsChargedUntilClosed() {
+        var frames = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[700_000]));
+        var quota = new V5Frames.Quota(2 * V5Protocol.MAX_BODY_BYTES);
+        try (var first = new V5Frames.Reader(CLIENT_TO_SERVER, quota);
+             var second = new V5Frames.Reader(CLIENT_TO_SERVER, quota)) {
+            assertNull(first.accept(frames.getFirst(), true, 0));
+            assertNull(second.accept(frames.getFirst(), true, 0));
+            quota.configure(V5Protocol.MAX_BODY_BYTES);
+            try (var third = new V5Frames.Reader(CLIENT_TO_SERVER, quota)) {
+                assertThrows(WireDecodeException.class, () -> third.accept(frames.getFirst(), true, 0));
+                first.close();
+                assertThrows(WireDecodeException.class, () -> third.accept(frames.getFirst(), true, 0));
+                second.close();
+                assertNull(third.accept(frames.getFirst(), true, 0));
+            }
+        }
+    }
+
+    @Test void configuredAssemblyTimeoutAppliesToAlreadyPendingMessages() {
+        var frames = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[40_000]));
+        var timeout = new java.util.concurrent.atomic.AtomicLong(9_000_000_000L);
+        try (var reader = new V5Frames.Reader(CLIENT_TO_SERVER, quota(), bytes -> true, timeout::get)) {
+            assertNull(reader.accept(frames.getFirst(), true, 0));
+            reader.expire(6_000_000_000L);
+            assertNotNull(reader.accept(frames.getLast(), true, 6_000_000_000L));
+            assertNull(reader.accept(frames.getFirst(), true, 7_000_000_000L));
+            timeout.set(1_000_000_000L);
+            assertThrows(WireDecodeException.class, () -> reader.accept(frames.getLast(), true, 8_000_000_000L));
+        }
+    }
+
     private static <T> void assertRoundTrip(V5Protocol.Type<T> type, T value) {
         try (var reader = new V5Frames.Reader(type.direction(), quota())) {
             assertEquals(new V5Protocol.Message<>(type, value), feed(reader, frames(type, value), !type.handshake()));
