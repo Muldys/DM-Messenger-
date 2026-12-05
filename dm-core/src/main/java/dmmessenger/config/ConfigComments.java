@@ -354,7 +354,7 @@ final class ConfigComments {
         Map<List<String>, List<Setting>> defaults = new LinkedHashMap<>();
         for (Setting setting : settings(template)) {
             List<String> path = setting.path;
-            if (path.getFirst().equals("transport") || (path.getFirst().equals("rate_limits")
+            if (path.getFirst().equals("transport") || path.getFirst().equals("repeat_text") || path.getFirst().equals("native_chat") || (path.getFirst().equals("rate_limits")
                     && (path.size() == 1 || SecurityOptions.TRANSPORT_ACTIONS.contains(path.get(1))))) {
                 defaults.computeIfAbsent(path.subList(0, path.size() - 1), key -> new ArrayList<>()).add(setting);
             }
@@ -430,6 +430,13 @@ final class ConfigComments {
                 prepared = addMissingDefaults(prepared, template(file, language), section, missing);
             }
             if (file.equals("security.yml")) prepared = addSecurityDefaults(prepared, template(file, language), security);
+            if (file.equals("channels.yml")) {
+                for (String channel : List.of("local", "global", "admin", "admin_system")) {
+                    String current = prepared;
+                    if (settings(current).stream().noneMatch(setting -> setting.path.equals(List.of(channel, "worlds"))))
+                        prepared = addMissingDefaults(prepared, template(file, language), channel, Set.of("worlds"));
+                }
+            }
             String after = translate(prepared, file, language);
             if (!before.equals(after)) changes.put(target, after);
         }

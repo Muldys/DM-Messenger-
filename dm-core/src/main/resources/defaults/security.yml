@@ -12,7 +12,7 @@ rate_limits_enabled: true  # Enable token-bucket budgets only; mandatory validat
 player_budget_percent: 100  # Scale player burst/refill budgets, percent; 1..10000.
 # Scale every server-wide burst and refill rate. Percent, 1..10000; 100 = unchanged.
 server_budget_percent: 100  # Scale server burst/refill budgets, percent; 1..10000.
-# Maximum UUIDs tracked in memory, 1..65536. At capacity, new UUIDs are refused until cleanup.
+# Maximum UUIDs tracked in memory, 1..65536. At capacity, requests needing tracking from new UUIDs are refused.
 max_tracked_players: 4096  # Maximum tracked UUIDs in memory; 1..65536.
 # Maximum voice downloads awaiting completion per player, 1..128. Duplicates are ignored.
 concurrent_downloads: 2  # Simultaneous voice downloads per player; 1..128.
@@ -22,7 +22,7 @@ global_concurrent_downloads: 12  # Simultaneous voice downloads server-wide; 1..
 # Timers used by request accounting and throttling notifications.
 timing:  # Tracking, warning and cooldown timers.
   # Inactive UUID retention in seconds, 30..86400. Reconnecting does not reset this state.
-  # Entries with an active voice cooldown are retained until that cooldown expires.
+  # Entries with an active voice cooldown or repeat history are kept until that state expires.
   state_ttl_seconds: 600  # Inactive UUID retention, seconds; 30..86400.
   # Minimum time between cleanup passes in seconds, 1..3600. Cleanup runs on a request.
   cleanup_interval_seconds: 30  # Minimum interval between cleanup passes, seconds; 1..3600.
@@ -32,6 +32,19 @@ timing:  # Tracking, warning and cooldown timers.
   # Effective cooldown = max(this value, messenger.yml -> voice.cooldown_seconds).
   # Upload request/byte budgets below can impose an additional delay.
   minimum_voice_cooldown_seconds: 1  # Voice cooldown floor, seconds; 0..120; combined with messenger.yml.
+
+# Identical visible text from one player is checked across channels, commands and the GUI.
+repeat_text:  # Repeat-text protection across all player chat routes.
+  enabled: true  # Enable the repeat filter independently of token-bucket budgets.
+  window_seconds: 1  # Compare messages within this window, seconds; 1..300.
+  max_identical_messages: 1  # Allow this many identical messages within the tracked history; 1..max_recent_messages.
+  max_recent_messages: 5  # Keep the latest accepted messages per player; 1..32.
+
+# Paper transfers accepted native chat messages to the server thread through this queue.
+native_chat:  # Paper native chat queue and processing limits.
+  queue_capacity: 256  # Maximum messages waiting server-wide; 16..4096.
+  per_player_pending: 8  # Maximum messages waiting per player session; 1..128, up to queue_capacity.
+  messages_per_tick: 32  # Maximum queued messages processed each server tick; 1..256.
 
 # Soft input limits. These may be lowered, but cannot exceed hard packet-format limits.
 limits:  # Soft input limits bounded by the packet format.

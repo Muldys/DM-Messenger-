@@ -62,17 +62,17 @@ final class PaperMessenger {
             }
             case "LOAD_HISTORY" -> {
                 if (MessengerStore.isChannelDialog(target)) authorizeChannel(player, target, allowed -> {
-                    if (allowed) { channelHistory(player, target, action.beforeId()); runtime.messenger.markChannelRead(player.getUniqueId(), target); }
+                    if (allowed) { channelHistory(player, target, action.beforeId()); runtime.messenger.markChannelRead(player.getUniqueId(), target, historyTypes(player, target)); }
                 });
                 else { UUID peer = uuid(target); if (peer != null) { history(player, peer, action.beforeId()); markRead(player, peer); } }
             }
             case "MARK_READ" -> {
                 if (MessengerStore.isChannelDialog(target)) authorizeChannel(player, target, allowed -> {
-                    if (allowed) runtime.messenger.markChannelRead(player.getUniqueId(), target);
+                    if (allowed) runtime.messenger.markChannelRead(player.getUniqueId(), target, historyTypes(player, target));
                 });
                 else { UUID peer = uuid(target); if (peer != null) markRead(player, peer); }
             }
-            case "DELETE_MSG_ME" -> { if (!target.isBlank() && action.beforeId() > 0) runtime.messenger.hideMessageForMe(player.getUniqueId(), target, action.beforeId()); }
+            case "DELETE_MSG_ME" -> { if (!target.isBlank() && action.beforeId() > 0) runtime.messenger.hideMessageForMe(player.getUniqueId(), target, action.beforeId(), historyTypes(player, target)); }
             case "DELETE_MSG_ALL" -> {
                 if (MessengerStore.isChannelDialog(target) || action.beforeId() <= 0) return;
                 runtime.messenger.deletePrivateMessageForAll(player.getUniqueId(), action.beforeId()).whenComplete((peer, error) -> runtime.execute(() -> {
@@ -82,7 +82,7 @@ final class PaperMessenger {
                 }));
             }
             case "CLEAR_HISTORY", "DELETE_DIALOG" -> {
-                if (!target.isBlank()) runtime.messenger.clearOrDeleteDialog(player.getUniqueId(), target, action.action().equals("DELETE_DIALOG"));
+                if (!target.isBlank()) runtime.messenger.clearOrDeleteDialog(player.getUniqueId(), target, action.action().equals("DELETE_DIALOG"), historyTypes(player, target));
             }
             default -> { }
         }
@@ -98,21 +98,22 @@ final class PaperMessenger {
                             && group.members().stream().anyMatch(member -> member.playerUuid().equals(player.getUniqueId())))));
         } else if (dialog.equals("admin")) {
             var admin = runtime.config().channels().get("admin");
-            result.accept(admin != null && admin.enabled() && runtime.allowed(player, admin.readPermission()));
+            result.accept(runtime.readableTypes(player).contains("admin"));
         } else result.accept(dialog.equals("general"));
     }
 
     void dialogs(Player player, String query) {
         if (!runtime.current(player) || !runtime.hasClient(player.getUniqueId())) return;
         UUID viewer = player.getUniqueId();
+        Set<String> readable = runtime.readableTypes(player);
         var pm = runtime.messenger.loadDialogs(viewer, 50);
         var groups = runtime.groups().listPlayerGroups(viewer);
         var search = query.isBlank() ? CompletableFuture.completedFuture(List.<MessengerRepository.KnownPlayer>of())
                 : runtime.messenger.searchKnownPlayers(query, viewer, 20);
         var channelSummaries = groups.thenCompose(list -> {
             Map<String, CompletableFuture<MessengerRepository.ChannelDialogSummary>> futures = new LinkedHashMap<>();
-            futures.put("general", runtime.messenger.loadChannelDialogSummary(viewer, "general"));
-            futures.put("admin", runtime.messenger.loadChannelDialogSummary(viewer, "admin"));
+            futures.put("general", runtime.messenger.loadChannelDialogSummary(viewer, "general", readable));
+            futures.put("admin", runtime.messenger.loadChannelDialogSummary(viewer, "admin", readable));
             for (var group : list) futures.put("group:" + group.id(), runtime.messenger.loadChannelDialogSummary(viewer, "group:" + group.id()));
             return CompletableFuture.allOf(futures.values().toArray(CompletableFuture[]::new)).thenApply(unused -> {
                 Map<String, MessengerRepository.ChannelDialogSummary> done = new LinkedHashMap<>();
@@ -122,11 +123,12 @@ final class PaperMessenger {
         });
         CompletableFuture.allOf(pm, groups, search, channelSummaries).whenComplete((ignored, error) -> runtime.execute(() -> {
             if (!runtime.current(player) || error != null || !runtime.allowed(player, "dmmessenger.private.send")) return;
+            if (!runtime.readableTypes(player).containsAll(readable)) return;
             List<Messages.DialogEntry> entries = new ArrayList<>();
             var summaries = channelSummaries.join();
             addChannel(entries, "general", "Общий чат", summaries.get("general"));
             var admin = runtime.config().channels().get("admin");
-            if (admin != null && admin.enabled() && runtime.allowed(player, admin.readPermission())) addChannel(entries, "admin", "Модерация", summaries.get("admin"));
+            if (runtime.readableTypes(player).contains("admin")) addChannel(entries, "admin", "Модерация", summaries.get("admin"));
             for (var group : groups.join()) addChannel(entries, "group:" + group.id(), group.name(), summaries.get("group:" + group.id()));
             for (var row : pm.join()) {
                 Player peer = Bukkit.getPlayer(row.peerUuid());
@@ -173,8 +175,10 @@ final class PaperMessenger {
 
     private void channelHistory(Player player, String dialog, long before) {
         int size = runtime.config().messenger().historyPageSize();
-        runtime.messenger.loadChannelHistory(player.getUniqueId(), dialog, before, size + 1).whenComplete((rows, error) -> runtime.execute(() -> {
+        Set<String> types = historyTypes(player, dialog);
+        runtime.messenger.loadChannelHistory(player.getUniqueId(), dialog, before, size + 1, types).whenComplete((rows, error) -> runtime.execute(() -> {
             if (!runtime.current(player) || error != null) return;
+            if (types != null && !runtime.readableTypes(player).containsAll(types)) return;
             authorizeChannel(player, dialog, allowed -> {
                 if (!allowed) return;
                 boolean more = rows.size() > size;
@@ -183,6 +187,10 @@ final class PaperMessenger {
                         page.stream().map(row -> channelEntry(row, player.getUniqueId())).toList()));
             });
         }));
+    }
+
+    private Set<String> historyTypes(Player player, String dialog) {
+        return dialog.startsWith("group:") ? null : runtime.readableTypes(player);
     }
 
     private void markRead(Player reader, UUID peer) {
@@ -201,15 +209,19 @@ final class PaperMessenger {
     }
 
     void channelMessage(String dialog, String type, UUID sender, String name, String body, List<UUID> recipients) {
+        // Configured Minecraft tabs share General history; their sub-type keeps independent channel rights.
+        if (!MessengerStore.isChannelDialog(dialog)) dialog = "general";
+        final String savedDialog = dialog;
         String channelType = dialog.equals("general") ? "general" : dialog.equals("admin") ? "admin" : "group";
         runtime.messenger.saveChannelMessage(channelType, dialog.startsWith("group:") ? dialog.substring(6) : dialog,
-                type, sender, name, body, type.equals("local") ? recipients : null).whenComplete((saved, error) -> runtime.execute(() -> {
+                type, sender, name, body, recipients).whenComplete((saved, error) -> runtime.execute(() -> {
             if (error != null) { runtime.logFailure("Cannot save channel message", error); return; }
             for (UUID id : recipients) {
                 Player viewer = Bukkit.getPlayer(id);
                 if (!runtime.current(viewer) || !runtime.hasClient(id)) continue;
-                authorizeChannel(viewer, dialog, allowed -> {
-                    if (allowed) runtime.send(id, new Messages.MessengerEvent(dialog, title(dialog), "", true,
+                if (!"group".equals(type) && !runtime.readableTypes(viewer).contains(type)) continue;
+                authorizeChannel(viewer, savedDialog, allowed -> {
+                    if (allowed) runtime.send(id, new Messages.MessengerEvent(savedDialog, title(savedDialog), "", true,
                             new Messages.MessageEntry(saved.id(), id.equals(sender), body(type, name, body), -1, 0, saved.createdAt(), id.equals(sender))));
                 });
             }

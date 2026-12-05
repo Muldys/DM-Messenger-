@@ -133,7 +133,8 @@ final class PaperVoice {
                             runtime.send(recipient.uuid(), new Messages.MessengerEvent(initial.dialogId(), PaperMessenger.title(initial.dialogId()), "", true,
                                     PaperMessenger.channelEntry(saved, recipient.uuid())));
                         }
-                        if (initial.subType().equals("local") && !listener) runtime.notice(sender, runtime.config().message("local.no_receivers"));
+                        if (initial.subType().equals("local") && !listener && runtime.config().channels().get("local").notifyNoReceivers())
+                            runtime.notice(sender, runtime.config().message("local.no_receivers"));
                     });
                 }));
             });

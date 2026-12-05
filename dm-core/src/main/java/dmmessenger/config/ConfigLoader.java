@@ -29,7 +29,7 @@ public final class ConfigLoader {
             "world", "channel", "time", "receiver");
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{([a-z_]+)}");
     private static final Set<String> REQUIRED_CHANNELS = Set.of("local", "global", "private", "system", "admin", "admin_system");
-    private static final Set<String> RESERVED_PRIVATE = Set.of("admin", "admin_system", "spy_local", "spy_private");
+    private static final Set<String> RESERVED_PRIVATE = Set.of("spy_local", "spy_private");
     private static final Set<String> FORMATTING_PERMISSIONS = Set.of(
             "dmmessenger.format.color", "dmmessenger.format.hex", "dmmessenger.format.gradient", "dmmessenger.format.style",
             "dmmessenger.customnickname.color", "dmmessenger.customnickname.gradient", "dmmessenger.customnickname.style",
@@ -116,6 +116,18 @@ public final class ConfigLoader {
                 Map<String, Object> c = map(item.getValue(), "channel " + id);
                 String routing = string(c, "routing");
                 if (!ROUTES.contains(routing)) throw new ConfigException("Неизвестная маршрутизация: " + routing);
+                String builtInRoute = switch (id) {
+                    case "local" -> "local_xz";
+                    case "global" -> "global";
+                    case "admin" -> "authorized_broadcast";
+                    case "private" -> "direct";
+                    case "system", "admin_system" -> "system";
+                    default -> null;
+                };
+                if (builtInRoute != null && !builtInRoute.equals(routing))
+                    throw new ConfigException("Нельзя менять тип базового канала: " + id);
+                if (builtInRoute == null && !Set.of("local_xz", "global", "authorized_broadcast").contains(routing))
+                    throw new ConfigException("Пользовательский канал требует local_xz/global/authorized_broadcast: " + id);
                 String exposure = string(c, "exposure");
                 if (!Set.of("vanilla_allowed", "modded_only").contains(exposure))
                     throw new ConfigException("Некорректная exposure: " + id);
@@ -128,7 +140,7 @@ public final class ConfigLoader {
                 double radius = 0;
                 if (routing.equals("local_xz")) {
                     Object value = c.get("radius");
-                    if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0)
+                    if (!(value instanceof Number n) || !Double.isFinite(n.doubleValue()) || n.doubleValue() < 0 || n.doubleValue() > 30_000_000)
                         throw new ConfigException("Радиус должен быть конечным неотрицательным числом: " + id);
                     radius = ((Number) value).doubleValue();
                     bool(c, "notify_no_receivers");
@@ -136,12 +148,22 @@ public final class ConfigLoader {
                 String symbol = routing.equals("global") ? string(c, "symbol_ch") : "!";
                 if (symbol.isBlank() || symbol.length() > 8) throw new ConfigException("Некорректный symbol_ch");
                 boolean all = routing.equals("global") && onOff(c.get("all_chat"));
+                List<String> worldList = c.containsKey("worlds") ? strings(c.get("worlds"), "worlds") : List.of();
+                if (worldList.size() > 64 || new HashSet<>(worldList).size() != worldList.size()
+                        || worldList.stream().anyMatch(world -> !world.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") || world.length() > 128))
+                    throw new ConfigException("worlds требует до 64 уникальных ID миров namespace:path: " + id);
                 channels.put(id, new ChannelDefinition(id, bool(c, "enabled"), routing,
                         permission(c, "read_permission"), permission(c, "send_permission"), exposure,
-                        format, radius, symbol, all));
+                        format, radius, symbol, all, !c.containsKey("notify_no_receivers") || bool(c, "notify_no_receivers"),
+                        Set.copyOf(worldList)));
             }
             if (channels.size() > 64 || !channels.keySet().containsAll(REQUIRED_CHANNELS))
                 throw new ConfigException("Требуются базовые каналы; всего не более 64");
+            Set<String> channelSymbols = new HashSet<>();
+            for (ChannelDefinition channel : channels.values()) {
+                if (channel.enabled() && "global".equals(channel.routing()) && !channelSymbols.add(channel.globalSymbol()))
+                    throw new ConfigException("Повтор префикса включённых каналов: " + channel.globalSymbol());
+            }
             List<TabDefinition> tabs = new ArrayList<>();
             Map<String, Object> rawTabs = map(read("tabs.yml").get("tabs"), "tabs");
             for (var item : rawTabs.entrySet()) {
@@ -197,12 +219,17 @@ public final class ConfigLoader {
             MessengerOptions messengerOptions = loadMessengerOptions();
             Map<String, Object> security = read("security.yml");
             SecurityOptions securityOptions = SecurityOptions.parse(security);
+            Set<String> missingMessages = new HashSet<>(ConfigSnapshot.CHAT_MESSAGES.keySet());
+            missingMessages.add(ConfigSnapshot.FORMAT_NO_PERMISSION);
+            missingMessages.removeAll(messages.keySet());
+            Map<String, Object> messageTemplate = map(ConfigComments.yaml().load(ConfigComments.template("messages.yml", language)), "messages template");
+            Map<String, Object> defaultMessages = map(messageTemplate.get("messages"), "messages");
+            for (String key : missingMessages) messages.put(key, string(defaultMessages, key));
             ConfigSnapshot snapshot = new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
                     maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions);
             ConfigComments.update(directory, FILES, language, Map.of(
                     "permissions.yml", missingFormattingPermissions,
-                    "messages.yml", messages.containsKey(ConfigSnapshot.FORMAT_NO_PERMISSION) ? Set.of()
-                            : Set.of(ConfigSnapshot.FORMAT_NO_PERMISSION)), security);
+                    "messages.yml", missingMessages), security);
             return snapshot;
         } catch (ConfigException e) {
             throw e;

@@ -61,49 +61,87 @@ public final class ChatService<T> {
             } catch (NumberFormatException ignored) {
                 handleChatMessage(sender, message);
             }
-        } else handleChatMessage(sender, message);
+        } else if ("general".equals(tabId)) handleChatMessage(sender, message);
+        else {
+            var tab = config.get().tabs().stream().filter(value -> value.id().equals(tabId)).findFirst().orElse(null);
+            if (tab == null || !platform.allowed(sender, tab.permission())) return;
+            sendChannel(sender, config.get().channels().get(tab.defaultChannel()), message, ignored -> true);
+        }
     }
 
     public void handleChatMessage(UUID sender, String message) {
+        handleChatMessage(sender, message, ignored -> true);
+    }
+
+    /** Native event viewers can narrow delivery, never grant channel access. */
+    public void handleChatMessage(UUID sender, String message, Predicate<UUID> audience) {
         ChannelDefinition global = config.get().channels().get("global");
-        handleGeneralChatMessage(sender, message,
-                global != null && global.enabled() && globalDefault.test(sender));
+        if (!validMessage(message)) return;
+        ChannelDefinition prefixed = config.get().channels().values().stream()
+                .filter(channel -> channel.enabled() && "global".equals(channel.routing()))
+                .filter(channel -> message.startsWith(channel.globalSymbol()))
+                .max(java.util.Comparator.comparingInt(channel -> channel.globalSymbol().length())).orElse(null);
+        if (prefixed != null) {
+            sendChannel(sender, prefixed, message.substring(prefixed.globalSymbol().length()).stripLeading(), audience);
+        } else {
+            sendChannel(sender, global != null && global.enabled() && globalDefault.test(sender)
+                    ? global : config.get().channels().get("local"), message, audience);
+        }
     }
 
     public void handleGeneralChatMessage(UUID senderId, String rawMessage, boolean selectedGlobal) {
-        if (!accept(senderId, rawMessage) || muted(senderId)) return;
-        PlayerSnapshot sender = platform.player(senderId);
-        if (sender == null) return;
         ConfigSnapshot snapshot = config.get();
         ChannelDefinition global = snapshot.channels().get("global");
         GeneralChatMessage routed = GeneralChatMessage.resolve(rawMessage, selectedGlobal,
                 global != null && global.enabled() ? global.globalSymbol() : null);
-        if (routed.text().isBlank()) return;
-        String body = EmojiCatalog.replaceAliases(routed.text());
         ChannelDefinition channel = routed.global() ? global : snapshot.channels().get("local");
-        if (channel == null || !channel.enabled()) return;
+        sendChannel(senderId, channel, routed.text(), ignored -> true);
+    }
+
+    private boolean canSend(UUID senderId, ChannelDefinition channel) {
+        PlayerSnapshot sender = platform.player(senderId);
+        if (sender == null) return false;
+        ConfigSnapshot snapshot = config.get();
+        if (channel == null || !channel.enabled() || !channel.textChannel() || !channel.allowsWorld(sender.world())) {
+            platform.notice(senderId, snapshot.message("chat.unavailable"));
+            return false;
+        }
         if (!platform.allowed(senderId, channel.sendPermission())) {
             platform.notice(senderId, snapshot.message("command.no_permission"));
-            return;
+            return false;
         }
-        if (!formatAllowed(senderId, body)) return;
+        return true;
+    }
+
+    private void sendChannel(UUID senderId, ChannelDefinition channel, String raw, Predicate<UUID> audience) {
+        if (!canSend(senderId, channel) || !accept(senderId, raw) || muted(senderId)) return;
+        PlayerSnapshot sender = platform.player(senderId);
+        ConfigSnapshot snapshot = config.get();
+        String body = EmojiCatalog.replaceAliases(raw);
+        if (!formatAllowed(senderId, body) || !unique(senderId, body)) return;
+        boolean local = "local_xz".equals(channel.routing()) || "local".equals(channel.id());
+        boolean admin = "admin".equals(channel.id());
+        String tab = admin ? "admin" : snapshot.tabs().stream()
+                .filter(value -> !"admin".equals(value.id()) && value.channels().contains(channel.id()))
+                .map(dmmessenger.config.TabDefinition::id).sorted().findFirst().orElse("general");
         T formatted = platform.format(sender, channel.id(), channel.format(), body, null);
         List<UUID> recipients = new ArrayList<>();
-        if (!routed.global()) recipients.add(senderId);
         for (PlayerSnapshot candidate : platform.players()) {
             boolean self = candidate.uuid().equals(senderId);
-            if (!routed.global() && self) continue;
-            if ((!routed.global() || !channel.allDimensions()) && !candidate.world().equals(sender.world())) continue;
-            if (!self && !platform.allowed(candidate.uuid(), channel.readPermission())) continue;
-            if (!routed.global() && !inLocalRange(sender.x(), sender.z(), candidate.x(), candidate.z(), channel.radius())) continue;
+            if (!audience.test(candidate.uuid()) || !channel.allowsWorld(candidate.world())) continue;
+            if ((local || ("global".equals(channel.routing()) && !channel.allDimensions()))
+                    && !candidate.world().equals(sender.world())) continue;
+            if ((!self || admin) && !platform.allowed(candidate.uuid(), channel.readPermission())) continue;
+            if (local && !inLocalRange(sender.x(), sender.z(), candidate.x(), candidate.z(), channel.radius())) continue;
+            if ("modded_only".equals(channel.exposure()) && !platform.hasModClient(candidate.uuid())) continue;
             recipients.add(candidate.uuid());
         }
-        for (UUID recipient : recipients) platform.deliver(recipient, "general", formatted);
-        if (!routed.global() && recipients.size() == 1) {
-            platform.deliver(senderId, "general", platform.literal(snapshot.message("local.no_receivers")));
+        for (UUID recipient : recipients) platform.deliver(recipient, tab, formatted);
+        if (local && channel.notifyNoReceivers() && recipients.stream().noneMatch(id -> !id.equals(senderId))) {
+            platform.deliver(senderId, tab, platform.literal(snapshot.message("local.no_receivers")));
         }
-        platform.log(routed.global() ? "Global" : "Local", sender.name(), body);
-        emit("general", routed.global() ? "global" : "local", sender, body, recipients);
+        platform.log(channel.id(), sender.name(), body);
+        emit(tab, channel.id(), sender, body, recipients);
     }
 
     private void sendGroupMessage(UUID senderId, long groupId, String message) {
@@ -114,13 +152,14 @@ public final class ChatService<T> {
         groups.getGroupDetails(groupId).whenComplete((details, error) -> platform.execute(() -> {
             PlayerSnapshot sender = platform.player(senderId);
             if (error != null || details == null || sender == null || sender.sessionId() != original.sessionId()) return;
-            if (muted(senderId)) return;
+            if (muted(senderId) || !platform.allowed(senderId, "dmmessenger.groups.use")) return;
             if (!formatAllowed(senderId, body)) return;
             if (details.members().stream().noneMatch(member -> member.playerUuid().equals(senderId))) {
                 platform.deliver(senderId, "general", platform.literal(
                         "§c[DM] Вы больше не состоите в группе «" + details.name() + "»."));
                 return;
             }
+            if (!unique(senderId, body)) return;
             String tabId = "group:" + groupId;
             T formatted = platform.format(sender, tabId, config.get().groupChatFormat(), body, details);
             List<UUID> recipients = details.members().stream().map(GroupRepository.GroupMember::playerUuid).toList();
@@ -144,12 +183,14 @@ public final class ChatService<T> {
         }
         PlayerSnapshot sender = senderId == null ? null : platform.player(senderId);
         if (senderId != null && sender == null) return 0;
+        if (senderId != null && (muted(senderId) || !admin.allowsWorld(sender.world()))) return 0;
         String body = EmojiCatalog.replaceAliases(message);
-        if (senderId != null && !formatAllowed(senderId, body)) return 0;
+        if (senderId != null && (!formatAllowed(senderId, body) || !unique(senderId, body))) return 0;
         T formatted = platform.format(sender, admin.id(), admin.format(), body, null);
         List<UUID> recipients = new ArrayList<>();
         for (PlayerSnapshot player : platform.players()) {
             if (!platform.allowed(player.uuid(), admin.readPermission())) continue;
+            if (!admin.allowsWorld(player.world())) continue;
             // History retains all authorized readers, including vanilla clients.
             recipients.add(player.uuid());
             if (!"modded_only".equals(admin.exposure()) || platform.hasModClient(player.uuid())) {
@@ -168,6 +209,7 @@ public final class ChatService<T> {
         T text = platform.systemMessage(message);
         for (PlayerSnapshot player : platform.players()) {
             if (!platform.allowed(player.uuid(), channel.readPermission())) continue;
+            if (!channel.allowsWorld(player.world())) continue;
             if ("modded_only".equals(channel.exposure()) && !platform.hasModClient(player.uuid())) continue;
             platform.deliver(player.uuid(), "admin", text);
         }
@@ -198,6 +240,12 @@ public final class ChatService<T> {
                 node -> platform.allowed(sender, node));
         if (missing == null) return true;
         platform.notice(sender, config.get().message("format.no_permission").replace("{permission}", missing));
+        return false;
+    }
+
+    private boolean unique(UUID sender, String message) {
+        if (guard.allowText(sender, message)) return true;
+        if (guard.shouldNotify(sender)) platform.notice(sender, config.get().message("chat.repeat"));
         return false;
     }
 

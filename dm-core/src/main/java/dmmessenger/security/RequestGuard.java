@@ -1,13 +1,17 @@
 package dmmessenger.security;
 
 import dmmessenger.config.SecurityOptions;
+import dmmessenger.config.SecurityOptions.RepeatText;
+
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 
-/** Bounded token buckets. Failed attempts consume the player's budget too. */
+/** Bounded token buckets, text history and cooldowns. */
 public final class RequestGuard {
     public enum Action {
         HELLO, CHAT, READ, GROUP_WRITE, GROUP_CREATE, PASSWORD_TRY,
@@ -17,11 +21,26 @@ public final class RequestGuard {
     private final Map<UUID, Player> players = new HashMap<>();
     private final EnumMap<Action, Bucket> global = new EnumMap<>(Action.class);
     private final LongSupplier clock;
+    private final MessageDigest textDigest = TextFingerprint.newDigest();
     private long nextCleanup = Long.MIN_VALUE;
     private SecurityOptions options;
+
+    private record RecentText(TextFingerprint fingerprint, long acceptedAt) { }
+
     private static final class Player {
         final EnumMap<Action, Bucket> buckets = new EnumMap<>(Action.class);
+        ArrayDeque<RecentText> recentText;
         long touched, nextVoice = Long.MIN_VALUE, nextNotice = Long.MIN_VALUE;
+
+        void expireText(long now, RepeatText settings) {
+            if (recentText == null) return;
+            long window = settings.windowSeconds() * 1_000_000_000L;
+            while (!recentText.isEmpty() && (recentText.size() > settings.maxRecentMessages()
+                    || now - recentText.getFirst().acceptedAt() >= window)) {
+                recentText.removeFirst();
+            }
+            if (recentText.isEmpty()) recentText = null;
+        }
     }
     private static final class Bucket {
         double tokens;
@@ -37,10 +56,24 @@ public final class RequestGuard {
     }
     public RequestGuard(SecurityOptions options) { this(options, System::nanoTime); }
     public RequestGuard(SecurityOptions options, LongSupplier clock) { this.options = options; this.clock = clock; }
-    public synchronized void configure(SecurityOptions options) { this.options = options; nextCleanup = Long.MIN_VALUE; }
+    public synchronized void configure(SecurityOptions options) {
+        if (!this.options.repeatText().equals(options.repeatText())) {
+            long now = clock.getAsLong();
+            for (Player player : players.values()) {
+                player.expireText(now, this.options.repeatText());
+                player.expireText(now, options.repeatText());
+            }
+        }
+        this.options = options;
+        nextCleanup = Long.MIN_VALUE;
+    }
     private Player player(UUID id, long now) {
         if (now >= nextCleanup) {
-            players.values().removeIf(p -> now - p.touched >= options.timing().stateTtlSeconds() * 1_000_000_000L && now >= p.nextVoice);
+            players.values().removeIf(p -> {
+                p.expireText(now, options.repeatText());
+                return now - p.touched >= options.timing().stateTtlSeconds() * 1_000_000_000L
+                        && now >= p.nextVoice && p.recentText == null;
+            });
             nextCleanup = now + options.timing().cleanupIntervalSeconds() * 1_000_000_000L;
         }
         Player player = players.get(id);
@@ -65,6 +98,26 @@ public final class RequestGuard {
         return global.computeIfAbsent(action, a -> new Bucket(budget.serverBurst() * serverScale, now))
                 .take(cost, budget.serverBurst() * serverScale, budget.serverPerSecond() * serverScale, now);
     }
+
+    /** Reserves admission once for a validated message, regardless of its destination. */
+    public synchronized boolean allowText(UUID id, String message) {
+        RepeatText settings = options.repeatText();
+        if (!settings.enabled() || message == null || message.length() > InputRules.MAX_TEXT) return true;
+        long now = clock.getAsLong();
+        Player player = player(id, now);
+        if (player == null) return false;
+        TextFingerprint fingerprint = TextFingerprint.of(message, textDigest);
+        player.expireText(now, settings);
+        if (player.recentText == null) player.recentText = new ArrayDeque<>(settings.maxRecentMessages());
+        int matches = 0;
+        for (RecentText recent : player.recentText) {
+            if (recent.fingerprint().equals(fingerprint) && ++matches >= settings.maxIdenticalMessages()) return false;
+        }
+        if (player.recentText.size() == settings.maxRecentMessages()) player.recentText.removeFirst();
+        player.recentText.addLast(new RecentText(fingerprint, now));
+        return true;
+    }
+
     /** Reserve synchronously before any future is scheduled; retained across reconnects. */
     public synchronized boolean reserveVoice(UUID id, int cooldownSeconds) {
         long now = clock.getAsLong();

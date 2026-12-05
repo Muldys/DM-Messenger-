@@ -79,6 +79,47 @@ class SecurityOptionsTest {
                 () -> SecurityOptions.parse(Map.of("transport", Map.of("malformed_penalty_seconds", 301))));
     }
 
+    @Test void repeatTextSettingsHaveIndependentDefaultsAndBounds() {
+        assertEquals(new SecurityOptions.RepeatText(true, 1, 1, 5), SecurityOptions.parse(Map.of()).repeatText());
+        var options = SecurityOptions.parse(Map.of("repeat_text", Map.of("enabled", false, "window_seconds", 300,
+                "max_identical_messages", 2, "max_recent_messages", 32)));
+        assertEquals(new SecurityOptions.RepeatText(false, 300, 2, 32), options.repeatText());
+        assertEquals(SecurityOptions.RepeatText.DEFAULTS,
+                SecurityOptions.parse(Map.of("rate_limits_enabled", false)).repeatText());
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("repeat_text", Map.of("enabled", "false"))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("repeat_text", Map.of("window_seconds", 0))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("repeat_text", Map.of("max_recent_messages", 33))));
+        assertThrows(ConfigException.class, () -> SecurityOptions.parse(Map.of("repeat_text",
+                Map.of("max_recent_messages", 2, "max_identical_messages", 3))));
+    }
+
+    @Test void nativeChatQueueSettingsHaveIndependentDefaultsAndBounds() {
+        assertEquals(new SecurityOptions.NativeChat(256, 8, 32), SecurityOptions.parse(Map.of()).nativeChat());
+        var maximums = SecurityOptions.parse(Map.of("native_chat", Map.of("queue_capacity", 4096,
+                "per_player_pending", 128, "messages_per_tick", 256)));
+        assertEquals(new SecurityOptions.NativeChat(4096, 128, 256), maximums.nativeChat());
+        var minimums = SecurityOptions.parse(Map.of("native_chat", Map.of("queue_capacity", 16,
+                "per_player_pending", 1, "messages_per_tick", 1)));
+        assertEquals(new SecurityOptions.NativeChat(16, 1, 1), minimums.nativeChat());
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("queue_capacity", 15))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("queue_capacity", 4097))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("per_player_pending", 0))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("per_player_pending", 129))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("queue_capacity", 16, "per_player_pending", 17))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("messages_per_tick", 0))));
+        assertThrows(ConfigException.class,
+                () -> SecurityOptions.parse(Map.of("native_chat", Map.of("messages_per_tick", 257))));
+    }
+
     @Test void reloadCanTuneAndDisableTransportBudgetsWithoutResettingTokens() {
         AtomicLong time = new AtomicLong();
         var tuned = SecurityOptions.parse(Map.of("player_budget_percent", 50, "server_budget_percent", 50,

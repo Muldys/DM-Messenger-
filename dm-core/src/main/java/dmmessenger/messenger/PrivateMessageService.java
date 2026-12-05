@@ -79,11 +79,14 @@ public final class PrivateMessageService {
         if (online != null) return sendText(session, new KnownPlayer(online.uuid(), online.name()), message, false);
         KnownPlayer cached = platform.cachedPlayer(name);
         if (cached != null) return sendText(session, cached, message, false);
+        if (!takeText(sender, message)) return 0;
         onServer(messages.findKnownPlayer(name), (target, error) -> {
             if (!sameSession(session)) return;
             if (error != null) platform.notice(sender, Notice.SEND_FAILED, name, error);
             else if (target == null) platform.notice(sender, Notice.PLAYER_NOT_FOUND, name, null);
-            else sendText(session, target, message, false);
+            else if (validText(message) && senderAllowed(sender, false) && recipientAllowed(sender, target)) {
+                routeText(session, target, message, false);
+            }
         });
         return 1;
     }
@@ -186,10 +189,16 @@ public final class PrivateMessageService {
     }
 
     private int sendText(Session sender, KnownPlayer target, String message, boolean fromGui) {
-        if (!validText(message)) return 0;
+        if (!recipientAllowed(sender.uuid(), target) || !takeText(sender.uuid(), message)) return 0;
+        routeText(sender, target, message, fromGui);
+        return 1;
+    }
+
+    private void routeText(Session sender, KnownPlayer target, String message, boolean fromGui) {
         String body = EmojiCatalog.replaceAliases(message).trim();
-        return sendTo(sender, target, fromGui, (peer, finish) -> finish.accept(messages.saveMessage(sender.uuid(), sender.name(),
-                peer.uuid(), peer.name(), body, null, false)), () -> formatAllowed(sender.uuid(), body));
+        resolveTarget(sender, target.uuid(), exact -> sendResolved(sender, exact, fromGui,
+                (peer, finish) -> finish.accept(messages.saveMessage(sender.uuid(), sender.name(),
+                        peer.uuid(), peer.name(), body, null, false)), () -> formatAllowed(sender.uuid(), body)));
     }
 
     private int sendTo(Session sender, KnownPlayer target, boolean fromGui,
@@ -341,6 +350,12 @@ public final class PrivateMessageService {
     private boolean takeBudget(UUID uuid, Action action) {
         if (guard.allow(uuid, action)) return true;
         if (guard.shouldNotify(uuid)) platform.notice(uuid, Notice.THROTTLED, null, null);
+        return false;
+    }
+
+    private boolean takeText(UUID uuid, String message) {
+        if (guard.allowText(uuid, message)) return true;
+        if (guard.shouldNotify(uuid)) platform.notice(uuid, Notice.REPEATED_TEXT, null, null);
         return false;
     }
 
