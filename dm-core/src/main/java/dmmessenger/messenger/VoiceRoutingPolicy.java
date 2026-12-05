@@ -48,12 +48,14 @@ public final class VoiceRoutingPolicy {
         };
         if (!opts.enabled() || !opts.voiceEnabled() || !enabled) return denied(Denial.CHAT_DISABLED);
         var channel = config.channels().get(subType);
-        if (channel == null || !channel.enabled() || !allowed.test(sender.uuid(), channel.sendPermission())) {
+        if (channel == null || !channel.enabled() || !channel.allowsWorld(sender.world())
+                || !allowed.test(sender.uuid(), channel.sendPermission())) {
             return denied(Denial.NOT_ALLOWED);
         }
         boolean local = "local".equals(subType);
         boolean sameWorld = local || ("global".equals(subType) && !channel.allDimensions());
         List<PlayerSnapshot> recipients = players.stream()
+                .filter(player -> channel.allowsWorld(player.world()))
                 .filter(player -> hasClient.test(player.uuid()))
                 .filter(player -> !sameWorld || sender.world().equals(player.world()))
                 .filter(player -> !local || ChatService.inLocalRange(sender.x(), sender.z(),

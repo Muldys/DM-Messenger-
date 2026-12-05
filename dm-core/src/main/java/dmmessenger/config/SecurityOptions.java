@@ -7,7 +7,7 @@ import java.util.Set;
 public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
         int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads,
         Timing timing, Limits limits, int fileQueueCapacity, PasswordPolicy passwords,
-        Map<String, Budget> rateLimits, Transport transport) {
+        Map<String, Budget> rateLimits, Transport transport, RepeatText repeatText, NativeChat nativeChat) {
     public record Timing(int stateTtlSeconds, int cleanupIntervalSeconds, int warningIntervalSeconds,
                          int minimumVoiceCooldownSeconds) { }
     public record Limits(int maxTextLength, int maxSearchLength, int maxGroupNameRawLength, int maxVoiceBytes) { }
@@ -15,6 +15,12 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
                          double serverBurst, double serverPerSecond) { }
     public record Transport(int assemblyQuotaBytes, int assemblyTimeoutSeconds, int malformedPenaltySeconds) {
         public static final Transport DEFAULTS = new Transport(8_388_608, 5, 5);
+    }
+    public record RepeatText(boolean enabled, int windowSeconds, int maxIdenticalMessages, int maxRecentMessages) {
+        public static final RepeatText DEFAULTS = new RepeatText(true, 1, 1, 5);
+    }
+    public record NativeChat(int queueCapacity, int perPlayerPending, int messagesPerTick) {
+        public static final NativeChat DEFAULTS = new NativeChat(256, 8, 32);
     }
     static final Set<String> TRANSPORT_ACTIONS = Set.of("packet", "packet_bytes", "malformed");
     public static final SecurityOptions DEFAULTS = new SecurityOptions(100, 100, 4096, 2);
@@ -27,6 +33,22 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
             rateLimits = budgets;
         }
         rateLimits = Map.copyOf(rateLimits);
+    }
+    public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
+            int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
+            Limits limits, int fileQueueCapacity, PasswordPolicy passwords, Map<String, Budget> rateLimits,
+            Transport transport, RepeatText repeatText) {
+        this(playerBudgetPercent, serverBudgetPercent, maxTrackedPlayers, concurrentDownloads, rateLimitsEnabled,
+                globalConcurrentDownloads, timing, limits, fileQueueCapacity, passwords, rateLimits, transport,
+                repeatText, NativeChat.DEFAULTS);
+    }
+    public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
+            int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
+            Limits limits, int fileQueueCapacity, PasswordPolicy passwords, Map<String, Budget> rateLimits,
+            Transport transport) {
+        this(playerBudgetPercent, serverBudgetPercent, maxTrackedPlayers, concurrentDownloads, rateLimitsEnabled,
+                globalConcurrentDownloads, timing, limits, fileQueueCapacity, passwords, rateLimits, transport,
+                RepeatText.DEFAULTS);
     }
     public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
             int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
@@ -61,7 +83,10 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
         SecurityOptions d = DEFAULTS;
         Map<String, Object> time = section(raw, "timing"), limits = section(raw, "limits"),
                 queues = section(raw, "queues"), passwords = section(raw, "passwords"),
-                rates = section(raw, "rate_limits"), transport = section(raw, "transport");
+                rates = section(raw, "rate_limits"), transport = section(raw, "transport"),
+                repeat = section(raw, "repeat_text"), nativeChat = section(raw, "native_chat");
+        int maxRecentMessages = integer(repeat, "max_recent_messages", d.repeatText.maxRecentMessages, 1, 32);
+        int nativeQueueCapacity = integer(nativeChat, "queue_capacity", d.nativeChat.queueCapacity, 16, 4096);
         Map<String, Budget> budgets = new LinkedHashMap<>();
         for (String key : rates.keySet()) if (!d.rateLimits.containsKey(key))
             throw new ConfigException("Unknown security.rate_limits action: " + key);
@@ -94,7 +119,14 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
                 new Transport(integer(transport, "assembly_quota_bytes", d.transport.assemblyQuotaBytes,
                                 1_049_600, 268_435_456),
                         integer(transport, "assembly_timeout_seconds", d.transport.assemblyTimeoutSeconds, 1, 120),
-                        integer(transport, "malformed_penalty_seconds", d.transport.malformedPenaltySeconds, 0, 300)));
+                        integer(transport, "malformed_penalty_seconds", d.transport.malformedPenaltySeconds, 0, 300)),
+                new RepeatText(bool(repeat, "enabled", d.repeatText.enabled),
+                        integer(repeat, "window_seconds", d.repeatText.windowSeconds, 1, 300),
+                        integer(repeat, "max_identical_messages", d.repeatText.maxIdenticalMessages, 1, maxRecentMessages),
+                        maxRecentMessages),
+                new NativeChat(nativeQueueCapacity, integer(nativeChat, "per_player_pending",
+                                d.nativeChat.perPlayerPending, 1, Math.min(128, nativeQueueCapacity)),
+                        integer(nativeChat, "messages_per_tick", d.nativeChat.messagesPerTick, 1, 256)));
     }
     @SuppressWarnings("unchecked")
     private static Map<String, Object> section(Map<String, Object> map, String key) {

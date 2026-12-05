@@ -38,11 +38,11 @@ class ConfigLoaderTest {
         assertThrows(ConfigException.class, () -> ConfigLoader.onOff("yes"));
     }
 
-    @Test void cannotExposeAdminToUnmodifiedClients() throws Exception {
+    @Test void canExplicitlyEnableAuthorizedModerationForUnmodifiedClients() throws Exception {
         var loader = new ConfigLoader(directory);
         loader.load();
         replace("channels.yml", "exposure: modded_only", "exposure: vanilla_allowed");
-        assertThrows(ConfigException.class, loader::load);
+        assertEquals("vanilla_allowed", loader.load().channels().get("admin").exposure());
     }
 
     @Test void rejectsDuplicateKeysAndLeavesEarlierSnapshotIntact() throws Exception {

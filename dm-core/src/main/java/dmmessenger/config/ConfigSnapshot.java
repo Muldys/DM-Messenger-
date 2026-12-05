@@ -10,6 +10,9 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat,
         MessengerOptions messenger, SecurityOptions security) {
     static final String FORMAT_NO_PERMISSION = "format.no_permission";
+    static final Map<String, String> CHAT_MESSAGES = Map.of(
+            "chat.unavailable", "[DM] Канал недоступен в этом мире или отключён.",
+            "chat.repeat", "[DM] Не повторяйте одинаковые сообщения так часто.");
 
     public ConfigSnapshot {
         channels = Map.copyOf(channels);
@@ -18,6 +21,8 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
             messages = new HashMap<>(messages);
             messages.put(FORMAT_NO_PERMISSION, "Для такого оформления нужно право {permission}.");
         }
+        messages = new HashMap<>(messages);
+        CHAT_MESSAGES.forEach(messages::putIfAbsent);
         messages = Map.copyOf(messages);
         permissionDefaults = Map.copyOf(permissionDefaults);
         reportButtons = Map.copyOf(reportButtons);

@@ -16,19 +16,21 @@ schema_version: 1  # Configuration schema version; keep 1.
 
 # Local chat (regular messages in the general tab without a prefix)
 local:  # Channel ID: local.
+  worlds: []  # Allowed world IDs (namespace:path); [] allows every world.
   enabled: true  # Enable this channel.
   routing: local_xz  # Routing type; retain the built-in type for system channels.
   # Hearing radius along X and Z (Y is ignored; same dimension only)
   radius: 100  # Local X/Z reach in blocks, same dimension; Y is ignored.
   # Notify the sender if nobody is nearby
-  notify_no_receivers: true  # Reserved switch; the empty-audience notice is currently always sent.
+  notify_no_receivers: true  # Notify the sender when no eligible listener receives local text or voice.
   read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
   send_permission: dmmessenger.local.send  # LuckPerms node required to send to this channel.
-  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  exposure: vanilla_allowed  # vanilla_allowed: everyone eligible; modded_only: mod clients only.
   format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
 # Global chat (messages starting with the symbol_ch prefix, "!" by default)
 global:  # Channel ID: global.
+  worlds: []  # Allowed world IDs (namespace:path); [] allows every world.
   enabled: true  # Enable this channel.
   routing: global  # Routing type; retain the built-in type for system channels.
   # Prefix for switching to global chat
@@ -37,7 +39,7 @@ global:  # Channel ID: global.
   all_chat: "on"  # on: all dimensions; off: sender dimension only.
   read_permission: dmmessenger.general  # LuckPerms node required to receive this channel.
   send_permission: dmmessenger.global.send  # LuckPerms node required to send to this channel.
-  exposure: vanilla_allowed  # Reserved for this channel; current delivery does not filter client mod presence.
+  exposure: vanilla_allowed  # vanilla_allowed: everyone eligible; modded_only: mod clients only.
   format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
 # Private messages (/msg, /m, /tell, /w)
@@ -60,19 +62,21 @@ system:  # Channel ID: system.
 
 # Admin chat (/ac <message> or messages sent from the admin tab)
 admin:  # Channel ID: admin.
+  worlds: []  # Allowed world IDs (namespace:path); [] allows every world.
   enabled: true  # Enable this channel.
   routing: authorized_broadcast  # Routing type; retain the built-in type for system channels.
   read_permission: dmmessenger.admin.read  # LuckPerms node required to receive this channel.
   send_permission: dmmessenger.admin.send  # LuckPerms node required to send to this channel.
   # IMPORTANT: modded_only ensures that only players with the DM Messenger client mod see messages
-  exposure: modded_only  # vanilla_allowed or modded_only; moderation channels require modded_only.
+  exposure: modded_only  # modded_only by default; vanilla_allowed also enables authorized staff without the mod.
   format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"  # Message template; supports placeholders and color codes.
 
 # Admin system notifications (e.g. new reports)
 admin_system:  # Channel ID: admin_system.
+  worlds: []  # Allowed world IDs (namespace:path); [] allows every world.
   enabled: true  # Enable this channel.
   routing: system  # Routing type; retain the built-in type for system channels.
   read_permission: dmmessenger.admin.read  # LuckPerms node required to receive this channel.
   send_permission: dmmessenger.admin.system.send  # LuckPerms node required to send to this channel.
-  exposure: modded_only  # vanilla_allowed or modded_only; moderation channels require modded_only.
+  exposure: modded_only  # modded_only by default; vanilla_allowed also enables authorized staff without the mod.
   format: "{message}"  # Reserved system template; current system notices retain their own text.

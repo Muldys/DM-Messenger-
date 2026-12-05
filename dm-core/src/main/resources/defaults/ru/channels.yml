@@ -16,19 +16,21 @@ schema_version: 1  # Версия схемы конфигурации; оста�
 
 # Локальный чат (обычные сообщения во вкладке «Общий» без префикса)
 local:  # Идентификатор канала: local.
+  worlds: []  # Разрешённые ID миров namespace:path; [] разрешает любые миры.
   enabled: true  # Включить этот канал.
   routing: local_xz  # Тип маршрутизации; для системных каналов сохраняйте встроенный тип.
   # Радиус слышимости по X и Z (Y не учитывается, только в том же измерении)
   radius: 100  # Дальность локального чата по X/Z в блоках, в одном измерении; Y не учитывается.
   # Уведомлять отправителя, если рядом никого нет
-  notify_no_receivers: true  # Резерв переключателя; уведомление об отсутствии слушателей сейчас отправляется всегда.
+  notify_no_receivers: true  # Сообщать отправителю, если локальный текст или голосовое некому услышать.
   read_permission: dmmessenger.general  # Право LuckPerms, необходимое для получения сообщений канала.
   send_permission: dmmessenger.local.send  # Право LuckPerms, необходимое для отправки в канал.
-  exposure: vanilla_allowed  # Резерв для этого канала; текущая доставка не фильтрует наличие клиентского мода.
+  exposure: vanilla_allowed  # vanilla_allowed: все с доступом; modded_only: только клиенты с модом.
   format: "&7[&aL&7] {prefix}{player}{suffix}&7 » &f{message}"  # Шаблон сообщения; поддерживает переменные и коды цветов.
 
 # Глобальный чат (сообщения с префиксом symbol_ch в начале, по умолчанию «!»)
 global:  # Идентификатор канала: global.
+  worlds: []  # Разрешённые ID миров namespace:path; [] разрешает любые миры.
   enabled: true  # Включить этот канал.
   routing: global  # Тип маршрутизации; для системных каналов сохраняйте встроенный тип.
   # Символ переключения в глобальный чат
@@ -37,7 +39,7 @@ global:  # Идентификатор канала: global.
   all_chat: "on"  # on: все измерения; off: только измерение отправителя.
   read_permission: dmmessenger.general  # Право LuckPerms, необходимое для получения сообщений канала.
   send_permission: dmmessenger.global.send  # Право LuckPerms, необходимое для отправки в канал.
-  exposure: vanilla_allowed  # Резерв для этого канала; текущая доставка не фильтрует наличие клиентского мода.
+  exposure: vanilla_allowed  # vanilla_allowed: все с доступом; modded_only: только клиенты с модом.
   format: "&7[&bG&7] {prefix}{player}{suffix}&7 » &f{message}"  # Шаблон сообщения; поддерживает переменные и коды цветов.
 
 # Личные сообщения (/msg, /m, /tell, /w)
@@ -60,19 +62,21 @@ system:  # Идентификатор канала: system.
 
 # Административный чат (/ac <сообщение> или отправка из вкладки «Админский»)
 admin:  # Идентификатор канала: admin.
+  worlds: []  # Разрешённые ID миров namespace:path; [] разрешает любые миры.
   enabled: true  # Включить этот канал.
   routing: authorized_broadcast  # Тип маршрутизации; для системных каналов сохраняйте встроенный тип.
   read_permission: dmmessenger.admin.read  # Право LuckPerms, необходимое для получения сообщений канала.
   send_permission: dmmessenger.admin.send  # Право LuckPerms, необходимое для отправки в канал.
   # ВАЖНО: modded_only гарантирует, что сообщения видят только игроки с клиентским модом DM Messenger
-  exposure: modded_only  # vanilla_allowed или modded_only; каналы модерации требуют modded_only.
+  exposure: modded_only  # По умолчанию с модом; vanilla_allowed также разрешает персоналу без мода.
   format: "&7[&cA&7] {prefix}{player}{suffix}&7 » &f{message}"  # Шаблон сообщения; поддерживает переменные и коды цветов.
 
 # Административные системные уведомления (например, о новых репортах)
 admin_system:  # Идентификатор канала: admin_system.
+  worlds: []  # Разрешённые ID миров namespace:path; [] разрешает любые миры.
   enabled: true  # Включить этот канал.
   routing: system  # Тип маршрутизации; для системных каналов сохраняйте встроенный тип.
   read_permission: dmmessenger.admin.read  # Право LuckPerms, необходимое для получения сообщений канала.
   send_permission: dmmessenger.admin.system.send  # Право LuckPerms, необходимое для отправки в канал.
-  exposure: modded_only  # vanilla_allowed или modded_only; каналы модерации требуют modded_only.
+  exposure: modded_only  # По умолчанию с модом; vanilla_allowed также разрешает персоналу без мода.
   format: "{message}"  # Резерв системного шаблона; текущие уведомления сохраняют собственный текст.
