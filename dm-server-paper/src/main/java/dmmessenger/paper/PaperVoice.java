@@ -131,7 +131,7 @@ final class PaperVoice {
                             if (!recipient.uuid().equals(senderId)) listener = true;
                             runtime.deliver(player, initial.dialogId(), line);
                             runtime.send(recipient.uuid(), new Messages.MessengerEvent(initial.dialogId(), PaperMessenger.title(initial.dialogId()), "", true,
-                                    new Messages.MessageEntry(saved.id(), recipient.uuid().equals(senderId), "Voice message", voiceId, upload.durationMs(), saved.createdAt(), true)));
+                                    PaperMessenger.channelEntry(saved, recipient.uuid())));
                         }
                         if (initial.subType().equals("local") && !listener) runtime.notice(sender, runtime.config().message("local.no_receivers"));
                     });

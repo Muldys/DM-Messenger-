@@ -21,7 +21,8 @@ public final class DMMessengerPlugin extends JavaPlugin implements Listener {
             getServer().getPluginManager().registerEvents(runtime.reportsMenu, this);
             var commands = new PaperCommands(runtime);
             for (String name : List.of("dmmessenger", "chatmode", "ac", "msg", "r", "msgt", "ignore",
-                    "messenger", "groups", "report", "reports", "myreports", "mute", "unmute", "customnickname")) {
+                    "messenger", "groups", "report", "reports", "myreports", "mute", "unmute", "customnickname",
+                    "genvoicemes", "adminvoicemes")) {
                 var command = java.util.Objects.requireNonNull(getCommand(name), name);
                 command.setExecutor(commands);
                 command.setTabCompleter(commands);

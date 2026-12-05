@@ -6,11 +6,14 @@ import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
 
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Client-side cache for groups lists, active group details, and UI notifications.
  */
 public final class ClientGroupsStore {
+    public enum VoiceAvailability { UNKNOWN, ALLOWED, DISABLED }
     private static final ClientGroupsStore INSTANCE = new ClientGroupsStore();
 
     private int maxGroups = 5;
@@ -21,6 +24,7 @@ public final class ClientGroupsStore {
     private String statusMessage = "";
     private boolean statusError;
     private boolean canAdminDelete;
+    private final Map<Long, Boolean> groupVoice = new LinkedHashMap<>();
 
     private ClientGroupsStore() {
     }
@@ -38,6 +42,7 @@ public final class ClientGroupsStore {
         statusMessage = "";
         statusError = false;
         canAdminDelete = false;
+        groupVoice.clear();
     }
 
     public synchronized void onSnapshot(GroupsSnapshotPayload payload) {
@@ -47,17 +52,23 @@ public final class ClientGroupsStore {
         this.statusMessage = payload.statusMessage();
         this.statusError = payload.isError();
         this.canAdminDelete = payload.canAdminDelete();
-        if (MinecraftClient.getInstance().currentScreen instanceof GroupsScreen screen) {
+        groupVoice.keySet().retainAll(myGroups.stream().map(GroupsSnapshotPayload.GroupEntry::id).toList());
+        var client = MinecraftClient.getInstance();
+        if (client != null && client.currentScreen instanceof GroupsScreen screen) {
             screen.onServerUpdated();
         }
     }
 
     public synchronized void onDetails(GroupDetailsPayload payload) {
+        // Management navigation may ignore a late reply; recording availability must still see server updates.
+        groupVoice.put(payload.groupId(), payload.voiceEnabled());
+        while (groupVoice.size() > 64) groupVoice.remove(groupVoice.keySet().iterator().next());
         if (payload.groupId() != requestedDetailsId
                 && (currentDetails == null || currentDetails.groupId() != payload.groupId())) return;
         requestedDetailsId = -1;
         this.currentDetails = payload;
-        if (MinecraftClient.getInstance().currentScreen instanceof GroupsScreen screen) {
+        var client = MinecraftClient.getInstance();
+        if (client != null && client.currentScreen instanceof GroupsScreen screen) {
             screen.onDetailsUpdated(payload);
         }
     }
@@ -68,6 +79,16 @@ public final class ClientGroupsStore {
     }
 
     public synchronized void expectDetails(long groupId) { requestedDetailsId = groupId; }
+    public synchronized void expectVoiceDetails(long groupId) { groupVoice.remove(groupId); }
+
+    public synchronized VoiceAvailability voiceAvailability(String dialogId) {
+        if (dialogId == null || dialogId.isEmpty()) return VoiceAvailability.UNKNOWN;
+        if (!dialogId.startsWith("group:")) return VoiceAvailability.ALLOWED;
+        try {
+            Boolean enabled = groupVoice.get(Long.parseLong(dialogId.substring(6)));
+            return enabled == null ? VoiceAvailability.UNKNOWN : enabled ? VoiceAvailability.ALLOWED : VoiceAvailability.DISABLED;
+        } catch (NumberFormatException ignored) { return VoiceAvailability.DISABLED; }
+    }
 
     public synchronized int maxGroups() { return maxGroups; }
     public synchronized List<GroupsSnapshotPayload.GroupEntry> myGroups() { return myGroups; }

@@ -78,6 +78,8 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     public <T> boolean send(Player player, V5Protocol.Type<T> type, T value) {
         Session session = sessions.get(player);
         if (session == null || type.handshake() || !listens(player)) return false;
+        if (type == V5Protocol.VOICE_AVAILABILITY
+                && (session.capabilities & V5Protocol.CAP_VOICE_AVAILABILITY) == 0) return false;
         return sendFrame(player, session, type, value);
     }
 
@@ -91,6 +93,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
             case Messages.MessengerDialogs value -> send(player, V5Protocol.MESSENGER_DIALOGS, value);
             case Messages.MessengerHistory value -> send(player, V5Protocol.MESSENGER_HISTORY, value);
             case Messages.MessengerEvent value -> send(player, V5Protocol.MESSENGER_EVENT, value);
+            case Messages.VoiceAvailability value -> send(player, V5Protocol.VOICE_AVAILABILITY, value);
             case Messages.VoiceData value -> send(player, V5Protocol.VOICE_DATA, value);
             default -> throw new IllegalArgumentException("Invalid server message " + message.getClass().getName());
         };
@@ -123,7 +126,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
         if (session == null) {
             if (message.value() instanceof Messages.Hello hello && allowHandshake.test(player)) {
                 V5Protocol.negotiate(hello).ifPresent(welcome -> {
-                    var ready = new Session(new V5Frames.Reader(CLIENT_TO_SERVER, quota,
+                    var ready = new Session(welcome.capabilities(), new V5Frames.Reader(CLIENT_TO_SERVER, quota,
                             bytes -> allowUploadBytes.test(player, bytes),
                             () -> security.get().transport().assemblyTimeoutSeconds() * 1_000_000_000L));
                     if (sendFrame(player, ready, V5Protocol.WELCOME, welcome)) {
@@ -180,10 +183,12 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     }
 
     private static final class Session {
+        private final int capabilities;
         private final V5Frames.Reader receiver;
         private final V5Frames.Sender sender = new V5Frames.Sender(SERVER_TO_CLIENT);
 
-        private Session(V5Frames.Reader receiver) {
+        private Session(int capabilities, V5Frames.Reader receiver) {
+            this.capabilities = capabilities;
             this.receiver = receiver;
         }
     }

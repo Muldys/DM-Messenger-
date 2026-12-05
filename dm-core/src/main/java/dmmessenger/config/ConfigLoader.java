@@ -37,6 +37,8 @@ public final class ConfigLoader {
     private static final Set<String> PLAYER_PERMISSIONS = Set.of("dmmessenger.general", "dmmessenger.local.send",
             "dmmessenger.global.send", "dmmessenger.private.send", "dmmessenger.private.toggle", "dmmessenger.ignore.use",
             "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use");
+    private static final Set<String> VOICE_CONTROL_PERMISSIONS = Set.of(
+            "dmmessenger.voicemessages.general.toggle", "dmmessenger.voicemessages.admin.toggle");
     private static final Map<Integer, String> BUTTONS = Map.of(
             45, "previous", 46, "decoration", 47, "open", 48, "in_progress", 49, "refresh",
             50, "resolved", 51, "sort", 52, "decoration", 53, "next");
@@ -174,6 +176,7 @@ public final class ConfigLoader {
                 defaults.put(canonicalKey, value);
             }
             Set<String> missingFormattingPermissions = new HashSet<>(FORMATTING_PERMISSIONS);
+            missingFormattingPermissions.addAll(VOICE_CONTROL_PERMISSIONS);
             missingFormattingPermissions.removeAll(defaults.keySet());
             for (String node : missingFormattingPermissions) defaults.put(node, false);
             Map<String, Object> report = read("reports.yml");
@@ -238,6 +241,20 @@ public final class ConfigLoader {
         return new MessengerOptions(enabled, maxMsgLen, pageSize, notice,
                 voiceEnabled, localChatVoice, globalChatVoice, adminChatVoice, groupsChatsVoice,
                 maxVoiceSec, cooldownSec, storageDir, maxMb);
+    }
+
+    /** Persist only the requested voice switches; all other values and comments stay intact. */
+    public void setChatVoice(boolean moderation, boolean enabled) {
+        try {
+            loadMessengerOptions(); // Reject invalid administrator-owned YAML before writing.
+            Path path = directory.resolve("messenger.yml");
+            String before = Files.readString(path, StandardCharsets.UTF_8);
+            String language = ConfigComments.resolve(read("config.yml").getOrDefault("config_language", bootLanguage), locale);
+            String after = ConfigComments.withChatVoice(before, moderation, enabled, language);
+            if (!before.equals(after)) ConfigComments.write(path, after);
+        } catch (IOException error) {
+            throw new ConfigException("Cannot save voice chat settings", error);
+        }
     }
 
     private Map<String, Object> read(String filename) throws IOException {
