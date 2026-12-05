@@ -229,6 +229,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     }
 
     public void syncTabs(UUID id) {
+        syncVoiceAvailability(id);
         Player player = Bukkit.getPlayer(id);
         if (!hasClient(id)) return;
         List<Messages.TabEntry> tabs = new ArrayList<>();
@@ -302,6 +303,28 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 for (Player player : Bukkit.getOnlinePlayers()) syncTabs(player.getUniqueId());
                 notice(source, next.message("command.reload.ok"));
             }
+        }));
+    }
+
+    private void syncVoiceAvailability(UUID id) {
+        var voice = config().messenger();
+        boolean enabled = voice.enabled() && voice.voiceEnabled();
+        send(id, new Messages.VoiceAvailability(enabled && voice.localChatVoice(), enabled && voice.globalChatVoice(),
+                enabled && voice.adminChatVoice(), enabled && voice.groupsChatsVoice()));
+    }
+
+    void setChatVoice(CommandSender source, boolean moderation, boolean enabled) {
+        String permission = moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle";
+        if (!allowed(source, permission)) { notice(source, config().message("command.no_permission")); return; }
+        file(() -> { loader.setChatVoice(moderation, enabled); return true; }).whenComplete((saved, error) -> execute(() -> {
+            if (error != null) {
+                logFailure("Cannot save voice chat settings", error);
+                notice(source, config().message("command.reload.failed"));
+                return;
+            }
+            configuration.updateAndGet(current -> current.withChatVoice(moderation, enabled));
+            for (Player player : Bukkit.getOnlinePlayers()) syncVoiceAvailability(player.getUniqueId());
+            notice(source, "[DM] /" + (moderation ? "adminvoicemes" : "genvoicemes") + ": " + (enabled ? "on" : "off"));
         }));
     }
 

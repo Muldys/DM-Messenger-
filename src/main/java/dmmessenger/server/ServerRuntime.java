@@ -163,6 +163,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void syncTabs(ServerPlayerEntity player) {
+        syncVoiceAvailability(player);
         if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, TabsSyncPayload.ID)) return;
         List<TabsSyncPayload.TabEntry> baseTabs = new ArrayList<>();
         for (TabDefinition tab : config.get().tabs()) {
@@ -704,7 +705,7 @@ public final class ServerRuntime implements AutoCloseable {
 
         private Session snapshot(ServerPlayerEntity player) {
             return player == null || player.isDisconnected() ? null
-                    : new Session(player.getUuid(), player.getName().getString(), player.getId());
+                    : new Session(player.getUuid(), player.getGameProfile().getName(), player.getId());
         }
 
         @Override public MessengerStore.KnownPlayer cachedPlayer(UUID uuid) {
@@ -933,19 +934,20 @@ public final class ServerRuntime implements AutoCloseable {
                     boolean hasMore = list.size() > pageSize;
                     List<MessengerStore.ChannelMessage> page = hasMore ? list.subList(1, list.size()) : list;
                     List<MessengerHistoryPayload.MessageEntry> entries = page.stream()
-                            .map(m -> {
-                                String prefix = "local".equals(m.subType()) ? "[Л] "
-                                        : ("global".equals(m.subType()) ? "[Г] " : "");
-                                String body = prefix + m.senderName() + ": " + m.body();
-                                boolean out = m.senderUuid().equals(player.getUuid());
-                                return new MessengerHistoryPayload.MessageEntry(
-                                        m.id(), out, body, m.voiceId() != null ? m.voiceId() : -1L,
-                                        m.voiceDurationMs(), m.createdAt(), true);
-                            })
+                            .map(m -> channelEntry(m, player.getUuid()))
                             .toList();
                     ServerPlayNetworking.send(player, new MessengerHistoryPayload(
                             dialogId, dialogTitle(dialogId), "", true, hasMore, entries));
                 }));
+    }
+
+    static MessengerHistoryPayload.MessageEntry channelEntry(MessengerStore.ChannelMessage message, UUID viewer) {
+        long voiceId = message.voiceId() == null ? -1L : message.voiceId();
+        String prefix = "local".equals(message.subType()) ? "[Л] "
+                : ("global".equals(message.subType()) ? "[Г] " : "");
+        String body = voiceId > 0 ? message.senderName() : prefix + message.senderName() + ": " + message.body();
+        return new MessengerHistoryPayload.MessageEntry(message.id(), message.senderUuid().equals(viewer), body, voiceId,
+                message.voiceDurationMs(), message.createdAt(), true);
     }
 
     private void sendMessengerDialogs(ServerPlayerEntity player, String query) {
@@ -1033,14 +1035,7 @@ public final class ServerRuntime implements AutoCloseable {
                     boolean hasMore = rows.size() > pageSize;
                     List<MessengerStore.SavedMessage> slice = hasMore ? rows.subList(1, rows.size()) : rows;
                     List<MessengerHistoryPayload.MessageEntry> entries = slice.stream()
-                            .map(m -> new MessengerHistoryPayload.MessageEntry(
-                                    m.id(),
-                                    m.senderUuid().equals(player.getUuid()),
-                                    m.body(),
-                                    m.voiceId() != null ? m.voiceId() : -1L,
-                                    m.voiceDurationMs(),
-                                    m.createdAt(),
-                                    m.readAt() != null))
+                            .map(m -> privateEntry(m, m.senderUuid().equals(player.getUuid())))
                             .toList();
                     ServerPlayerEntity onlinePeer = server.getPlayerManager().getPlayer(peerUuid);
                     String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
@@ -1071,10 +1066,14 @@ public final class ServerRuntime implements AutoCloseable {
         String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
         ServerPlayNetworking.send(receiver, new MessengerEventPayload(
                 peerUuid.toString(), peerName, prefix, onlinePeer != null,
-                new MessengerHistoryPayload.MessageEntry(
-                        saved.id(), outgoing, saved.body(),
-                        saved.voiceId() != null ? saved.voiceId() : -1L,
-                        saved.voiceDurationMs(), saved.createdAt(), saved.readAt() != null)));
+                privateEntry(saved, outgoing)));
+    }
+
+    static MessengerHistoryPayload.MessageEntry privateEntry(MessengerStore.SavedMessage message, boolean outgoing) {
+        long voiceId = message.voiceId() == null ? -1L : message.voiceId();
+        String body = voiceId > 0 ? message.senderName() : message.body();
+        return new MessengerHistoryPayload.MessageEntry(message.id(), outgoing, body, voiceId,
+                message.voiceDurationMs(), message.createdAt(), message.readAt() != null);
     }
 
     public void handleVoiceSend(ServerPlayerEntity sender, VoiceSendPayload payload) {
@@ -1175,7 +1174,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private static PlayerSnapshot voiceSnapshot(ServerPlayerEntity player) {
-        return new PlayerSnapshot(player.getUuid(), player.getName().getString(),
+        return new PlayerSnapshot(player.getUuid(), player.getGameProfile().getName(),
                 player.getServerWorld().getRegistryKey().getValue().toString(), player.getX(), player.getZ(), player.getId());
     }
 
@@ -1218,7 +1217,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void persistChannelVoice(ServerPlayerEntity sender, Route initial, VoiceSendPayload payload) {
         UUID senderId = sender.getUuid();
-        String senderName = sender.getName().getString();
+        String senderName = sender.getGameProfile().getName();
         String target = VoiceRoutingPolicy.target(initial);
         saveVoice(senderId, payload).whenComplete((voiceId, error) -> server.execute(() -> {
             if (error != null) {
@@ -1255,7 +1254,6 @@ public final class ServerRuntime implements AutoCloseable {
                         net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND, "__dm_voice:" + saved.voiceId())));
         Text line = "group".equals(current.channelType()) ? Text.literal(sender.getName().getString() + ": ").append(voice)
                 : chat.formatVoiceMessage(sender, current.subType(), voice);
-        String body = line.getString();
         String dialogId = current.dialogId();
         var recordedViewers = java.util.Set.copyOf(recording.viewers());
         boolean hasListener = false;
@@ -1271,8 +1269,7 @@ public final class ServerRuntime implements AutoCloseable {
             if (ServerPlayNetworking.canSend(player, MessengerEventPayload.ID)) {
                 ServerPlayNetworking.send(player, new MessengerEventPayload(
                         dialogId, dialogTitle(dialogId), "", true,
-                        new MessengerHistoryPayload.MessageEntry(saved.id(), outgoing, body,
-                                saved.voiceId(), durationMs, saved.createdAt(), true)));
+                        channelEntry(saved, recipient.uuid())));
             }
         }
         if ("local".equals(current.subType()) && !hasListener && ServerPlayNetworking.canSend(sender, TabMessagePayload.ID)) {
@@ -1484,6 +1481,43 @@ public final class ServerRuntime implements AutoCloseable {
 
     public int reload(ServerCommandSource source) {
         return reloadFrom(source, loader::load);
+    }
+
+    private void syncVoiceAvailability(ServerPlayerEntity player) {
+        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, dmmessenger.network.VoiceAvailabilityPayload.ID)) return;
+        if ((clientSessions.getOrDefault(player.getUuid(), 0) & dmmessenger.protocol.ProtocolVersion.CAP_VOICE_AVAILABILITY) == 0) return;
+        var voice = config.get().messenger();
+        boolean enabled = voice.enabled() && voice.voiceEnabled();
+        ServerPlayNetworking.send(player, new dmmessenger.network.VoiceAvailabilityPayload(
+                new dmmessenger.protocol.Messages.VoiceAvailability(enabled && voice.localChatVoice(),
+                        enabled && voice.globalChatVoice(), enabled && voice.adminChatVoice(), enabled && voice.groupsChatsVoice())));
+    }
+
+    public int setChatVoice(ServerCommandSource source, boolean moderation, boolean enabled) {
+        String permission = moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle";
+        if (closed.get() || !permissions.allowed(source, permission)) {
+            source.sendError(Text.literal(config.get().message("command.no_permission")));
+            return 0;
+        }
+        try {
+            submitFile(() -> { loader.setChatVoice(moderation, enabled); return true; })
+                    .whenComplete((saved, error) -> server.execute(() -> {
+                        if (closed.get()) return;
+                        if (error != null) {
+                            DMMessenger.LOGGER.error("Cannot save voice chat settings", error);
+                            source.sendError(Text.literal(config.get().message("command.reload.failed")));
+                            return;
+                        }
+                        config.updateAndGet(current -> current.withChatVoice(moderation, enabled));
+                        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) syncVoiceAvailability(player);
+                        source.sendFeedback(() -> Text.literal("[DM] /" + (moderation ? "adminvoicemes" : "genvoicemes")
+                                + ": " + (enabled ? "on" : "off")), false);
+                    }));
+            return 1;
+        } catch (RuntimeException error) {
+            source.sendError(Text.literal(config.get().message("command.reload.failed")));
+            return 0;
+        }
     }
 
     public int setConfigLanguage(ServerCommandSource source, String language) {

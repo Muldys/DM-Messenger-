@@ -15,6 +15,7 @@ import dmmessenger.network.OpenGroupsGuiPayload;
 import dmmessenger.network.OpenMessengerPayload;
 import dmmessenger.network.TabMessagePayload;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.network.VoiceAvailabilityPayload;
 import dmmessenger.network.VoiceDataPayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -67,6 +68,10 @@ public final class DMMessengerClient implements ClientModInitializer {
             case MessengerDialogsPayload value -> ClientMessengerStore.get().onDialogs(value);
             case MessengerHistoryPayload value -> ClientMessengerStore.get().onHistory(value);
             case MessengerEventPayload value -> ClientMessengerStore.get().onEvent(value);
+            case VoiceAvailabilityPayload value -> {
+                ClientVoiceAvailabilityStore.get().update(value.availability());
+                if (client.currentScreen instanceof MessengerScreen screen) screen.onVoiceAvailabilityChanged();
+            }
             case VoiceDataPayload value -> VoiceAudioEngine.get().receiveVoice(value.voiceId(), value.audioData());
             default -> { }
         }
@@ -76,6 +81,7 @@ public final class DMMessengerClient implements ClientModInitializer {
         ClientTabStore.get().reset();
         ClientGroupsStore.get().reset();
         ClientMessengerStore.get().reset();
+        ClientVoiceAvailabilityStore.get().reset();
         VoiceAudioEngine.get().reset();
     }
 }

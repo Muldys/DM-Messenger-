@@ -3,7 +3,9 @@
   "package": "dmmessenger.client.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "ChatScreenMixin"
+    "ChatHudMixin",
+    "ChatScreenMixin",
+    "TextFieldWidgetAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

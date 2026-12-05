@@ -15,7 +15,7 @@ public record WelcomePayload(int protocol, int capabilities) implements CustomPa
             V4Codecs.WELCOME, WelcomePayload::toProtocol, WelcomePayload::fromProtocol
     );
 
-    private Messages.Welcome toProtocol() {
+    public Messages.Welcome toProtocol() {
         return new Messages.Welcome(protocol, capabilities);
     }
 

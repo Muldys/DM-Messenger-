@@ -17,6 +17,15 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
 
     @Override public boolean onCommand(CommandSender source, Command command, String label, String[] args) {
         String name = command.getName();
+        if (name.equals("genvoicemes") || name.equals("adminvoicemes")) {
+            boolean moderation = name.equals("adminvoicemes");
+            String permission = moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle";
+            if (!runtime.allowed(source, permission)) runtime.notice(source, runtime.config().message("command.no_permission"));
+            else if (args.length != 1 || !List.of("on", "off").contains(args[0].toLowerCase(Locale.ROOT)))
+                runtime.notice(source, "/" + name + " on|off");
+            else runtime.setChatVoice(source, moderation, args[0].equalsIgnoreCase("on"));
+            return true;
+        }
         if (name.equals("dmmessenger")) {
             if (!runtime.allowed(source, "dmmessenger.reload")) { runtime.notice(source, runtime.config().message("command.no_permission")); return true; }
             String sub = args.length == 0 ? "status" : args[0].toLowerCase(Locale.ROOT);
@@ -73,6 +82,8 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
             values = switch (name) {
                 case "dmmessenger" -> runtime.allowed(source, "dmmessenger.reload") ? List.of("status", "reload", "config-language") : List.of();
                 case "chatmode" -> List.of("local", "global");
+                case "genvoicemes" -> runtime.allowed(source, "dmmessenger.voicemessages.general.toggle") ? List.of("on", "off") : List.of();
+                case "adminvoicemes" -> runtime.allowed(source, "dmmessenger.voicemessages.admin.toggle") ? List.of("on", "off") : List.of();
                 case "groups" -> List.of("list", "search", "create", "join", "leave", "details", "rename", "color", "voice", "password", "promote", "demote", "kick", "transfer", "delete", "chat", "adminjoin", "admindelete");
                 case "reports" -> List.of("list", "status", "teleport");
                 case "msg", "ignore", "messenger", "mute", "unmute", "report" -> Bukkit.getOnlinePlayers().stream().map(Player::getName).toList();

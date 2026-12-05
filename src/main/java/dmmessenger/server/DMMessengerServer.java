@@ -63,6 +63,13 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
                                                 StringArgumentType.getString(context, "language")))))
                         .then(CommandManager.literal("reload").executes(context -> runtime.reload(context.getSource()))));
             }
+            for (boolean moderation : new boolean[]{false, true}) {
+                dispatcher.register(CommandManager.literal(moderation ? "adminvoicemes" : "genvoicemes")
+                        .requires(source -> runtime != null && runtime.permissions().allowed(source,
+                                moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle"))
+                        .then(CommandManager.literal("on").executes(context -> runtime.setChatVoice(context.getSource(), moderation, true)))
+                        .then(CommandManager.literal("off").executes(context -> runtime.setChatVoice(context.getSource(), moderation, false))));
+            }
             dispatcher.register(CommandManager.literal("ac")
                     .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.admin.send"))
                     .then(CommandManager.argument("message", StringArgumentType.greedyString())

@@ -21,6 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import dmmessenger.client.ClientGroupsStore;
 import dmmessenger.client.ClientTabStore;
 import dmmessenger.client.audio.VoiceAudioEngine;
+import dmmessenger.client.ui.ChatInputText;
 import dmmessenger.client.ui.ChatUiRenderer;
 import dmmessenger.client.ui.GroupsScreen;
 import dmmessenger.client.ui.MessengerScreen;
@@ -93,7 +94,11 @@ public abstract class ChatScreenMixin extends Screen {
             TextColorPicker.renderButton(context, this.width - 22, this.height - 14, 20, 12,
                     this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseX,
                     this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseY);
-            Text preview = this.chatField == null ? null : InputPreview.formatted(this.chatField.getText());
+            Text preview = null;
+            if (this.chatField != null) {
+                String raw = this.chatField.getText();
+                preview = InputPreview.formatted(raw, dmmessenger$chatBody(raw));
+            }
             int previewHeight = InputPreview.height(this.textRenderer, preview, this.width - 8);
             InputPreview.render(context, this.textRenderer, preview, 4,
                     ChatUiRenderer.tabsTopY(this.height) - previewHeight - 4, this.width - 8);
@@ -125,7 +130,8 @@ public abstract class ChatScreenMixin extends Screen {
                 && mouseY >= this.height - 14 && mouseY < this.height - 2 && this.chatField != null) {
             this.contextPlayer = null;
             this.contextPlayerColor = null;
-            this.dmmessenger$textColorPicker.open(this.textRenderer, this.chatField, 256, false);
+            this.dmmessenger$textColorPicker.openChat(this.textRenderer, this.chatField, 256,
+                    dmmessenger$chatBody(this.chatField.getText()));
             playUiClick();
             cir.setReturnValue(true);
             return;
@@ -231,9 +237,14 @@ public abstract class ChatScreenMixin extends Screen {
         }
     }
 
+    @Unique
+    private ChatInputText.Range dmmessenger$chatBody(String raw) {
+        return ChatInputText.chatBody(raw);
+    }
+
     @Inject(method = "sendMessage", at = @At("HEAD"), cancellable = true)
     private void dmmessenger$onSendMessage(String chatText, boolean addToHistory, CallbackInfo ci) {
-        if (chatText == null || chatText.isEmpty() || chatText.startsWith("/")) return;
+        if (chatText == null || chatText.isEmpty() || ChatInputText.isCommand(chatText)) return;
         if (ClientTabStore.get().tabs().isEmpty()) return;
         if (!ClientTransport.canSend(TabChatSendPayload.ID)) return;
 

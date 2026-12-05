@@ -17,6 +17,7 @@ import dmmessenger.network.OpenMessengerPayload;
 import dmmessenger.network.TabChatSendPayload;
 import dmmessenger.network.TabMessagePayload;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.network.VoiceAvailabilityPayload;
 import dmmessenger.network.VoiceDataPayload;
 import dmmessenger.network.VoiceRequestPayload;
 import dmmessenger.network.VoiceSendPayload;
@@ -46,5 +47,6 @@ public final class DMMessenger implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(MessengerHistoryPayload.ID, MessengerHistoryPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(MessengerEventPayload.ID, MessengerEventPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(VoiceDataPayload.ID, VoiceDataPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
     }
 }

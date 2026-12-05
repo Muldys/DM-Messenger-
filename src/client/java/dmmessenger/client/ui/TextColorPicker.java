@@ -1,5 +1,6 @@
 package dmmessenger.client.ui;
 
+import dmmessenger.client.mixin.TextFieldWidgetAccessor;
 import dmmessenger.format.ChatFormatter;
 import dmmessenger.groups.GroupAppearance;
 import net.minecraft.client.font.TextRenderer;
@@ -23,21 +24,38 @@ public final class TextColorPicker {
             "(?i)&#[0-9a-f]{6}|&[0-9a-fr]|</?gradient(?::#[0-9a-f]{6}:#[0-9a-f]{6})?>|</?color(?::(?:#[0-9a-f]{6}|[a-z_]+))?>|</?#[0-9a-f]{6}>"
                     + "|</?(?:black|dark_blue|dark_green|dark_aqua|dark_red|dark_purple|gold|gray|dark_gray|blue|green|aqua|red|light_purple|yellow|white)>");
     private TextFieldWidget target, first, last;
-    private String original, fragment, error = "";
+    private ChatInputText.Range editRange;
+    private String original, fragment, hint, error = "";
     private int x, y, limit, activeColor;
-    private boolean gradient, selection, name;
+    private boolean gradient, name;
     private Runnable onApplied;
     private int nameBaseColor;
 
     public boolean isOpen() { return target != null; }
 
     public void open(TextRenderer font, TextFieldWidget target, int limit, boolean name) {
+        String text = target.getText();
+        open(font, target, limit, name, name ? new ChatInputText.Range(0, text.length()) : ChatInputText.plainBody(text));
+    }
+
+    public void openChat(TextRenderer font, TextFieldWidget target, int limit, ChatInputText.Range body) {
+        open(font, target, limit, false, body);
+    }
+
+    private void open(TextRenderer font, TextFieldWidget target, int limit, boolean name, ChatInputText.Range body) {
         this.onApplied = null;
         this.nameBaseColor = GroupAppearance.DEFAULT_COLOR;
         this.target = target;
         this.original = target.getText();
-        this.selection = !target.getSelectedText().isEmpty();
-        this.fragment = selection ? target.getSelectedText() : original;
+        int cursor = target.getCursor();
+        int anchor = ((TextFieldWidgetAccessor) target).dmmessenger$getSelectionEnd();
+        this.editRange = body == null ? null : body.withSelection(cursor, anchor);
+        this.fragment = editRange == null ? "" : editRange.text(original);
+        if (body == null) this.hint = tr("Нет доступного текста команды", "No command message to format");
+        else if (editRange == null) this.hint = tr("Выделите текст сообщения", "Select part of the message");
+        else if (cursor != anchor) this.hint = tr("Выделенный фрагмент", "Selected text");
+        else if (body.start() > 0) this.hint = tr("Текст сообщения · HEX: #RRGGBB", "Message text · HEX: #RRGGBB");
+        else this.hint = tr("Весь текст · HEX: #RRGGBB", "All text · HEX: #RRGGBB");
         this.limit = limit;
         this.name = name;
         this.error = "";
@@ -127,17 +145,19 @@ public final class TextColorPicker {
             ctx.fill(sx, y + 127, sx + 17, y + 144, 0xFF000000 | PRESETS[i]);
             ctx.drawBorder(sx, y + 127, 17, 17, p.divider());
         }
-        String text = stripColors(fragment);
-        if (!name && !selection && text.startsWith("!")) text = text.substring(1);
-        if (text.isBlank()) text = tr("Пример текста ☺ ♥", "Sample text ☺ ♥");
-        Integer start = rgb(first.getText()), end = rgb(last.getText());
-        Text preview = start == null || (gradient && end == null) ? Text.literal(text)
-                : name ? GroupAppearance.renderName(decorate(text, start, end), nameBaseColor)
-                : ChatFormatter.parseLegacy(decorate(text, start, end), true, true, true, true);
-        ctx.drawText(font, ChatUiRenderer.clipText(font, preview, WIDTH - 24), x + 12, y + 152, p.text(), p.shadowText());
-        String hint = !error.isEmpty() ? error : selection ? tr("Выделенный фрагмент", "Selected text")
-                : tr("Весь текст · HEX: #RRGGBB", "All text · HEX: #RRGGBB");
-        ctx.drawText(font, font.trimToWidth(hint, WIDTH - 24), x + 12, y + 172,
+        if (editRange != null) {
+            String text = stripColors(fragment);
+            if (text.isBlank()) text = tr("Пример текста ☺ ♥", "Sample text ☺ ♥");
+            Integer start = rgb(first.getText()), end = rgb(last.getText());
+            Text preview = Text.literal(text);
+            if (start != null && (!gradient || end != null)) {
+                String decorated = decorate(text, start, gradient ? end : null);
+                preview = name ? GroupAppearance.renderName(decorated, nameBaseColor)
+                        : ChatFormatter.parseLegacy(decorated, true, true, true, true);
+            }
+            ctx.drawText(font, ChatUiRenderer.clipText(font, preview, WIDTH - 24), x + 12, y + 152, p.text(), p.shadowText());
+        }
+        ctx.drawText(font, font.trimToWidth(error.isEmpty() ? hint : error, WIDTH - 24), x + 12, y + 172,
                 error.isEmpty() ? p.muted() : 0xFFFF7777, p.shadowText());
         button(ctx, font, 12, 192, 120, tr("Убрать цвет", "Clear color"), false, mouseX, mouseY);
         button(ctx, font, 140, 192, 120, onApplied == null ? tr("Применить", "Apply")
@@ -201,19 +221,17 @@ public final class TextColorPicker {
     }
 
     private void apply(boolean clear) {
+        if (editRange == null) {
+            error = hint;
+            return;
+        }
         Integer start = rgb(first.getText()), end = rgb(last.getText());
         if (!clear && (start == null || (gradient && end == null))) {
             error = tr("Введите цвет #RRGGBB", "Enter a #RRGGBB color");
             return;
         }
-        if (!name && !selection && original.startsWith("/")) {
-            error = tr("В команде выделите нужный текст", "Select text inside the command");
-            return;
-        }
         String plain = stripColors(fragment);
-        String prefix = !name && original.startsWith("!") && fragment.startsWith("!") ? "!" : "";
-        if (!prefix.isEmpty()) plain = plain.substring(1);
-        String replacement = prefix + (clear ? plain : decorate(plain, start, end));
+        String replacement = clear ? plain : decorate(plain, start, gradient ? end : null);
         if (original.length() - fragment.length() + replacement.length() > limit) {
             error = tr("Недостаточно места для оформления", "Not enough room for formatting");
             return;
@@ -224,10 +242,8 @@ public final class TextColorPicker {
             return;
         }
         if (!original.equals(target.getText())) { close(); return; }
-        if (!selection) {
-            target.setCursor(0, false);
-            target.setSelectionEnd(original.length());
-        }
+        target.setSelectionStart(editRange.start());
+        target.setSelectionEnd(editRange.end());
         target.write(replacement);
         if (!clear && plain.isEmpty()) target.setCursor(target.getCursor() - (gradient ? 11 : 2), false);
         Runnable save = onApplied;
@@ -235,9 +251,9 @@ public final class TextColorPicker {
         if (save != null) save.run();
     }
 
-    private String decorate(String text, Integer start, Integer end) {
-        return gradient ? String.format(Locale.ROOT, "<gradient:#%06X:#%06X>%s</gradient>", start, end, text)
-                : String.format(Locale.ROOT, "&#%06X%s&r", start, text);
+    static String decorate(String text, int start, Integer end) {
+        return end == null ? String.format(Locale.ROOT, "&#%06X%s&r", start, text)
+                : String.format(Locale.ROOT, "<gradient:#%06X:#%06X>%s</gradient>", start, end, text);
     }
 
     static String stripColors(String text) { return COLOR_CODES.matcher(text).replaceAll(""); }

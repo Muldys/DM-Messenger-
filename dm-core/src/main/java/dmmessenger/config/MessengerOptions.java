@@ -18,4 +18,11 @@ public record MessengerOptions(
     public static final MessengerOptions DEFAULTS = new MessengerOptions(
             true, 500, 30, true, true, true, true, true, true, 60, 5, "voice", 512
     );
+
+    public MessengerOptions withChatVoice(boolean moderation, boolean allowed) {
+        return new MessengerOptions(enabled, maxMessageLength, historyPageSize, noticeOnJoin, voiceEnabled,
+                moderation ? localChatVoice : allowed, moderation ? globalChatVoice : allowed,
+                moderation ? allowed : adminChatVoice, groupsChatsVoice, maxVoiceSeconds,
+                voiceCooldownSeconds, voiceStorageDir, maxVoiceStorageMb);
+    }
 }

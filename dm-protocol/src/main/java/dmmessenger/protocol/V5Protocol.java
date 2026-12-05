@@ -15,7 +15,9 @@ public final class V5Protocol {
     public static final int VERSION = 5;
     public static final int CAP_FRAGMENTS = 1;
     public static final int CAP_COMPONENT_JSON = 1 << 1;
-    public static final int CAPABILITIES = CAP_FRAGMENTS | CAP_COMPONENT_JSON;
+    public static final int CAP_VOICE_AVAILABILITY = 1 << 2;
+    public static final int REQUIRED_CAPABILITIES = CAP_FRAGMENTS | CAP_COMPONENT_JSON;
+    public static final int CAPABILITIES = REQUIRED_CAPABILITIES | CAP_VOICE_AVAILABILITY;
     public static final int MAX_BODY_BYTES = WireLimits.MAX_VOICE_BYTES + 1024;
     private static final int MAX_ACTION_BYTES = 8192;
     private static final int MAX_COMPONENT_BODY_BYTES = 6 * WireLimits.MAX_STRING + 10;
@@ -53,25 +55,29 @@ public final class V5Protocol {
             new Type<>(16, SERVER_TO_CLIENT, MAX_BODY_BYTES, V4Codecs.MESSENGER_EVENT);
     public static final Type<Messages.VoiceData> VOICE_DATA =
             new Type<>(17, SERVER_TO_CLIENT, MAX_BODY_BYTES, V4Codecs.VOICE_DATA);
+    public static final Type<Messages.VoiceAvailability> VOICE_AVAILABILITY =
+            new Type<>(18, SERVER_TO_CLIENT, 4, V4Codecs.VOICE_AVAILABILITY);
 
     private static final Map<Integer, Type<?>> TYPES = List.of(
             HELLO, WELCOME, TAB_CHAT_SEND, GROUP_ACTION, MESSENGER_ACTION, VOICE_SEND, VOICE_REQUEST,
             TABS_SYNC, TAB_MESSAGE, OPEN_GROUPS_GUI, GROUPS_SNAPSHOT, GROUP_DETAILS, OPEN_MESSENGER,
-            MESSENGER_DIALOGS, MESSENGER_HISTORY, MESSENGER_EVENT, VOICE_DATA
+            MESSENGER_DIALOGS, MESSENGER_HISTORY, MESSENGER_EVENT, VOICE_DATA, VOICE_AVAILABILITY
     ).stream().collect(Collectors.toUnmodifiableMap(Type::id, Function.identity()));
 
     private V5Protocol() { }
 
     public static Optional<Messages.Welcome> negotiate(Messages.Hello hello) {
         if (hello.protocol() != VERSION || hello.capabilities() < 0
-                || (hello.capabilities() & CAPABILITIES) != CAPABILITIES) {
+                || (hello.capabilities() & REQUIRED_CAPABILITIES) != REQUIRED_CAPABILITIES) {
             return Optional.empty();
         }
-        return Optional.of(new Messages.Welcome(VERSION, CAPABILITIES));
+        return Optional.of(new Messages.Welcome(VERSION, hello.capabilities() & CAPABILITIES));
     }
 
     public static boolean accepts(Messages.Welcome welcome) {
-        return welcome.protocol() == VERSION && welcome.capabilities() == CAPABILITIES;
+        int flags = welcome.capabilities();
+        return welcome.protocol() == VERSION && (flags & REQUIRED_CAPABILITIES) == REQUIRED_CAPABILITIES
+                && (flags & ~CAPABILITIES) == 0;
     }
 
     static Type<?> type(int id) {

@@ -15,8 +15,13 @@ public final class InputPreview {
     private InputPreview() {}
 
     public static Text formatted(String raw) {
-        if (raw == null || raw.isBlank()) return null;
-        String body = raw.startsWith("!") ? raw.substring(1) : raw;
+        return raw == null ? null : formatted(raw, ChatInputText.plainBody(raw));
+    }
+
+    public static Text formatted(String raw, ChatInputText.Range message) {
+        if (message == null) return null;
+        String body = message.text(raw);
+        if (body.isBlank()) return null;
         Text parsed = ChatFormatter.parseLegacy(body, true, true, true, true);
         return parsed.getString().equals(body) ? null : parsed;
     }

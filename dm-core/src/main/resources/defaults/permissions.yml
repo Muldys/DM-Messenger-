@@ -67,5 +67,7 @@ defaults:  # Fallback values when LuckPerms is UNDEFINED; explicit LuckPerms val
 
   # --- Mod administration (/dmmessenger status | reload) ---
   dmmessenger.reload: false  # Use /dmmessenger status, reload and config-language.
+  dmmessenger.voicemessages.general.toggle: false  # Use /genvoicemes on|off to control local and global voice messages together.
+  dmmessenger.voicemessages.admin.toggle: false  # Use /adminvoicemes on|off to control moderation voice messages.
   dmmessenger.customnickname: false  # Set a display nickname with /customnickname.
   dmmessenger.murestart: false  # Schedule or cancel a server restart with /murestart.

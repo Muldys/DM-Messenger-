@@ -151,6 +151,14 @@ public final class V4Codecs {
             (buffer, value) -> buffer.writeList(value.tabs(), TAB_ENTRY),
             buffer -> new Messages.TabsSync(buffer.readList(TAB_ENTRY)));
 
+    public static final WireCodec<Messages.VoiceAvailability> VOICE_AVAILABILITY = WireCodec.of((buffer, value) -> {
+        buffer.writeBoolean(value.local());
+        buffer.writeBoolean(value.global());
+        buffer.writeBoolean(value.admin());
+        buffer.writeBoolean(value.groups());
+    }, buffer -> new Messages.VoiceAvailability(buffer.readBoolean(), buffer.readBoolean(),
+            buffer.readBoolean(), buffer.readBoolean()));
+
     public static final WireCodec<Messages.VoiceData> VOICE_DATA = WireCodec.of((buffer, value) -> {
         buffer.writeVarLong(value.voiceId());
         buffer.writeVarInt(value.durationMs());
