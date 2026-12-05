@@ -61,6 +61,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     private final LuckPerms luckPerms;
     private final RequestGuard guard;
     private final ChatService<Component> chat;
+    private final PaperPlaceholders placeholders;
     final PrivateMessageService privateMessages;
     final PaperMessenger messengerActions;
     final PaperVoice voice;
@@ -79,6 +80,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
 
     PaperRuntime(JavaPlugin plugin) {
         this.plugin = plugin;
+        placeholders = PaperPlaceholders.create(plugin);
         directory = plugin.getDataFolder().toPath().toAbsolutePath().normalize();
         luckPerms = LuckPermsProvider.get();
         loader = new ConfigLoader(directory);
@@ -122,6 +124,10 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     public ModerationRepository moderation() { return database; }
     public RequestGuard guard() { return guard; }
     public ChatService<Component> chat() { return chat; }
+    Set<String> readableTypes(Player player) {
+        return dmmessenger.chat.ChannelAccess.readableTypes(config(), snapshot(player),
+                player != null && hasClient(player.getUniqueId()), node -> allowed(player, node));
+    }
     public boolean active() { return !closed; }
     public boolean globalDefault(UUID id) { return globalDefaults.contains(id); }
     public void globalDefault(UUID id, boolean enabled) {
@@ -274,7 +280,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 player == null ? "" : player.getWorld().getKey().asString(), id, "", body, true, true, true, true);
         Component channel = group == null ? null : PaperText.render(TextFormatter.parseDecoratedName(group.name()))
                 .colorIfAbsent(TextColor.color(group.chatColor()));
-        return PaperText.format(template, context, channel, display);
+        return PaperText.format(placeholders.expand(player, template), context, channel, display);
     }
 
     CompletableFuture<MessengerRepository.KnownPlayer> identity(UUID id) {
@@ -451,6 +457,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 case SELF_MESSAGE, SELF_IGNORE -> "[DM] Нельзя выбрать самого себя.";
                 case NO_REPLY -> "[DM] Некому ответить.";
                 case THROTTLED -> "[DM] Слишком много запросов. Повторите позже.";
+                case REPEATED_TEXT -> config().message("chat.repeat");
                 case TOGGLE_ENABLED -> "[DM] Личные сообщения включены.";
                 case TOGGLE_DISABLED -> "[DM] Личные сообщения выключены.";
                 case IGNORE_ADDED -> "[DM] Игрок добавлен в игнор: " + target;

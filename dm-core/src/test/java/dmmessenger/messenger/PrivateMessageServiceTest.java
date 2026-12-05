@@ -60,7 +60,7 @@ class PrivateMessageServiceTest {
         assertTrue(f.saved.isEmpty());
 
         f.bypasses.add("dmmessenger.private.bypass.ignore");
-        f.send("hello");
+        f.send("hello again");
         assertEquals(1, f.deliveries.size());
     }
 
@@ -226,6 +226,27 @@ class PrivateMessageServiceTest {
         assertEquals(List.of(Notice.THROTTLED), f.notices);
     }
 
+    @Test void reservesRepeatTextBeforeOfflineLookupAndSharesItWithGuiAndReplies() {
+        Fixture f = new Fixture();
+        f.players.remove(RECEIVER);
+        f.known = new KnownPlayer(RECEIVER, "Steve");
+        var lookup = new CompletableFuture<KnownPlayer>();
+        f.nextNameLookup = lookup;
+        assertEquals(1, f.service.send(SENDER, "Steve", "hello :smile:"));
+        assertEquals(0, f.service.send(SENDER, "Steve", "hello :smile:"));
+        assertEquals(0, f.send(" &aHELLO\u00A0\u263A "));
+        assertEquals(1, f.nameLookups);
+        assertEquals(List.of(Notice.REPEATED_TEXT), f.notices);
+        assertTrue(f.saved.isEmpty());
+
+        lookup.complete(f.known);
+        assertEquals(1, f.deliveries.size());
+        f.players.put(SENDER, new Session(SENDER, "Alex", 3));
+        assertEquals(0, f.service.reply(SENDER, "hello :smile:"));
+        assertEquals(1, f.service.reply(SENDER, "different text"));
+        assertEquals(2, f.deliveries.size());
+    }
+
     private record Delivery(Session receiver, SavedMessage message) { }
 
     @Test void forbiddenFormattingIsRejectedForGuiCommandsAndRepliesWithoutSaving() {
@@ -285,11 +306,13 @@ class PrivateMessageServiceTest {
                 fake(MessengerRepository.class, this::messages), fake(ModerationRepository.class, this::moderation),
                 guard, this);
         int lookups;
+        int nameLookups;
         int muteNotices;
         boolean ignored;
         boolean voiceAllowed = true;
         ActiveMute mute;
         KnownPlayer known;
+        CompletableFuture<KnownPlayer> nextNameLookup;
         CompletableFuture<Boolean> nextLookup;
         CompletableFuture<SavedMessage> nextSave;
         CompletableFuture<Void> nextSetting;
@@ -304,7 +327,17 @@ class PrivateMessageServiceTest {
 
         private Object messages(String method, Object[] args) {
             return switch (method) {
-                case "findKnownPlayer" -> CompletableFuture.completedFuture(known);
+                case "findKnownPlayer" -> {
+                    if (args[0] instanceof String) {
+                        nameLookups++;
+                        if (nextNameLookup != null) {
+                            var future = nextNameLookup;
+                            nextNameLookup = null;
+                            yield future;
+                        }
+                    }
+                    yield CompletableFuture.completedFuture(known);
+                }
                 case "saveMessage" -> {
                     assertEquals(false, args[args.length - 1]);
                     SavedMessage message = new SavedMessage(saved.size() + 1L, (UUID) args[0], (String) args[1],

@@ -140,7 +140,7 @@ public final class ServerRuntime implements AutoCloseable {
     public ChatRouter chat() { return chat; }
     public boolean hasClient(UUID player) { return clientSessions.containsKey(player); }
     public void registerClient(UUID player, int capabilities) { clientSessions.put(player, capabilities); }
-    public void unregisterClient(UUID player) { clientSessions.remove(player); }
+    public void unregisterClient(UUID player) { clientSessions.remove(player); globalDefaultPlayers.remove(player); }
 
     public boolean acceptHandshake(UUID player) { return !closed.get() && requestGuard.allow(player, HELLO); }
 
@@ -758,6 +758,7 @@ public final class ServerRuntime implements AutoCloseable {
                 case IGNORE_REMOVED -> "§6[DM] §fИгрок §e" + targetName + " §fудалён из чёрного списка.";
                 case IGNORE_FAILED -> "§cОшибка обновления чёрного списка.";
                 case THROTTLED -> throw new IllegalStateException("Throttle notice already handled");
+                case REPEATED_TEXT -> config.get().message("chat.repeat");
             };
             player.sendMessage(Text.literal(message), false);
         }
@@ -807,7 +808,7 @@ public final class ServerRuntime implements AutoCloseable {
             case "LOAD_HISTORY" -> {
                 if (MessengerStore.isChannelDialog(target)) {
                     sendChannelHistory(player, target, payload.beforeId());
-                    messenger.markChannelRead(player.getUuid(), target);
+                    messenger.markChannelRead(player.getUuid(), target, historyTypes(player, target));
                 } else {
                     UUID peerUuid = parseUuidSafe(target);
                     if (peerUuid == null) return;
@@ -818,7 +819,7 @@ public final class ServerRuntime implements AutoCloseable {
             }
             case "MARK_READ" -> {
                 if (MessengerStore.isChannelDialog(target)) {
-                    messenger.markChannelRead(player.getUuid(), target);
+                    messenger.markChannelRead(player.getUuid(), target, historyTypes(player, target));
                 } else {
                     UUID peerUuid = parseUuidSafe(target);
                     if (peerUuid != null) markDialogReadAndNotify(player, peerUuid);
@@ -844,7 +845,7 @@ public final class ServerRuntime implements AutoCloseable {
             case "OPEN_BY_NAME" -> openMessenger(player.getCommandSource(), text);
             case "DELETE_MSG_ME" -> {
                 if (target.isEmpty() || payload.beforeId() <= 0) return;
-                messenger.hideMessageForMe(player.getUuid(), target, payload.beforeId());
+                messenger.hideMessageForMe(player.getUuid(), target, payload.beforeId(), historyTypes(player, target));
             }
             case "DELETE_MSG_ALL" -> {
                 if (MessengerStore.isChannelDialog(target) || payload.beforeId() <= 0) return;
@@ -863,11 +864,11 @@ public final class ServerRuntime implements AutoCloseable {
             }
             case "CLEAR_HISTORY" -> {
                 if (target.isEmpty()) return;
-                messenger.clearOrDeleteDialog(player.getUuid(), target, false);
+                messenger.clearOrDeleteDialog(player.getUuid(), target, false, historyTypes(player, target));
             }
             case "DELETE_DIALOG" -> {
                 if (target.isEmpty()) return;
-                messenger.clearOrDeleteDialog(player.getUuid(), target, true);
+                messenger.clearOrDeleteDialog(player.getUuid(), target, true, historyTypes(player, target));
             }
             default -> { }
         }
@@ -876,9 +877,11 @@ public final class ServerRuntime implements AutoCloseable {
     private void onChannelMessage(
             String dialogId, String subType, UUID senderUuid, String senderName, String body, List<UUID> recipients) {
         if (closed.get()) return;
+        if (!MessengerStore.isChannelDialog(dialogId)) dialogId = "general";
+        final String savedDialogId = dialogId;
         String cType = "general".equals(dialogId) ? "general" : ("admin".equals(dialogId) ? "admin" : "group");
         String cKey = dialogId.startsWith("group:") ? dialogId.substring("group:".length()) : dialogId;
-        List<UUID> localViewers = "local".equals(subType) ? recipients : null;
+        List<UUID> localViewers = recipients;
         messenger.saveChannelMessage(cType, cKey, subType, senderUuid, senderName, body, localViewers)
                 .whenComplete((saved, err) -> server.execute(() -> {
                     if (closed.get() || err != null || saved == null) return;
@@ -890,9 +893,10 @@ public final class ServerRuntime implements AutoCloseable {
                                 || !ServerPlayNetworking.canSend(target, MessengerEventPayload.ID)) {
                             continue;
                         }
+                        if (!"group".equals(subType) && !readableChannelTypes(target).contains(subType)) continue;
                         boolean outgoing = rUuid.equals(senderUuid);
                         ServerPlayNetworking.send(target, new MessengerEventPayload(
-                                dialogId, dialogTitle(dialogId), "", true,
+                            savedDialogId, dialogTitle(savedDialogId), "", true,
                                 new MessengerHistoryPayload.MessageEntry(
                                         saved.id(), outgoing, formattedBody, 0L, 0, saved.createdAt(), outgoing)));
                     }
@@ -928,9 +932,11 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void sendAuthorizedChannelHistory(ServerPlayerEntity player, String dialogId, long beforeId) {
         int pageSize = 30;
-        messenger.loadChannelHistory(player.getUuid(), dialogId, beforeId, pageSize + 1)
+        java.util.Set<String> types = historyTypes(player, dialogId);
+        messenger.loadChannelHistory(player.getUuid(), dialogId, beforeId, pageSize + 1, types)
                 .whenComplete((list, err) -> server.execute(() -> {
                     if (closed.get() || player.isDisconnected() || err != null || list == null) return;
+                    if (types != null && !readableChannelTypes(player).containsAll(types)) return;
                     boolean hasMore = list.size() > pageSize;
                     List<MessengerStore.ChannelMessage> page = hasMore ? list.subList(1, list.size()) : list;
                     List<MessengerHistoryPayload.MessageEntry> entries = page.stream()
@@ -939,6 +945,15 @@ public final class ServerRuntime implements AutoCloseable {
                     ServerPlayNetworking.send(player, new MessengerHistoryPayload(
                             dialogId, dialogTitle(dialogId), "", true, hasMore, entries));
                 }));
+    }
+
+    private java.util.Set<String> readableChannelTypes(ServerPlayerEntity player) {
+        return dmmessenger.chat.ChannelAccess.readableTypes(config.get(), voiceSnapshot(player),
+                hasClient(player.getUuid()), node -> permissions.allowed(player, node));
+    }
+
+    private java.util.Set<String> historyTypes(ServerPlayerEntity player, String dialogId) {
+        return dialogId.startsWith("group:") ? null : readableChannelTypes(player);
     }
 
     static MessengerHistoryPayload.MessageEntry channelEntry(MessengerStore.ChannelMessage message, UUID viewer) {
@@ -955,19 +970,32 @@ public final class ServerRuntime implements AutoCloseable {
         String q = query == null ? "" : query.trim();
         var dialogsFuture = messenger.loadDialogs(player.getUuid(), 50);
         var myGroupsFuture = groups.listPlayerGroups(player.getUuid());
-        var generalFuture = messenger.loadChannelDialogSummary(player.getUuid(), "general");
+        java.util.Set<String> readable = readableChannelTypes(player);
+        var generalFuture = messenger.loadChannelDialogSummary(player.getUuid(), "general", readable);
         var adminDef = config.get().channels().get("admin");
         boolean canAdmin = adminDef != null && permissions.allowed(player, adminDef.readPermission());
         var adminFuture = canAdmin
-                ? messenger.loadChannelDialogSummary(player.getUuid(), "admin")
+                ? messenger.loadChannelDialogSummary(player.getUuid(), "admin", readable)
                 : CompletableFuture.completedFuture((MessengerStore.ChannelDialogSummary) null);
         var searchFuture = q.isEmpty()
                 ? CompletableFuture.completedFuture(List.<MessengerStore.KnownPlayer>of())
                 : messenger.searchKnownPlayers(q, player.getUuid(), 20);
-
-        CompletableFuture.allOf(dialogsFuture, myGroupsFuture, generalFuture, adminFuture, searchFuture)
+        var groupSummaries = myGroupsFuture.thenCompose(list -> {
+            java.util.Map<String, CompletableFuture<MessengerStore.ChannelDialogSummary>> futures = new java.util.HashMap<>();
+            for (var group : list) {
+                String key = "group:" + group.id();
+                futures.put(key, messenger.loadChannelDialogSummary(player.getUuid(), key));
+            }
+            return CompletableFuture.allOf(futures.values().toArray(CompletableFuture[]::new)).thenApply(unused -> {
+                java.util.Map<String, MessengerStore.ChannelDialogSummary> result = new java.util.HashMap<>();
+                futures.forEach((key, future) -> result.put(key, future.join()));
+                return result;
+            });
+        });
+        CompletableFuture.allOf(dialogsFuture, myGroupsFuture, generalFuture, adminFuture, searchFuture, groupSummaries)
                 .whenComplete((v, err) -> server.execute(() -> {
             if (closed.get() || player.isDisconnected() || err != null) return;
+            if (!readableChannelTypes(player).containsAll(readable)) return;
             List<MessengerDialogsPayload.DialogEntry> dialogEntries = new ArrayList<>();
             var gen = generalFuture.join();
             if (gen != null) {
@@ -985,7 +1013,7 @@ public final class ServerRuntime implements AutoCloseable {
             }
             for (var g : myGroupsFuture.join()) {
                 String gId = "group:" + g.id();
-                var gs = messenger.loadChannelDialogSummary(player.getUuid(), gId).join();
+                var gs = groupSummaries.join().get(gId);
                 if (gs != null && !gs.hidden()) {
                     dialogEntries.add(new MessengerDialogsPayload.DialogEntry(
                             gId, g.name(), "", true,
@@ -1272,7 +1300,8 @@ public final class ServerRuntime implements AutoCloseable {
                         channelEntry(saved, recipient.uuid())));
             }
         }
-        if ("local".equals(current.subType()) && !hasListener && ServerPlayNetworking.canSend(sender, TabMessagePayload.ID)) {
+        if ("local".equals(current.subType()) && !hasListener && config.get().channels().get("local").notifyNoReceivers()
+                && ServerPlayNetworking.canSend(sender, TabMessagePayload.ID)) {
             ServerPlayNetworking.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
                     "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
         }

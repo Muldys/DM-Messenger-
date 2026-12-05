@@ -4,6 +4,8 @@
 schema_version: 1  # Configuration schema version; keep 1.
 
 messages:  # Server response and notification texts; preserve placeholders.
+  chat.unavailable: "[DM] Канал недоступен в этом мире или отключён."  # Disabled or world-restricted channel.
+  chat.repeat: "[DM] Не повторяйте одинаковые сообщения так часто."  # Repeated visible text refused by security.repeat_text.
   system.ready: "DM Messenger: фундамент запущен."  # Server-ready log text.
   command.status: "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}."  # Status command response; preserve its placeholders.
   command.reload.ok: "DM Messenger: конфигурация перезагружена."  # Successful reload response.

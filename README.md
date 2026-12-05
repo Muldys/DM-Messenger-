@@ -1,6 +1,6 @@
 # DM Messenger
 
-Система чатов для Minecraft **1.21.1**, Java 21: мод Fabric и серверный плагин Paper (альфа 3.6.3). Каналы, личные сообщения, группы и встроенный мессенджер с голосовыми сообщениями.
+Система чатов для Minecraft **1.21.1**, Java 21: мод Fabric и серверный плагин Paper. Версия **3.7.1** добавляет пользовательские каналы и миры, фильтр повторов, опциональный PlaceholderAPI на Paper и историю по получателям. [Настройка, матрица функций и проверки серверного чата](SERVER_CHAT.md).
 
 План развития плагина Paper, поддержки Forge, эмоджи, перемотки и живого голоса: [ROADMAP.md](ROADMAP.md).
 
@@ -45,7 +45,7 @@
 
 ## Установка
 
-1. Для Fabric положите `DM-Messenger-3.6.3-fabric.jar`, `fabric-api` и `LuckPerms` в папку `mods` на сервере. Для Paper используйте отдельную [инструкцию](PAPER.md).
+1. Для Fabric положите `DM-Messenger-3.7.1-fabric.jar`, `fabric-api` и `LuckPerms` в папку `mods` на сервере. Для Paper используйте отдельную [инструкцию](PAPER.md).
 2. Запустите сервер — в `config/dmmessenger/` создадутся конфиги (`config.yml`, `channels.yml`, `tabs.yml`, `messages.yml`, `reports.yml`, `permissions.yml`, `messenger.yml`), а база данных сохранится в SQLite (`config/dmmessenger/data/dmmessenger.db`).
 3. Для перезагрузки конфигов без рестарта используйте `/dmmessenger reload` или `/dmmes reload` (право `dmmessenger.reload`).
 
@@ -107,7 +107,7 @@ Fabric проверяет частоту и объём входящих паке
 ./gradlew build
 ```
 
-Fabric JAR появится в `build/libs/DM-Messenger-3.6.3-fabric.jar`, Paper JAR — в `dm-server-paper/build/libs/DM-Messenger-3.6.3-paper.jar`. Вариант `-thin.jar` не предназначен для установки. Для запуска тестов:
+Fabric JAR появится в `build/libs/DM-Messenger-3.7.1-fabric.jar`, Paper JAR — в `dm-server-paper/build/libs/DM-Messenger-3.7.1-paper.jar`. Вариант `-thin.jar` не предназначен для установки. Для запуска тестов:
 
 ```bash
 ./gradlew test

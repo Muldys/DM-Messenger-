@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
@@ -19,7 +20,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 public final class SqliteStore implements dmmessenger.moderation.ModerationRepository {
-    private static final int SCHEMA_VERSION = 9;
     private static final String[] MIGRATIONS = {
             "/db/migrations/V001__initial.sql",
             "/db/migrations/V002__groups.sql",
@@ -29,7 +29,8 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             "/db/migrations/V006__channel_voice.sql",
             "/db/migrations/V007__group_appearance.sql",
             "/db/migrations/V008__group_moderators.sql",
-            "/db/migrations/V009__report_participants.sql"
+            "/db/migrations/V009__report_participants.sql",
+            "/db/migrations/V010__channel_audience.sql"
     };
     private static final String REPORT_COLUMNS =
             "id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z, "
@@ -112,15 +113,16 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             statement.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, checksum TEXT NOT NULL)");
             try (ResultSet result = statement.executeQuery("SELECT COALESCE(MAX(version),0) FROM schema_migrations")) {
                 if (!result.next()) throw new SQLException("Не удалось проверить версию схемы");
-                if (result.getInt(1) > SCHEMA_VERSION) throw new SQLException("БД создана более новой версией DM Messenger");
+                if (result.getInt(1) > MIGRATIONS.length) throw new SQLException("БД создана более новой версией DM Messenger");
             }
         }
         for (int i = 0; i < MIGRATIONS.length; i++) {
             int version = i + 1;
+            String label = String.format(Locale.ROOT, "V%03d", version);
             String resource = MIGRATIONS[i];
             String sql;
             try (InputStream in = SqliteStore.class.getResourceAsStream(resource)) {
-                if (in == null) throw new SQLException("Отсутствует SQL-миграция V00" + version);
+                if (in == null) throw new SQLException("Отсутствует SQL-миграция " + label);
                 sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
             String checksum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(sql.getBytes(StandardCharsets.UTF_8)));
@@ -130,7 +132,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                 try (ResultSet result = query.executeQuery()) {
                     if (result.next()) {
                         if (!checksum.equals(result.getString(1))) {
-                            throw new SQLException("Изменён checksum применённой миграции V00" + version);
+                            throw new SQLException("Изменён checksum применённой миграции " + label);
                         }
                         alreadyApplied = true;
                     }
@@ -139,7 +141,8 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             if (alreadyApplied) continue;
 
             // SQLite online backup includes committed pages still present in the WAL.
-            Path backup = file.resolveSibling(file.getFileName() + ".before-v00" + version + "-" + Instant.now().toEpochMilli() + ".bak");
+            Path backup = file.resolveSibling(file.getFileName() + ".before-" + label.toLowerCase(Locale.ROOT)
+                    + "-" + Instant.now().toEpochMilli() + ".bak");
             try (var statement = connection.createStatement()) {
                 statement.execute("VACUUM INTO '" + backup.toString().replace("'", "''") + "'");
             }
