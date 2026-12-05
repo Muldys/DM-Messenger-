@@ -9,7 +9,9 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class V4CodecsTest {
     @Test
@@ -21,6 +23,22 @@ class V4CodecsTest {
         assertEquals(Optional.of(welcome), ProtocolVersion.negotiate(hello));
         assertEquals(Optional.empty(), ProtocolVersion.negotiate(new Messages.Hello(3, 0)));
         assertEquals(Optional.empty(), ProtocolVersion.negotiate(new Messages.Hello(4, -1)));
+    }
+
+    @Test
+    void fabricVoiceAvailabilityIsOptionalAndKeepsChannelOrder() {
+        int voice = ProtocolVersion.CAP_VOICE_AVAILABILITY;
+        var oldWelcome = new Messages.Welcome(4, 0);
+        var newWelcome = new Messages.Welcome(4, voice);
+        assertEquals(oldWelcome, ProtocolVersion.negotiate(new Messages.Hello(4, 0)).orElseThrow());
+        assertEquals(newWelcome, ProtocolVersion.negotiate(new Messages.Hello(4, voice | 128)).orElseThrow());
+        assertTrue(ProtocolVersion.accepts(oldWelcome));
+        assertTrue(ProtocolVersion.accepts(newWelcome));
+        assertFalse(ProtocolVersion.accepts(new Messages.Welcome(4, voice | 128)));
+        assertFalse(ProtocolVersion.accepts(new Messages.Welcome(3, 0)));
+        assertWire(V4Codecs.VOICE_AVAILABILITY, new Messages.VoiceAvailability(true, false, true, false), "01 00 01 00");
+        assertWire(V4Codecs.VOICE_AVAILABILITY, new Messages.VoiceAvailability(false, true, false, true), "00 01 00 01");
+        assertThrows(WireDecodeException.class, () -> V4Codecs.VOICE_AVAILABILITY.decode(buffer("01 00 01")));
     }
 
     @Test

@@ -67,5 +67,7 @@ defaults:  # Значения при UNDEFINED в LuckPerms; явно задан
 
   # --- Администрирование мода (/dmmessenger status | reload) ---
   dmmessenger.reload: false  # Доступ к /dmmessenger status, reload и config-language.
+  dmmessenger.voicemessages.general.toggle: false  # Команда /genvoicemes on|off: голосовые локального и глобального чата вместе.
+  dmmessenger.voicemessages.admin.toggle: false  # Команда /adminvoicemes on|off: голосовые чата модерации.
   dmmessenger.customnickname: false  # Установка отображаемого ника через /customnickname.
   dmmessenger.murestart: false  # Планирование и отмена перезапуска сервера через /murestart.

@@ -14,11 +14,13 @@ import dmmessenger.network.OpenMessengerPayload;
 import dmmessenger.network.TabChatSendPayload;
 import dmmessenger.network.TabMessagePayload;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.network.VoiceAvailabilityPayload;
 import dmmessenger.network.VoiceDataPayload;
 import dmmessenger.network.VoiceRequestPayload;
 import dmmessenger.network.VoiceSendPayload;
 import dmmessenger.network.WelcomePayload;
 import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.ProtocolVersion;
 import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.protocol.WireDecodeException;
@@ -54,7 +56,8 @@ public final class ClientTransport {
         ClientPlayNetworking.registerGlobalReceiver(WelcomePayload.ID, (payload, context) -> {
             Session current = sessionFor(context);
             if (current == null || current.transport != Transport.FABRIC || current.ready) return;
-            if (payload.protocol() == HelloPayload.PROTOCOL && payload.capabilities() == HelloPayload.SUPPORTED_CAPABILITIES) {
+            if (ProtocolVersion.accepts(payload.toProtocol())) {
+                current.capabilities = payload.capabilities();
                 current.ready = true;
                 DMMessenger.LOGGER.info("DM Messenger: Fabric protocol {} ready", payload.protocol());
             }
@@ -68,6 +71,7 @@ public final class ClientTransport {
         registerFabric(MessengerDialogsPayload.ID, onPayload);
         registerFabric(MessengerHistoryPayload.ID, onPayload);
         registerFabric(MessengerEventPayload.ID, onPayload);
+        registerFabric(VoiceAvailabilityPayload.ID, onPayload);
         registerFabric(VoiceDataPayload.ID, onPayload);
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
@@ -98,6 +102,11 @@ public final class ClientTransport {
         return ClientPlayNetworking.canSend(current.transport == Transport.PAPER ? PaperFramePayload.ID : type);
     }
 
+    public static boolean supportsVoiceAvailability() {
+        Session current = session;
+        return current != null && current.ready && current.supportsVoiceAvailability();
+    }
+
     public static void send(CustomPayload payload) {
         if (!canSend(payload.getId())) return;
         Session current = session;
@@ -121,6 +130,7 @@ public final class ClientTransport {
         if ((current.transport == Transport.PAPER && paper) || (current.transport == Transport.FABRIC && fabric)) return;
         current.transport = null;
         current.reader.close();
+        current.capabilities = 0;
         if (current.ready) {
             current.ready = false;
             resetState.run();
@@ -160,6 +170,7 @@ public final class ClientTransport {
         return switch (message.value()) {
             case Messages.Welcome value -> {
                 if (V5Protocol.accepts(value)) {
+                    current.capabilities = value.capabilities();
                     current.ready = true;
                     DMMessenger.LOGGER.info("DM Messenger: Paper protocol {} ready", value.protocol());
                 }
@@ -174,6 +185,7 @@ public final class ClientTransport {
             case Messages.MessengerDialogs value -> MessengerDialogsPayload.fromProtocol(value);
             case Messages.MessengerHistory value -> MessengerHistoryPayload.fromProtocol(value);
             case Messages.MessengerEvent value -> MessengerEventPayload.fromProtocol(value);
+            case Messages.VoiceAvailability value -> current.supportsVoiceAvailability() ? new VoiceAvailabilityPayload(value) : null;
             case Messages.VoiceData value -> VoiceDataPayload.fromProtocol(value);
             default -> null;
         };
@@ -195,11 +207,17 @@ public final class ClientTransport {
         private final V5Frames.Reader reader = new V5Frames.Reader(SERVER_TO_CLIENT, new V5Frames.Quota(V5Protocol.MAX_BODY_BYTES));
         private final V5Frames.Sender framer = new V5Frames.Sender(CLIENT_TO_SERVER);
         private Transport transport;
+        private int capabilities;
         private boolean ready;
 
         private Session(ClientPlayNetworkHandler handler, PacketSender sender) {
             this.handler = handler;
             this.sender = sender;
+        }
+
+        private boolean supportsVoiceAvailability() {
+            int flag = transport == Transport.PAPER ? V5Protocol.CAP_VOICE_AVAILABILITY : ProtocolVersion.CAP_VOICE_AVAILABILITY;
+            return (capabilities & flag) != 0;
         }
 
         private <T> void send(V5Protocol.Type<T> type, T value) {

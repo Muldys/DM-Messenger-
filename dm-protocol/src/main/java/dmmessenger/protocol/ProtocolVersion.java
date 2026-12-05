@@ -4,8 +4,8 @@ import java.util.Optional;
 
 public final class ProtocolVersion {
     public static final int CURRENT = 4;
-    // V4 carries a capability mask but defines no feature flags.
-    public static final int SUPPORTED_CAPABILITIES = 0;
+    public static final int CAP_VOICE_AVAILABILITY = 1;
+    public static final int SUPPORTED_CAPABILITIES = CAP_VOICE_AVAILABILITY;
 
     private ProtocolVersion() { }
 
@@ -14,5 +14,9 @@ public final class ProtocolVersion {
             return Optional.empty();
         }
         return Optional.of(new Messages.Welcome(CURRENT, hello.capabilities() & SUPPORTED_CAPABILITIES));
+    }
+
+    public static boolean accepts(Messages.Welcome welcome) {
+        return welcome.protocol() == CURRENT && (welcome.capabilities() & ~SUPPORTED_CAPABILITIES) == 0;
     }
 }

@@ -101,6 +101,61 @@ final class ConfigComments {
         throw new ConfigException("config.yml must contain a YAML mapping");
     }
 
+    static String withChatVoice(String source, boolean moderation, boolean enabled) throws IOException {
+        return withChatVoice(source, moderation, enabled, "en");
+    }
+
+    static String withChatVoice(String source, boolean moderation, boolean enabled, String language) throws IOException {
+        Set<String> keys = moderation ? Set.of("admin_chat") : Set.of("local_chat", "global_chat");
+        Set<String> missing = new java.util.HashSet<>(keys);
+        for (Setting setting : settings(source)) {
+            if (setting.path.size() == 2 && setting.path.getFirst().equals("voice"))
+                missing.remove(setting.path.getLast());
+        }
+        if (!missing.isEmpty()) source = addMissingDefaults(source, template("messenger.yml", language), "voice", missing);
+        Node root = yaml().compose(new StringReader(source));
+        Map<Node, Integer> references = new IdentityHashMap<>();
+        countReferences(root, references);
+        List<Setting> all = settings(source);
+        // Editing shared voice nodes could also change unrelated settings through aliases.
+        Node voice = child(root, "voice");
+        if (references.getOrDefault(voice, 0) > 1) throw new ConfigException("Voice commands cannot edit a shared voice mapping");
+        for (String key : keys) if (references.getOrDefault(child(voice, key), 0) > 1)
+            throw new ConfigException("Voice commands cannot edit a shared voice boolean");
+        int[] offsets = characterOffsets(source);
+        List<Replacement> edits = new ArrayList<>();
+        for (Setting setting : all) {
+            if (setting.path.size() != 2 || !setting.path.getFirst().equals("voice")
+                    || !keys.contains(setting.path.getLast())) continue;
+            Node value = setting.value;
+            int start = offsets[value.getStartMark().getIndex()], end = offsets[value.getEndMark().getIndex()];
+            if (!(value instanceof ScalarNode) || !source.substring(start, end).matches("(?i:true|false|yes|no|on|off)"))
+                throw new ConfigException("Voice commands require plain boolean settings");
+            edits.add(new Replacement(start, end, Boolean.toString(enabled)));
+        }
+        if (edits.size() != keys.size()) throw new ConfigException("Cannot locate voice chat settings");
+        edits.sort(java.util.Comparator.comparingInt(Replacement::start).reversed());
+        StringBuilder result = new StringBuilder(source);
+        for (Replacement edit : edits) result.replace(edit.start, edit.end, edit.text);
+        return result.toString();
+    }
+
+    private static void countReferences(Node node, Map<Node, Integer> references) {
+        if (node == null || references.merge(node, 1, Integer::sum) > 1) return;
+        if (node instanceof MappingNode mapping) for (var entry : mapping.getValue()) {
+            countReferences(entry.getKeyNode(), references);
+            countReferences(entry.getValueNode(), references);
+        }
+        else if (node instanceof SequenceNode sequence) for (Node child : sequence.getValue()) countReferences(child, references);
+    }
+
+    private static Node child(Node node, String name) {
+        if (node instanceof MappingNode mapping) for (var entry : mapping.getValue()) {
+            if (entry.getKeyNode() instanceof ScalarNode key && key.getValue().equals(name)) return entry.getValueNode();
+        }
+        return null;
+    }
+
     static String translate(String source, String file, String language) throws IOException {
         String english = template(file, "en"), russian = template(file, "ru");
         List<Span> en = comments(english), ru = comments(russian);

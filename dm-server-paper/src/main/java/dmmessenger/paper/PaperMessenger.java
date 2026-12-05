@@ -167,7 +167,7 @@ final class PaperMessenger {
             var page = more ? rows.subList(1, rows.size()) : rows;
             Player peer = Bukkit.getPlayer(peerId);
             runtime.send(player.getUniqueId(), new Messages.MessengerHistory(peerId.toString(), history.peer().name(), runtime.prefix(peer), peer != null, more,
-                    page.stream().map(row -> entry(row, player.getUniqueId())).toList()));
+                    page.stream().map(row -> privateEntry(row, row.senderUuid().equals(player.getUniqueId()))).toList()));
         }));
     }
 
@@ -180,9 +180,7 @@ final class PaperMessenger {
                 boolean more = rows.size() > size;
                 var page = more ? rows.subList(1, rows.size()) : rows;
                 runtime.send(player.getUniqueId(), new Messages.MessengerHistory(dialog, title(dialog), "", true, more,
-                        page.stream().map(row -> new Messages.MessageEntry(row.id(), row.senderUuid().equals(player.getUniqueId()),
-                                body(row.subType(), row.senderName(), row.body()), row.voiceId() == null ? -1 : row.voiceId(),
-                                row.voiceDurationMs(), row.createdAt(), true)).toList()));
+                        page.stream().map(row -> channelEntry(row, player.getUniqueId())).toList()));
             });
         }));
     }
@@ -199,8 +197,7 @@ final class PaperMessenger {
         if (!runtime.current(receiver)) return;
         Player online = Bukkit.getPlayer(peer);
         runtime.send(receiver.getUniqueId(), new Messages.MessengerEvent(peer.toString(), name, runtime.prefix(online), online != null,
-                new Messages.MessageEntry(message.id(), outgoing, message.body(), message.voiceId() == null ? -1 : message.voiceId(),
-                        message.voiceDurationMs(), message.createdAt(), message.readAt() != null)));
+                privateEntry(message, outgoing)));
     }
 
     void channelMessage(String dialog, String type, UUID sender, String name, String body, List<UUID> recipients) {
@@ -219,10 +216,20 @@ final class PaperMessenger {
         }));
     }
 
-    static Messages.MessageEntry entry(MessengerRepository.SavedMessage row, UUID viewer) {
-        return new Messages.MessageEntry(row.id(), row.senderUuid().equals(viewer), row.body(), row.voiceId() == null ? -1 : row.voiceId(),
+    static Messages.MessageEntry privateEntry(MessengerRepository.SavedMessage row, boolean outgoing) {
+        long voiceId = row.voiceId() == null ? -1L : row.voiceId();
+        String body = voiceId > 0 ? row.senderName() : row.body();
+        return new Messages.MessageEntry(row.id(), outgoing, body, voiceId,
                 row.voiceDurationMs(), row.createdAt(), row.readAt() != null);
     }
+
+    static Messages.MessageEntry channelEntry(MessengerRepository.ChannelMessage row, UUID viewer) {
+        long voiceId = row.voiceId() == null ? -1L : row.voiceId();
+        String body = voiceId > 0 ? row.senderName() : body(row.subType(), row.senderName(), row.body());
+        return new Messages.MessageEntry(row.id(), row.senderUuid().equals(viewer), body, voiceId,
+                row.voiceDurationMs(), row.createdAt(), true);
+    }
+
     static String body(String type, String name, String body) { return (type.equals("local") ? "[L] " : type.equals("global") ? "[G] " : "") + name + ": " + body; }
     static String title(String dialog) { return dialog.equals("general") ? "Общий чат" : dialog.equals("admin") ? "Модерация" : "Группа"; }
     static UUID uuid(String text) { return GroupActionService.uuid(text); }

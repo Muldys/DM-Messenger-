@@ -16,9 +16,14 @@ import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 import dmmessenger.client.ClientMessengerStore;
+import dmmessenger.client.ClientGroupsStore;
+import dmmessenger.client.ClientGroupsStore.VoiceAvailability;
+import dmmessenger.client.ClientVoiceAvailabilityStore;
 import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.format.ChatFormatter;
 import dmmessenger.network.MessengerActionPayload;
+import dmmessenger.network.GroupActionPayload;
+import dmmessenger.messenger.VoiceMessageAuthor;
 import dmmessenger.network.MessengerDialogsPayload;
 import dmmessenger.network.MessengerHistoryPayload;
 import dmmessenger.network.VoiceRequestPayload;
@@ -36,6 +41,9 @@ import java.util.UUID;
  * Horizontal two-pane Telegram-inspired SoT Messenger UI.
  */
 public final class MessengerScreen extends Screen {
+    private static final int VOICE_BUBBLE_HEIGHT = 58;
+    private String voiceDetailsPeer = "";
+    private long voiceDetailsRetryAt;
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter DATE_FMT =
@@ -203,7 +211,7 @@ public final class MessengerScreen extends Screen {
             int maxBubbleW = Math.max(120, (int) (rw * 0.66));
             int addedH;
             if (msg.voiceId() > 0) {
-                addedH = 44 + 6;
+                addedH = VOICE_BUBBLE_HEIGHT + 6;
             } else {
                 Text parsed = ChatFormatter.parseLegacy(msg.body(), true, true, true, true);
                 int lineCount = Math.max(1, this.textRenderer.wrapLines(parsed, maxBubbleW - 18).size());
@@ -279,6 +287,7 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+        refreshVoiceAvailability();
         this.voiceHits.clear();
         this.seekHits.clear();
         this.volumeHit = null;
@@ -843,9 +852,13 @@ public final class MessengerScreen extends Screen {
             ctx.drawCenteredTextWithShadow(this.textRenderer, "☺", emojiX + 10, barY + 6, t.text());
             int micX = rx + rw - 56;
             boolean micHover = mouseX >= micX && mouseX <= micX + 20 && mouseY >= barY && mouseY <= barY + 18;
-            fillBackground(ctx, micX, barY, 20, 18, micHover ? 0xFF4A252A : t.buttonIdle());
-            ChatUiRenderer.drawRoundedBorder(ctx, micX, barY, 20, 18, micHover ? 0xFFB84658 : t.divider());
-            ctx.drawText(this.textRenderer, "🎤", micX + 6, barY + 5, micHover ? 0xFFFF7A7A : t.muted(), false);
+            boolean recordingAllowed = canRecordVoice();
+            fillBackground(ctx, micX, barY, 20, 18, micHover && recordingAllowed ? 0xFF4A252A : t.buttonIdle());
+            ChatUiRenderer.drawRoundedBorder(ctx, micX, barY, 20, 18,
+                    micHover && recordingAllowed ? 0xFFB84658 : t.divider());
+            ctx.drawText(this.textRenderer, "🎤", micX + 6, barY + 5,
+                    recordingAllowed ? (micHover ? 0xFFFF7A7A : t.text()) : t.muted(), false);
+            if (micHover && !recordingAllowed) ctx.drawTooltip(this.textRenderer, Text.literal(voiceRestrictionHint()), mouseX, mouseY);
 
             int sendX = rx + rw - 32;
             boolean canSend = this.messageField != null && !this.messageField.getText().trim().isEmpty();
@@ -890,7 +903,7 @@ public final class MessengerScreen extends Screen {
             int bh;
             if (m.voiceId() > 0) {
                 bw = Math.min(rw - 24, Math.max(190, (int) (rw * 0.66)));
-                bh = 44;
+                bh = VOICE_BUBBLE_HEIGHT;
             } else {
                 bw = Math.max(textW + 16, metaW + 18);
                 bh = lines.size() * 10 + 18;
@@ -951,8 +964,14 @@ public final class MessengerScreen extends Screen {
 
                 long vId = b.entry().voiceId();
                 if (vId > 0) {
+                    String selfName = this.client != null && this.client.player != null
+                            ? this.client.player.getGameProfile().getName() : "";
+                    String author = VoiceMessageAuthor.resolve(b.entry().body(), out, peerUuid, store.activePeerName(), selfName);
+                    if (author.isEmpty()) author = tr("Неизвестный автор", "Unknown sender");
+                    ctx.drawText(this.textRenderer, clipText(Text.literal(author), b.w() - 16),
+                            bx + 8, curY + 6, t.accent(), t.shadowText());
                     int btnX = bx + 8;
-                    int btnY = curY + 7;
+                    int btnY = curY + 21;
                     boolean btnHover = mouseX >= btnX && mouseX <= btnX + 20 && mouseY >= btnY && mouseY <= btnY + 18;
                     boolean activePlay = audio.isPlaying(vId) && !audio.isPaused(vId);
                     boolean pending = audio.isPending(vId);
@@ -965,11 +984,11 @@ public final class MessengerScreen extends Screen {
                     int barX = btnX + 26;
                     int barW = b.w() - 42;
                     prepareVisibleWaveform(vId);
-                    renderWaveform(ctx, t, vId, barX, curY + 6, barW, 20, mouseX, mouseY);
-                    this.seekHits.add(new VoiceSeekHit(vId, b.entry().voiceDurationMs(), barX, curY + 6,
+                    renderWaveform(ctx, t, vId, barX, curY + 20, barW, 20, mouseX, mouseY);
+                    this.seekHits.add(new VoiceSeekHit(vId, b.entry().voiceDurationMs(), barX, curY + 20,
                             barW, 20, chatTop, chatBottom));
                     ctx.drawText(this.textRenderer, voiceTime(vId, b.entry().voiceDurationMs()),
-                            barX, curY + 33, t.muted(), false);
+                            barX, curY + 47, t.muted(), false);
                 } else {
                     int ly = curY + 6;
                     for (OrderedText line : b.lines()) {
@@ -1190,7 +1209,7 @@ public final class MessengerScreen extends Screen {
                 playClick();
                 return true;
             }
-            if (this.showAudioSettings) {
+            if (this.showAudioSettings && mouseX > px + lw) {
                 if (mouseY < py + 44 || mouseY >= py + ph - 10) return true;
                 if (this.transparencyHit != null && this.transparencyHit.contains(mouseX, mouseY)) {
                     this.draggingBackgroundTransparency = true;
@@ -1249,6 +1268,7 @@ public final class MessengerScreen extends Screen {
                     if (mouseX >= voiceX && mouseX < voiceX + toggleWidth) {
                         playClick();
                         this.generalVoiceGlobal = !this.generalVoiceGlobal;
+                        onVoiceAvailabilityChanged();
                         return true;
                     }
                 }
@@ -1303,7 +1323,7 @@ public final class MessengerScreen extends Screen {
                     if (mouseX >= sendX && mouseX <= sendX + 24 && mouseY >= barY && mouseY <= barY + 18) {
                         playClick();
                         String peer = ClientMessengerStore.get().activePeerUuid();
-                        if (!peer.isEmpty() && ClientTransport.canSend(VoiceSendPayload.ID)) {
+                        if (!peer.isEmpty() && canRecordVoice()) {
                             ClientTransport.send(new VoiceSendPayload(
                                     "general".equals(peer) ? (generalVoiceGlobal ? "general:global" : "general:local") : peer,
                                     audio.previewDurationMs(), audio.previewEncoded()));
@@ -1328,6 +1348,8 @@ public final class MessengerScreen extends Screen {
                     }
                     int micX = rx + rw - 56;
                     if (mouseX >= micX && mouseX <= micX + 20 && mouseY >= barY && mouseY <= barY + 18) {
+                        refreshVoiceAvailability();
+                        if (!canRecordVoice()) return true;
                         playClick();
                         if (!audio.startRecording(60) && this.client != null && this.client.player != null) {
                             this.client.player.sendMessage(Text.literal(audio.lastError()), true);
@@ -1493,17 +1515,76 @@ public final class MessengerScreen extends Screen {
     }
 
     private void openPeer(String uuid, String name) {
+        boolean changedPeer = !uuid.equals(ClientMessengerStore.get().activePeerUuid());
         playClick();
         this.emojiPickerOpen = false;
         this.draggingSeek = null;
         this.showAudioSettings = false;
+        this.draggingBackgroundTransparency = false;
+        this.draggingVolume = false;
+        this.textColorPicker.close();
         this.loadingOlder = false;
         this.lastLoadedBeforeId = -1L;
         ClientMessengerStore.get().selectPeer(uuid, name);
+        if (changedPeer) {
+            VoiceAudioEngine.get().cancelRecording();
+            this.voiceDetailsPeer = "";
+        }
+        refreshVoiceAvailability();
         sendAction("LOAD_HISTORY", uuid, 0L, "");
         if (this.messageField != null) {
             this.setFocused(this.messageField);
         }
+    }
+
+    private void refreshVoiceAvailability() {
+        String peer = ClientMessengerStore.get().activePeerUuid();
+        boolean changed = !peer.equals(this.voiceDetailsPeer);
+        long now = System.nanoTime();
+        if (peer.startsWith("group:") && ClientTransport.canSend(GroupActionPayload.ID)
+                && (changed || (ClientGroupsStore.get().voiceAvailability(peer) == VoiceAvailability.UNKNOWN
+                        && now >= this.voiceDetailsRetryAt))) {
+            try {
+                long id = Long.parseLong(peer.substring(6));
+                if (id > 0) {
+                    ClientGroupsStore.get().expectVoiceDetails(id);
+                    ClientTransport.send(new GroupActionPayload("GET_DETAILS", id, "", ""));
+                    this.voiceDetailsRetryAt = now + 5_000_000_000L;
+                }
+            } catch (NumberFormatException ignored) { }
+        }
+        this.voiceDetailsPeer = peer;
+        onVoiceAvailabilityChanged();
+    }
+
+    public void onVoiceAvailabilityChanged() {
+        if (!canRecordVoice()) {
+            VoiceAudioEngine audio = VoiceAudioEngine.get();
+            if (audio.isRecording() || audio.isEncoding() || audio.hasPreview()) audio.cancelRecording();
+        }
+    }
+
+    private boolean canRecordVoice() {
+        String peer = ClientMessengerStore.get().activePeerUuid();
+        return !peer.isEmpty() && ClientTransport.canSend(VoiceSendPayload.ID)
+                && voiceAvailability(peer) == VoiceAvailability.ALLOWED;
+    }
+
+    private VoiceAvailability voiceAvailability(String peer) {
+        VoiceAvailability channel = ClientVoiceAvailabilityStore.get().channelAvailability(peer, generalVoiceGlobal,
+                ClientTransport.supportsVoiceAvailability());
+        return channel == VoiceAvailability.ALLOWED ? ClientGroupsStore.get().voiceAvailability(peer) : channel;
+    }
+
+    private String voiceRestrictionHint() {
+        String peer = ClientMessengerStore.get().activePeerUuid();
+        return switch (voiceAvailability(peer)) {
+            case DISABLED -> peer.startsWith("group:")
+                    ? tr("Голосовые сообщения в этой группе отключены", "Voice messages are disabled in this group")
+                    : tr("Голосовые сообщения в этом канале отключены", "Voice messages are disabled in this channel");
+            case UNKNOWN -> tr("Проверяем доступность голосовых…", "Checking voice message availability…");
+            case ALLOWED -> tr("Голосовые сообщения недоступны", "Voice messages are unavailable");
+        };
     }
 
     private static int generalToggleWidth(int rightWidth) {

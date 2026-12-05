@@ -62,7 +62,7 @@ public final class ModText {
 
     /** Translate only structured mod labels, keeping player text and click styles intact. */
     public static Text localizeChatMessage(Text message) {
-        return localizeChatMessage(message, isEnglish());
+        return ChatLinks.linkify(localizeChatMessage(message, isEnglish()));
     }
 
     static Text localizeChatMessage(Text message, boolean english) {

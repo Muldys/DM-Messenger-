@@ -53,4 +53,10 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         if (value == null) throw new IllegalArgumentException("Неизвестный текст: " + key);
         return value;
     }
+
+    public ConfigSnapshot withChatVoice(boolean moderation, boolean allowed) {
+        return new ConfigSnapshot(database, channels, tabs, messages, permissionDefaults, reportButtons,
+                maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat,
+                messenger.withChatVoice(moderation, allowed), security);
+    }
 }

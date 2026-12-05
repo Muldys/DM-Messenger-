@@ -53,6 +53,8 @@ public final class Messages {
 
     public record TabEntry(String id, String displayName, String defaultChannel, boolean unreadCounter, int chatColor) { }
 
+    public record VoiceAvailability(boolean local, boolean global, boolean admin, boolean groups) { }
+
     public record VoiceData(long voiceId, int durationMs, byte[] audioData) { }
 
     public record VoiceRequest(long voiceId) { }

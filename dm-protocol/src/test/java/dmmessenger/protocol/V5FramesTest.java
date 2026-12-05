@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class V5FramesTest {
     @Test
     void handshakeRequiresVersionAndBothTransportCapabilities() {
-        int flags = V5Protocol.CAPABILITIES;
+        int flags = V5Protocol.REQUIRED_CAPABILITIES;
         var welcome = new Messages.Welcome(5, flags);
         assertEquals(welcome, V5Protocol.negotiate(new Messages.Hello(5, flags | 128)).orElseThrow());
         assertTrue(V5Protocol.accepts(welcome));
@@ -30,6 +30,21 @@ class V5FramesTest {
                 frames(V5Protocol.HELLO, new Messages.Hello(5, flags)).getFirst());
         assertRoundTrip(V5Protocol.HELLO, new Messages.Hello(5, flags));
         assertRoundTrip(V5Protocol.WELCOME, welcome);
+    }
+
+    @Test
+    void voiceAvailabilityRequiresMutualSupportAndKeepsOldHandshakesValid() {
+        int oldFlags = V5Protocol.REQUIRED_CAPABILITIES;
+        int newFlags = oldFlags | V5Protocol.CAP_VOICE_AVAILABILITY;
+        var oldWelcome = new Messages.Welcome(5, oldFlags);
+        var newWelcome = new Messages.Welcome(5, newFlags);
+        assertEquals(oldWelcome, V5Protocol.negotiate(new Messages.Hello(5, oldFlags)).orElseThrow());
+        assertEquals(newWelcome, V5Protocol.negotiate(new Messages.Hello(5, newFlags | 128)).orElseThrow());
+        assertTrue(V5Protocol.accepts(oldWelcome));
+        assertTrue(V5Protocol.accepts(newWelcome));
+        assertFalse(V5Protocol.accepts(new Messages.Welcome(5, V5Protocol.CAP_VOICE_AVAILABILITY)));
+        assertFalse(V5Protocol.accepts(new Messages.Welcome(5, newFlags | 128)));
+        assertRoundTrip(V5Protocol.VOICE_AVAILABILITY, new Messages.VoiceAvailability(true, false, true, false));
     }
 
     @Test

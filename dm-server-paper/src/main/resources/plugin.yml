@@ -6,6 +6,10 @@ description: DM Messenger server adapter for Paper 1.21.1 (alpha)
 authors: [ItsDisa, Muldys]
 depend: [LuckPerms]
 commands:
+  genvoicemes:
+    description: Enable or disable voice messages in general chat
+  adminvoicemes:
+    description: Enable or disable voice messages in moderation chat
   dmmessenger:
     aliases: [dm]
     description: DM Messenger administration
