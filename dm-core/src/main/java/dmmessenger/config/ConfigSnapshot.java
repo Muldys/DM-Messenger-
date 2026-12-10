@@ -8,7 +8,7 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         List<TabDefinition> tabs, Map<String, String> messages,
         Map<String, Boolean> permissionDefaults, Map<Integer, String> reportButtons,
         int maxGroupsPerPlayer, int maxGroupNameLength, String groupChatFormat,
-        MessengerOptions messenger, SecurityOptions security) {
+        MessengerOptions messenger, SecurityOptions security, String customNicknamePrefix) {
     static final String FORMAT_NO_PERMISSION = "format.no_permission";
     static final Map<String, String> CHAT_MESSAGES = Map.of(
             "chat.unavailable", "[DM] Канал недоступен в этом мире или отключён.",
@@ -28,6 +28,15 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
         reportButtons = Map.copyOf(reportButtons);
         if (messenger == null) messenger = MessengerOptions.DEFAULTS;
         if (security == null) security = SecurityOptions.DEFAULTS;
+        if (customNicknamePrefix == null) customNicknamePrefix = "";
+    }
+
+    public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
+            List<TabDefinition> tabs, Map<String, String> messages, Map<String, Boolean> permissionDefaults,
+            Map<Integer, String> reportButtons, int maxGroupsPerPlayer, int maxGroupNameLength,
+            String groupChatFormat, MessengerOptions messenger, SecurityOptions security) {
+        this(database, channels, tabs, messages, permissionDefaults, reportButtons, maxGroupsPerPlayer,
+                maxGroupNameLength, groupChatFormat, messenger, security, "");
     }
 
     public ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefinition> channels,
@@ -62,6 +71,6 @@ public record ConfigSnapshot(DatabaseOptions database, Map<String, ChannelDefini
     public ConfigSnapshot withChatVoice(boolean moderation, boolean allowed) {
         return new ConfigSnapshot(database, channels, tabs, messages, permissionDefaults, reportButtons,
                 maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat,
-                messenger.withChatVoice(moderation, allowed), security);
+                messenger.withChatVoice(moderation, allowed), security, customNicknamePrefix);
     }
 }

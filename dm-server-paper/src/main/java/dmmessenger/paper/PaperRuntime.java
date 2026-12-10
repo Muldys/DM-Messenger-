@@ -229,9 +229,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         if (!transport.sendTabMessage(player, tab, text)) player.sendMessage(text);
     }
 
-    public void notice(Player player, String text) { if (current(player)) player.sendMessage(PaperText.parse(text)); }
+    public void notice(Player player, String text) { if (current(player)) player.sendMessage(PaperText.notice(text)); }
     void notice(CommandSender source, String text) {
-        if (!(source instanceof Player player) || current(player)) source.sendMessage(PaperText.parse(text));
+        if (!(source instanceof Player player) || current(player)) source.sendMessage(PaperText.notice(text));
     }
 
     public void syncTabs(UUID id) {
@@ -274,7 +274,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     Component format(Player player, String id, String template, String body, GroupRepository.GroupDetails group, Component display) {
         String real = player == null ? "Console" : player.getName();
         String displayName = player == null ? real : FormattingPermissions.nickname(nicknames.get(player.getUniqueId()),
-                real, node -> allowed(player, node));
+                real, node -> allowed(player, node), config().customNicknamePrefix());
         var context = new ChatTemplate.Context(displayName, real,
                 player == null ? "" : player.getUniqueId().toString(), prefix(player), player == null ? "" : suffix(player),
                 player == null ? "" : player.getWorld().getKey().asString(), id, "", body, true, true, true, true);
@@ -423,8 +423,8 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         public Component format(PlayerSnapshot sender, String id, String template, String body, GroupRepository.GroupDetails group) {
             return PaperRuntime.this.format(sender == null ? null : Bukkit.getPlayer(sender.uuid()), id, template, body, group, null);
         }
-        public Component literal(String text) { return PaperText.parse(text); }
-        public Component systemMessage(String text) { return PaperText.parse(text); }
+        public Component literal(String text) { return PaperText.notice(text); }
+        public Component systemMessage(String text) { return PaperText.reportNotification(text); }
         public void deliver(UUID id, String tab, Component text) { PaperRuntime.this.deliver(Bukkit.getPlayer(id), tab, text); }
         public void notice(UUID id, String text) { PaperRuntime.this.notice(Bukkit.getPlayer(id), text); }
         public void throttled(UUID id) { notice(id, "[DM] Слишком много запросов. Повторите позже."); }

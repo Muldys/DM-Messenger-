@@ -1,6 +1,6 @@
 package dmmessenger.chat;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import dmmessenger.platform.ServerPlatform;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -21,9 +21,10 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** Fabric rendering and transport adapter for the pure chat service. */
+/** Minecraft rendering and transport adapter for the pure chat service. */
 public final class ChatRouter {
     private final MinecraftServer server;
+    private final ServerPlatform platform;
     private final Supplier<ConfigSnapshot> config;
     private final PermissionService permissions;
     private final Predicate<UUID> hasModClient;
@@ -44,13 +45,14 @@ public final class ChatRouter {
                       PermissionService permissions, Predicate<UUID> hasModClient,
                       Function<UUID, ModerationRepository.ActiveMute> activeMuteLookup,
                       Function<UUID, String> customNicknameLookup, Predicate<UUID> isGlobalDefault,
-                      GroupRepository groupStore) {
+                      GroupRepository groupStore, ServerPlatform platform) {
         this.server = server;
+        this.platform = java.util.Objects.requireNonNull(platform, "platform");
         this.config = config;
         this.permissions = permissions;
         this.hasModClient = hasModClient;
         this.customNicknameLookup = customNicknameLookup;
-        service = new ChatService<>(config, new FabricChatPlatform(), activeMuteLookup, isGlobalDefault, groupStore);
+        service = new ChatService<>(config, new MinecraftChatPlatform(), activeMuteLookup, isGlobalDefault, groupStore);
     }
     public static boolean inLocalRange(double x1, double z1, double x2, double z2, double radius) {
         return ChatService.inLocalRange(x1, z1, x2, z2, radius);
@@ -68,14 +70,14 @@ public final class ChatRouter {
     public int handleAdminCommand(ServerCommandSource source, String message) {
         ServerPlayerEntity sender = source.getPlayer();
         return service.handleAdminCommand(sender == null ? null : sender.getUuid(), message,
-                permission -> permissions.allowed(source, permission), error -> source.sendError(Text.literal(error)));
+                permission -> permissions.allowed(source, permission), error -> source.sendError(ChatFormatter.notice(error)));
     }
     public void notifyAdminSystem(String message) { service.notifyAdminSystem(message); }
     private PlayerSnapshot snapshot(ServerPlayerEntity player) {
         return new PlayerSnapshot(player.getUuid(), player.getName().getString(),
                 player.getServerWorld().getRegistryKey().getValue().toString(), player.getX(), player.getZ(), player.getId());
     }
-    private final class FabricChatPlatform implements ChatPlatform<Text> {
+    private final class MinecraftChatPlatform implements ChatPlatform<Text> {
         private ServerPlayerEntity online(UUID uuid) {
             ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
             return player == null || player.isDisconnected() ? null : player;
@@ -105,12 +107,10 @@ public final class ChatRouter {
                     : dmmessenger.groups.GroupAppearance.renderName(group.name(), group.chatColor());
             return formatChannelMessage(player, channelId, template, body, groupName);
         }
-        @Override public Text literal(String message) { return Text.literal(message); }
+        @Override public Text literal(String message) { return ChatFormatter.notice(message); }
         @Override public Text systemMessage(String message) {
-            return message.startsWith("[DM]")
-                    ? Text.literal("[DM]").setStyle(net.minecraft.text.Style.EMPTY.withColor(0xF5B942))
-                        .append(Text.literal(message.substring(5)).setStyle(net.minecraft.text.Style.EMPTY.withColor(0xECEFF4)))
-                    : Text.literal(message);
+            var notice = ChatFormatter.reportNotification(message);
+            return message.startsWith("[DM]") ? notice.styled(style -> style.withColor(0xECEFF4)) : notice;
         }
         @Override public void deliver(UUID recipient, String tab, Text message) {
             ServerPlayerEntity player = online(recipient);
@@ -118,12 +118,12 @@ public final class ChatRouter {
         }
         @Override public void notice(UUID recipient, String message) {
             ServerPlayerEntity player = online(recipient);
-            if (player != null) player.sendMessage(Text.literal(message), false);
+            if (player != null) player.sendMessage(ChatFormatter.notice(message), false);
         }
         @Override public void throttled(UUID recipient) {
             ServerPlayerEntity player = online(recipient);
-            if (player != null) player.sendMessage(Text.translatableWithFallback(
-                    "dmmessenger.security.throttled", "[DM] \u0421\u043b\u0438\u0448\u043a\u043e\u043c \u043c\u043d\u043e\u0433\u043e \u0437\u0430\u043f\u0440\u043e\u0441\u043e\u0432. \u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435 \u043f\u043e\u0437\u0436\u0435."), false);
+            if (player != null) player.sendMessage(ChatFormatter.translatableNotice(
+                    "dmmessenger.security.throttled", "Слишком много запросов. Повторите позже."), false);
         }
         @Override public void muted(UUID recipient, ModerationRepository.ActiveMute mute) {
             ServerPlayerEntity player = online(recipient);
@@ -137,7 +137,7 @@ public final class ChatRouter {
     public void sendMuteNotice(ServerPlayerEntity sender, ModerationRepository.ActiveMute mute) {
         String remaining = MuteDurationParser.formatRemaining(mute.expiresAt(), System.currentTimeMillis());
         String reasonPart = mute.reason() != null ? " §7Причина: §f" + mute.reason() : "";
-        deliver(sender, "general", Text.literal(
+        deliver(sender, "general", ChatFormatter.notice(
                 "§c[DM] Вы заглушены §7(осталось: §f" + remaining + "§7)." + reasonPart));
     }
 
@@ -193,12 +193,12 @@ public final class ChatRouter {
 
     private String displayName(ServerPlayerEntity player) {
         return dmmessenger.format.FormattingPermissions.nickname(customNicknameLookup.apply(player.getUuid()),
-                player.getName().getString(), node -> permissions.allowed(player, node));
+                player.getName().getString(), node -> permissions.allowed(player, node), config.get().customNicknamePrefix());
     }
 
     private void deliver(ServerPlayerEntity player, String tabId, Text formatted) {
-        if (hasModClient.test(player.getUuid()) && ServerPlayNetworking.canSend(player, TabMessagePayload.ID)) {
-            ServerPlayNetworking.send(player, new TabMessagePayload(tabId, formatted));
+        if (hasModClient.test(player.getUuid()) && platform.canSend(player, TabMessagePayload.ID)) {
+            platform.send(player, new TabMessagePayload(tabId, formatted));
         } else {
             player.sendMessage(formatted, false);
         }

@@ -8,9 +8,9 @@
   "icon": "assets/dm_messenger/icon.png",
   "environment": "*",
   "entrypoints": {
-    "main": ["dmmessenger.DMMessenger"],
+    "main": ["dmmessenger.platform.fabric.FabricModInitializer"],
     "server": ["dmmessenger.server.DMMessengerServer"],
-    "client": ["dmmessenger.client.DMMessengerClient"]
+    "client": ["dmmessenger.client.platform.fabric.FabricClientInitializer"]
   },
   "mixins": [
     {

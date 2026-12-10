@@ -17,31 +17,31 @@ import dmmessenger.network.TabMessagePayload;
 import dmmessenger.network.TabsSyncPayload;
 import dmmessenger.network.VoiceAvailabilityPayload;
 import dmmessenger.network.VoiceDataPayload;
-import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import dmmessenger.client.platform.ClientPlatform;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import net.minecraft.network.packet.CustomPayload;
 import org.lwjgl.glfw.GLFW;
 
-public final class DMMessengerClient implements ClientModInitializer {
+public final class DMMessengerClient {
+    private static ClientPlatform platform;
+
+    public static ClientPlatform platform() { return platform; }
     private static KeyBinding messengerKey;
 
-    @Override
-    public void onInitializeClient() {
-        ClientTransport.initialize(DMMessengerClient::receive, DMMessengerClient::reset);
-        ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> ModText.localizeChatMessage(message));
-        messengerKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+    public static void initialize(ClientPlatform hooks) {
+        platform = java.util.Objects.requireNonNull(hooks);
+        ClientTransport.initialize(hooks, DMMessengerClient::receive, DMMessengerClient::reset);
+        hooks.modifyGameMessage(ModText::localizeChatMessage);
+        messengerKey = hooks.registerKeyBinding(new KeyBinding(
                 "key.dmmessenger.messenger",
                 InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_M,
                 "category.dmmessenger"
         ));
 
-        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+        hooks.onTick(client -> {
             while (messengerKey.wasPressed()) {
                 if (client.player != null && client.currentScreen == null
                         && ClientTransport.canSend(MessengerActionPayload.ID)) {

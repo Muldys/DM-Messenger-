@@ -1,6 +1,6 @@
 package dmmessenger.server;
 
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import dmmessenger.platform.ServerPlatform;
 import net.luckperms.api.LuckPermsProvider;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtIo;
@@ -20,6 +20,7 @@ import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.config.TabDefinition;
 import dmmessenger.database.SqliteStore;
 import dmmessenger.groups.GroupActionService;
+import dmmessenger.format.ChatFormatter;
 import dmmessenger.format.FormattingPermissions;
 import dmmessenger.groups.GroupStore;
 import dmmessenger.messenger.MessengerRepository.KnownPlayer;
@@ -70,6 +71,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class ServerRuntime implements AutoCloseable {
     private final MinecraftServer server;
+    private final ServerPlatform platform;
     private final Path configDirectory;
     private final ConfigLoader loader;
     private final AtomicReference<ConfigSnapshot> config;
@@ -92,8 +94,9 @@ public final class ServerRuntime implements AutoCloseable {
     private final ThreadPoolExecutor files = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(256), task -> new Thread(task, "dmmessenger-config"));
 
-    private ServerRuntime(MinecraftServer server, Path configDirectory, ConfigLoader loader, ConfigSnapshot snapshot, SqliteStore database) {
+    private ServerRuntime(MinecraftServer server, Path configDirectory, ConfigLoader loader, ConfigSnapshot snapshot, SqliteStore database, ServerPlatform platform) {
         this.server = server;
+        this.platform = java.util.Objects.requireNonNull(platform, "platform");
         this.configDirectory = configDirectory;
         this.loader = loader;
         this.config = new AtomicReference<>(snapshot);
@@ -104,14 +107,15 @@ public final class ServerRuntime implements AutoCloseable {
         this.messenger = new MessengerStore(database);
         this.permissions = new PermissionService(LuckPermsProvider.get(), config::get);
         this.chat = new ChatRouter(server, config::get, permissions, this::hasClient,
-                this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups);
+                this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups, platform);
         this.chat.setChannelListener(this::onChannelMessage);
         this.chat.setRequestGuard(this.requestGuard);
         this.privateMessages = new PrivateMessageService(config::get, messenger, database, requestGuard,
-                new FabricPrivateMessagePlatform());
+                new MinecraftPrivateMessagePlatform());
     }
 
-    public static ServerRuntime start(MinecraftServer server, Path directory) {
+    public static ServerRuntime start(MinecraftServer server, Path directory, ServerPlatform platform) {
+        java.util.Objects.requireNonNull(platform, "platform");
         // Resolve the provider before constructing background resources.
         LuckPermsProvider.get();
         ConfigLoader loader = new ConfigLoader(directory);
@@ -122,7 +126,7 @@ public final class ServerRuntime implements AutoCloseable {
         try {
             // Startup only: the server is not accepting gameplay yet.
             database.initialize().join();
-            ServerRuntime runtime = new ServerRuntime(server, directory, loader, snapshot, database);
+            ServerRuntime runtime = new ServerRuntime(server, directory, loader, snapshot, database, platform);
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
             runtime.privateMessages.loadSettings(runtime.messenger.loadPmSettings().join());
@@ -158,13 +162,13 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void sendThrottled(ServerPlayerEntity player) {
-        player.sendMessage(Text.translatableWithFallback(
-                "dmmessenger.security.throttled", "[DM] Слишком много запросов. Повторите позже."), false);
+        player.sendMessage(ChatFormatter.translatableNotice(
+                "dmmessenger.security.throttled", "Слишком много запросов. Повторите позже."), false);
     }
 
     public void syncTabs(ServerPlayerEntity player) {
         syncVoiceAvailability(player);
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, TabsSyncPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, TabsSyncPayload.ID)) return;
         List<TabsSyncPayload.TabEntry> baseTabs = new ArrayList<>();
         for (TabDefinition tab : config.get().tabs()) {
             if (permissions.allowed(player, tab.permission())) {
@@ -180,7 +184,7 @@ public final class ServerRuntime implements AutoCloseable {
                     allTabs.add(new TabsSyncPayload.TabEntry("group:" + g.id(), g.name(), "group:" + g.id(), true, g.chatColor()));
                 }
             }
-            ServerPlayNetworking.send(player, new TabsSyncPayload(allTabs));
+            platform.send(player, new TabsSyncPayload(allTabs));
         }));
     }
 
@@ -191,11 +195,11 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendError(Text.literal("Команда доступна только игроку."));
             return 0;
         }
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, OpenGroupsGuiPayload.ID)) {
-            source.sendError(Text.literal("§c[DM] Интерфейс групп требует клиентский мод DM Messenger."));
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, OpenGroupsGuiPayload.ID)) {
+            source.sendError(ChatFormatter.notice("§c[DM] Интерфейс групп требует клиентский мод DM Messenger."));
             return 0;
         }
-        ServerPlayNetworking.send(player, new OpenGroupsGuiPayload((int) (System.currentTimeMillis() & 0x7FFFFFFF)));
+        platform.send(player, new OpenGroupsGuiPayload((int) (System.currentTimeMillis() & 0x7FFFFFFF)));
         sendGroupsSnapshot(player, "", "", false);
         return 1;
     }
@@ -272,7 +276,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void sendGroupsSnapshot(
             ServerPlayerEntity player, String searchQuery, String statusMessage, boolean isError) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, GroupsSnapshotPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, GroupsSnapshotPayload.ID)) return;
         var myFuture = groups.listPlayerGroups(player.getUuid());
         var searchFuture = groups.searchGroups(player.getUuid(), searchQuery, 40);
         CompletableFuture.allOf(myFuture, searchFuture).whenComplete((v, err) -> server.execute(() -> {
@@ -283,18 +287,18 @@ public final class ServerRuntime implements AutoCloseable {
             List<GroupsSnapshotPayload.GroupEntry> found = searchFuture.join().stream()
                     .map(ServerRuntime::toGroupEntry).toList();
             boolean canAdminDelete = permissions.allowed(player, "dmmessenger.group.admin.delete");
-            ServerPlayNetworking.send(player, new GroupsSnapshotPayload(
+            platform.send(player, new GroupsSnapshotPayload(
                     config.get().maxGroupsPerPlayer(), my, found,
                     statusMessage != null ? statusMessage : "", isError, canAdminDelete));
         }));
     }
 
     private void sendGroupDetails(ServerPlayerEntity player, GroupStore.GroupDetails details) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, GroupDetailsPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, GroupDetailsPayload.ID)) return;
         List<GroupDetailsPayload.MemberEntry> members = details.members().stream()
                 .map(m -> new GroupDetailsPayload.MemberEntry(m.playerUuid().toString(), m.playerName(), m.moderator()))
                 .toList();
-        ServerPlayNetworking.send(player, new GroupDetailsPayload(
+        platform.send(player, new GroupDetailsPayload(
                 details.id(), details.name(), details.ownerUuid().toString(),
                 details.ownerName(), details.hasPassword(), details.voiceEnabled(), details.chatColor(), members));
     }
@@ -318,7 +322,7 @@ public final class ServerRuntime implements AutoCloseable {
                 .replace("{sqlite}", database.engineVersion())
                 .replace("{channels}", Integer.toString(config.get().channels().size()))
                 .replace("{clients}", Integer.toString(clientSessions.size()));
-        source.sendFeedback(() -> Text.literal(text), false);
+        source.sendFeedback(() -> ChatFormatter.notice(text), false);
         return 1;
     }
 
@@ -339,20 +343,20 @@ public final class ServerRuntime implements AutoCloseable {
             } else if ("local".equals(lower) || "l".equals(lower)) {
                 targetGlobal = false;
             } else {
-                source.sendError(Text.literal("§c[DM] Используйте: /chatmode <local|global>"));
+                source.sendError(ChatFormatter.notice("§c[DM] Используйте: /chatmode <local|global>"));
                 return 0;
             }
         }
         if (targetGlobal) {
             if (!permissions.allowed(player, "dmmessenger.global.send")) {
-                source.sendError(Text.literal(config.get().message("command.no_permission")));
+                source.sendError(ChatFormatter.notice(config.get().message("command.no_permission")));
                 return 0;
             }
             globalDefaultPlayers.add(player.getUuid());
-            source.sendFeedback(() -> Text.literal("§6[DM] §fОсновной чат переключён на §bГлобальный§f."), false);
+            source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fОсновной чат переключён на §bГлобальный§f."), false);
         } else {
             globalDefaultPlayers.remove(player.getUuid());
-            source.sendFeedback(() -> Text.literal("§6[DM] §fОсновной чат переключён на §aЛокальный§f."), false);
+            source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fОсновной чат переключён на §aЛокальный§f."), false);
         }
         return 1;
     }
@@ -373,9 +377,9 @@ public final class ServerRuntime implements AutoCloseable {
                     .whenComplete((v, err) -> server.execute(() -> {
                         if (closed.get()) return;
                         if (err != null) {
-                            source.sendError(Text.literal("§c[DM] Не удалось сбросить ник в БД."));
+                            source.sendError(ChatFormatter.notice("§c[DM] Не удалось сбросить ник в БД."));
                         } else {
-                            source.sendFeedback(() -> Text.literal("§6[DM] §fВаш ник сброшен на стандартный: §e"
+                            source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fВаш ник сброшен на стандартный: §e"
                                     + player.getName().getString()), false);
                         }
                     }));
@@ -384,12 +388,12 @@ public final class ServerRuntime implements AutoCloseable {
         String missing = FormattingPermissions.missing(trimmed, FormattingPermissions.Scope.NICKNAME,
                 node -> permissions.allowed(player, node));
         if (missing != null) {
-            source.sendError(Text.literal(config.get().message("format.no_permission").replace("{permission}", missing)));
+            source.sendError(ChatFormatter.notice(config.get().message("format.no_permission").replace("{permission}", missing)));
             return 0;
         }
         String plain = dmmessenger.format.TextFormatter.parseDecoratedName(trimmed).plainText();
         if (plain.isBlank() || plain.codePointCount(0, plain.length()) > 32) {
-            source.sendError(Text.literal("[DM] От 1 до 32 видимых символов в нике."));
+            source.sendError(ChatFormatter.notice("[DM] От 1 до 32 видимых символов в нике."));
             return 0;
         }
         customNicknames.put(player.getUuid(), trimmed);
@@ -397,11 +401,11 @@ public final class ServerRuntime implements AutoCloseable {
                 .whenComplete((v, err) -> server.execute(() -> {
                     if (closed.get()) return;
                     if (err != null) {
-                        source.sendError(Text.literal("§c[DM] Не удалось сохранить ник в БД."));
+                        source.sendError(ChatFormatter.notice("§c[DM] Не удалось сохранить ник в БД."));
                     } else {
                         String shown = trimmed.startsWith("#") ? trimmed : "#" + trimmed;
                         Text preview = dmmessenger.format.ChatFormatter.parseLegacy(shown, true, true, true, true);
-                        source.sendFeedback(() -> Text.literal("§6[DM] §fВаш новый отображаемый ник: ")
+                        source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fВаш новый отображаемый ник: ")
                                 .append(preview), false);
                     }
                 }));
@@ -413,7 +417,7 @@ public final class ServerRuntime implements AutoCloseable {
         String arg = timeArg.trim();
         if ("cancel".equalsIgnoreCase(arg)) {
             if (this.restartAtMillis <= 0L) {
-                source.sendFeedback(() -> Text.literal("§6[DM] §7Активный таймер рестарта не установлен."), false);
+                source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §7Активный таймер рестарта не установлен."), false);
                 return 0;
             }
             this.restartAtMillis = 0L;
@@ -433,7 +437,7 @@ public final class ServerRuntime implements AutoCloseable {
             }
         }
         if (durationMillis == null || durationMillis < 1000L) {
-            source.sendError(Text.literal("§c[DM] Укажите время (например: 30s, 5m, 1h или число секунд) либо cancel."));
+            source.sendError(ChatFormatter.notice("§c[DM] Укажите время (например: 30s, 5m, 1h или число секунд) либо cancel."));
             return 0;
         }
 
@@ -465,7 +469,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void broadcastSystem(String message) {
-        Text text = Text.literal(message);
+        Text text = ChatFormatter.notice(message);
         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
             p.sendMessage(text, false);
         }
@@ -548,7 +552,7 @@ public final class ServerRuntime implements AutoCloseable {
                         }
                     } else {
                         if (isCurrentReportAuthor(player)) {
-                            source.sendFeedback(() -> Text.literal("§6[DM] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
+                            source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fРепорт #" + id + " создан §7(статус: §eОткрыт§7)."), false);
                         }
                         chat.notifyAdminSystem(config.get().message("report.admin_notification"));
                     }
@@ -636,7 +640,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (!config.get().messenger().noticeOnJoin()) return;
         messenger.countTotalUnread(player.getUuid()).whenComplete((count, err) -> server.execute(() -> {
             if (closed.get() || player.isDisconnected() || err != null || count == null || count <= 0) return;
-            player.sendMessage(Text.literal("§6[DM] §fУ вас §e" + count
+            player.sendMessage(ChatFormatter.notice("§6[DM] §fУ вас §e" + count
                     + " §fнепрочитанных ЛС. Откройте §b/messenger§f."), false);
         }));
     }
@@ -649,11 +653,11 @@ public final class ServerRuntime implements AutoCloseable {
             return 0;
         }
         if (!config.get().messenger().enabled()) {
-            source.sendError(Text.literal("§c[DM] Мессенджер отключён в настройках."));
+            source.sendError(ChatFormatter.notice("§c[DM] Мессенджер отключён в настройках."));
             return 0;
         }
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, OpenMessengerPayload.ID)) {
-            source.sendError(Text.literal("§c[DM] Интерфейс мессенджера требует клиентский мод DM Messenger."));
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, OpenMessengerPayload.ID)) {
+            source.sendError(ChatFormatter.notice("§c[DM] Интерфейс мессенджера требует клиентский мод DM Messenger."));
             return 0;
         }
         String peerUuid = "";
@@ -665,7 +669,7 @@ public final class ServerRuntime implements AutoCloseable {
                 peerName = resolved.name();
             }
         }
-        ServerPlayNetworking.send(player, new OpenMessengerPayload(peerUuid, peerName));
+        platform.send(player, new OpenMessengerPayload(peerUuid, peerName));
         sendMessengerDialogs(player, "");
         if (!peerUuid.isEmpty()) {
             UUID targetUuid = UUID.fromString(peerUuid);
@@ -694,7 +698,7 @@ public final class ServerRuntime implements AutoCloseable {
         return privateMessages.send(sender.getUuid(), targetName, message);
     }
 
-    private final class FabricPrivateMessagePlatform implements PrivateMessagePlatform {
+    private final class MinecraftPrivateMessagePlatform implements PrivateMessagePlatform {
         @Override public Session player(UUID uuid) {
             return snapshot(server.getPlayerManager().getPlayer(uuid));
         }
@@ -760,7 +764,7 @@ public final class ServerRuntime implements AutoCloseable {
                 case THROTTLED -> throw new IllegalStateException("Throttle notice already handled");
                 case REPEATED_TEXT -> config.get().message("chat.repeat");
             };
-            player.sendMessage(Text.literal(message), false);
+            player.sendMessage(ChatFormatter.notice(message), false);
         }
 
         @Override public void muted(UUID uuid, SqliteStore.ActiveMute mute) {
@@ -854,8 +858,8 @@ public final class ServerRuntime implements AutoCloseable {
                             if (closed.get() || err != null || peerUuid == null) return;
                             ServerPlayerEntity peer = server.getPlayerManager().getPlayer(peerUuid);
                             if (peer != null && hasClient(peer.getUuid())
-                                    && ServerPlayNetworking.canSend(peer, MessengerEventPayload.ID)) {
-                                ServerPlayNetworking.send(peer, new MessengerEventPayload(
+                                    && platform.canSend(peer, MessengerEventPayload.ID)) {
+                                platform.send(peer, new MessengerEventPayload(
                                         player.getUuid().toString(), player.getName().getString(), "", true,
                                         new MessengerHistoryPayload.MessageEntry(
                                                 -2L, false, String.valueOf(payload.beforeId()), 0, 0, 0, true)));
@@ -890,12 +894,12 @@ public final class ServerRuntime implements AutoCloseable {
                     for (UUID rUuid : recipients) {
                         ServerPlayerEntity target = server.getPlayerManager().getPlayer(rUuid);
                         if (target == null || !hasClient(rUuid)
-                                || !ServerPlayNetworking.canSend(target, MessengerEventPayload.ID)) {
+                                || !platform.canSend(target, MessengerEventPayload.ID)) {
                             continue;
                         }
                         if (!"group".equals(subType) && !readableChannelTypes(target).contains(subType)) continue;
                         boolean outgoing = rUuid.equals(senderUuid);
-                        ServerPlayNetworking.send(target, new MessengerEventPayload(
+                        platform.send(target, new MessengerEventPayload(
                             savedDialogId, dialogTitle(savedDialogId), "", true,
                                 new MessengerHistoryPayload.MessageEntry(
                                         saved.id(), outgoing, formattedBody, 0L, 0, saved.createdAt(), outgoing)));
@@ -910,7 +914,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void sendChannelHistory(ServerPlayerEntity player, String dialogId, long beforeId) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerHistoryPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, MessengerHistoryPayload.ID)) return;
         if (dialogId.startsWith("group:")) {
             long groupId;
             try { groupId = Long.parseLong(dialogId.substring(6)); }
@@ -942,7 +946,7 @@ public final class ServerRuntime implements AutoCloseable {
                     List<MessengerHistoryPayload.MessageEntry> entries = page.stream()
                             .map(m -> channelEntry(m, player.getUuid()))
                             .toList();
-                    ServerPlayNetworking.send(player, new MessengerHistoryPayload(
+                    platform.send(player, new MessengerHistoryPayload(
                             dialogId, dialogTitle(dialogId), "", true, hasMore, entries));
                 }));
     }
@@ -966,7 +970,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void sendMessengerDialogs(ServerPlayerEntity player, String query) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerDialogsPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, MessengerDialogsPayload.ID)) return;
         String q = query == null ? "" : query.trim();
         var dialogsFuture = messenger.loadDialogs(player.getUuid(), 50);
         var myGroupsFuture = groups.listPlayerGroups(player.getUuid());
@@ -1050,12 +1054,12 @@ public final class ServerRuntime implements AutoCloseable {
             }
             dialogEntries.sort((left, right) -> dmmessenger.messenger.DialogOrder.compare(left.peerUuid(), left.lastMessageAt(),
                     right.peerUuid(), right.lastMessageAt()));
-            ServerPlayNetworking.send(player, new MessengerDialogsPayload(dialogEntries, searchEntries));
+            platform.send(player, new MessengerDialogsPayload(dialogEntries, searchEntries));
         }));
     }
 
     private void sendMessengerHistory(ServerPlayerEntity player, UUID peerUuid, String peerName, long beforeId) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, MessengerHistoryPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, MessengerHistoryPayload.ID)) return;
         int pageSize = config.get().messenger().historyPageSize();
         messenger.loadHistory(player.getUuid(), peerUuid, beforeId, pageSize + 1)
                 .whenComplete((rows, err) -> server.execute(() -> {
@@ -1068,7 +1072,7 @@ public final class ServerRuntime implements AutoCloseable {
                     ServerPlayerEntity onlinePeer = server.getPlayerManager().getPlayer(peerUuid);
                     String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
                     String actualName = onlinePeer != null ? onlinePeer.getName().getString() : peerName;
-                    ServerPlayNetworking.send(player, new MessengerHistoryPayload(
+                    platform.send(player, new MessengerHistoryPayload(
                             peerUuid.toString(), actualName, prefix, onlinePeer != null, hasMore, entries));
                 }));
     }
@@ -1077,8 +1081,8 @@ public final class ServerRuntime implements AutoCloseable {
         messenger.markDialogRead(reader.getUuid(), peerUuid).whenComplete((updated, err) -> server.execute(() -> {
             if (closed.get() || err != null || updated == null || updated <= 0) return;
             ServerPlayerEntity peer = server.getPlayerManager().getPlayer(peerUuid);
-            if (peer != null && hasClient(peerUuid) && ServerPlayNetworking.canSend(peer, MessengerEventPayload.ID)) {
-                ServerPlayNetworking.send(peer, new MessengerEventPayload(
+            if (peer != null && hasClient(peerUuid) && platform.canSend(peer, MessengerEventPayload.ID)) {
+                platform.send(peer, new MessengerEventPayload(
                         reader.getUuidAsString(), reader.getName().getString(),
                         permissions.prefix(reader), true,
                         new MessengerHistoryPayload.MessageEntry(-1L, true, "", -1L, 0, 0L, true)));
@@ -1089,10 +1093,10 @@ public final class ServerRuntime implements AutoCloseable {
     private void pushMessengerEvent(
             ServerPlayerEntity receiver, UUID peerUuid, String peerName,
             MessengerStore.SavedMessage saved, boolean outgoing) {
-        if (!hasClient(receiver.getUuid()) || !ServerPlayNetworking.canSend(receiver, MessengerEventPayload.ID)) return;
+        if (!hasClient(receiver.getUuid()) || !platform.canSend(receiver, MessengerEventPayload.ID)) return;
         ServerPlayerEntity onlinePeer = server.getPlayerManager().getPlayer(peerUuid);
         String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
-        ServerPlayNetworking.send(receiver, new MessengerEventPayload(
+        platform.send(receiver, new MessengerEventPayload(
                 peerUuid.toString(), peerName, prefix, onlinePeer != null,
                 privateEntry(saved, outgoing)));
     }
@@ -1185,13 +1189,13 @@ public final class ServerRuntime implements AutoCloseable {
             return;
         }
         Text notice = switch (route.denial()) {
-            case CHAT_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_chat",
-                    "[DM] В этом чате голосовые сообщения отключены.");
-            case GROUPS_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_groups",
-                    "[DM] Голосовые сообщения в групповых чатах отключены.");
-            case GROUP_DISABLED -> Text.translatableWithFallback("dmmessenger.voice.disabled_group",
-                    "[DM] В этой группе голосовые сообщения отключены.");
-            case NOT_ALLOWED -> Text.literal("[DM] You cannot send voice messages in this chat.");
+            case CHAT_DISABLED -> ChatFormatter.translatableNotice("dmmessenger.voice.disabled_chat",
+                    "В этом чате голосовые сообщения отключены.");
+            case GROUPS_DISABLED -> ChatFormatter.translatableNotice("dmmessenger.voice.disabled_groups",
+                    "Голосовые сообщения в групповых чатах отключены.");
+            case GROUP_DISABLED -> ChatFormatter.translatableNotice("dmmessenger.voice.disabled_group",
+                    "В этой группе голосовые сообщения отключены.");
+            case NOT_ALLOWED -> ChatFormatter.notice("[DM] You cannot send voice messages in this chat.");
         };
         sender.sendMessage(notice, false);
     }
@@ -1267,7 +1271,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void channelVoiceSaveFailed(ServerPlayerEntity sender, Throwable error) {
         DMMessenger.LOGGER.error("Failed to save channel voice message", error);
-        if (currentVoicePlayer(sender)) sender.sendMessage(Text.literal("[DM] Voice message could not be saved."), false);
+        if (currentVoicePlayer(sender)) sender.sendMessage(ChatFormatter.notice("[DM] Voice message could not be saved."), false);
     }
 
     private void deliverChannelVoice(ServerPlayerEntity sender, Route original, Route current,
@@ -1291,18 +1295,18 @@ public final class ServerRuntime implements AutoCloseable {
             if (player == null || !currentVoicePlayer(player) || player.getId() != recipient.sessionId()) continue;
             boolean outgoing = recipient.uuid().equals(sender.getUuid());
             if (!outgoing) hasListener = true;
-            if (ServerPlayNetworking.canSend(player, TabMessagePayload.ID)) {
-                ServerPlayNetworking.send(player, new TabMessagePayload(dialogId, line));
+            if (platform.canSend(player, TabMessagePayload.ID)) {
+                platform.send(player, new TabMessagePayload(dialogId, line));
             }
-            if (ServerPlayNetworking.canSend(player, MessengerEventPayload.ID)) {
-                ServerPlayNetworking.send(player, new MessengerEventPayload(
+            if (platform.canSend(player, MessengerEventPayload.ID)) {
+                platform.send(player, new MessengerEventPayload(
                         dialogId, dialogTitle(dialogId), "", true,
                         channelEntry(saved, recipient.uuid())));
             }
         }
         if ("local".equals(current.subType()) && !hasListener && config.get().channels().get("local").notifyNoReceivers()
-                && ServerPlayNetworking.canSend(sender, TabMessagePayload.ID)) {
-            ServerPlayNetworking.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
+                && platform.canSend(sender, TabMessagePayload.ID)) {
+            platform.send(sender, new TabMessagePayload("general", Text.translatableWithFallback(
                     "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
         }
     }
@@ -1337,7 +1341,7 @@ public final class ServerRuntime implements AutoCloseable {
                                 || !storageDir.equals(config.get().messenger().voiceStorageDir())
                                 || bytes.length > config.get().security().limits().maxVoiceBytes()
                                 || !requestGuard.allow(player.getUuid(), DOWNLOAD_BYTES, bytes.length)) return;
-                        ServerPlayNetworking.send(player, new VoiceDataPayload(current.id(), current.durationMs(), bytes));
+                        platform.send(player, new VoiceDataPayload(current.id(), current.durationMs(), bytes));
                     } finally { lease.close(); }
                 }));
             });
@@ -1346,7 +1350,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private boolean canDownloadVoice(ServerPlayerEntity player) {
         return currentVoicePlayer(player) && VoiceRoutingPolicy.enabled(config.get())
-                && ServerPlayNetworking.canSend(player, VoiceDataPayload.ID);
+                && platform.canSend(player, VoiceDataPayload.ID);
     }
 
     private boolean canReadVoice(ServerPlayerEntity player, MessengerStore.VoiceMeta meta) {
@@ -1394,7 +1398,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (closed.get()) return 0;
         var resolved = resolvePlayerIdentity(targetName);
         if (resolved == null) {
-            source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден (ни в сети, ни в кэше сервера)."));
+            source.sendError(ChatFormatter.notice("§c[DM] Игрок " + targetName + " не найден (ни в сети, ни в кэше сервера)."));
             return 0;
         }
         UUID targetUuid = resolved.id();
@@ -1422,19 +1426,19 @@ public final class ServerRuntime implements AutoCloseable {
                     if (error != null) {
                         activeMutes.remove(targetUuid, pending);
                         DMMessenger.LOGGER.error("Не удалось сохранить мут для {}", exactName, error);
-                        source.sendError(Text.literal("§c[DM] Не удалось сохранить мут в БД."));
+                        source.sendError(ChatFormatter.notice("§c[DM] Не удалось сохранить мут в БД."));
                     } else {
                         activeMutes.put(targetUuid, saved);
                         DMMessenger.LOGGER.info("[Moderation] {} muted {} ({}) reason={}",
                                 actorName, exactName, durationText, parsed.reason());
-                        source.sendFeedback(() -> Text.literal(
+                        source.sendFeedback(() -> ChatFormatter.notice(
                                 "§6[DM] §fИгрок §e" + exactName + " §fзаглушен §7(" + durationText + ")." + reasonPart), false);
                         ServerPlayerEntity online = server.getPlayerManager().getPlayer(targetUuid);
                         if (online != null) {
-                            online.sendMessage(Text.literal(
+                            online.sendMessage(ChatFormatter.notice(
                                     "§c[DM] Вы были заглушены §7(" + durationText + ")." + reasonPart), false);
                             if (permissions.allowed(online, "dmmessenger.mute.bypass")) {
-                                source.sendFeedback(() -> Text.literal(
+                                source.sendFeedback(() -> ChatFormatter.notice(
                                         "§e[DM] Примечание: у игрока §f" + exactName
                                                 + " §eесть право §fdmmessenger.mute.bypass§e — он сможет обходить мут."), false);
                             }
@@ -1459,7 +1463,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (foundUuid == null) {
             var resolved = resolvePlayerIdentity(targetName);
             if (resolved == null) {
-                source.sendError(Text.literal("§c[DM] Игрок " + targetName + " не найден."));
+                source.sendError(ChatFormatter.notice("§c[DM] Игрок " + targetName + " не найден."));
                 return 0;
             }
             foundUuid = resolved.id();
@@ -1477,15 +1481,15 @@ public final class ServerRuntime implements AutoCloseable {
             if (closed.get()) return;
             if (error != null) {
                 DMMessenger.LOGGER.error("Не удалось снять мут с {}", finalName, error);
-                source.sendError(Text.literal("§c[DM] Ошибка при снятии мута в БД."));
+                source.sendError(ChatFormatter.notice("§c[DM] Ошибка при снятии мута в БД."));
             } else if (revokedCount == null || revokedCount == 0) {
-                source.sendFeedback(() -> Text.literal("§6[DM] §7У игрока §f" + finalName + " §7нет активного мута."), false);
+                source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §7У игрока §f" + finalName + " §7нет активного мута."), false);
             } else {
                 DMMessenger.LOGGER.info("[Moderation] {} unmuted {}", actorName, finalName);
-                source.sendFeedback(() -> Text.literal("§6[DM] §fС игрока §e" + finalName + " §fснят мут."), false);
+                source.sendFeedback(() -> ChatFormatter.notice("§6[DM] §fС игрока §e" + finalName + " §fснят мут."), false);
                 ServerPlayerEntity online = server.getPlayerManager().getPlayer(targetUuid);
                 if (online != null) {
-                    online.sendMessage(Text.literal("§a[DM] Ваш мут был снят."), false);
+                    online.sendMessage(ChatFormatter.notice("§a[DM] Ваш мут был снят."), false);
                 }
             }
         }));
@@ -1513,11 +1517,11 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void syncVoiceAvailability(ServerPlayerEntity player) {
-        if (!hasClient(player.getUuid()) || !ServerPlayNetworking.canSend(player, dmmessenger.network.VoiceAvailabilityPayload.ID)) return;
+        if (!hasClient(player.getUuid()) || !platform.canSend(player, dmmessenger.network.VoiceAvailabilityPayload.ID)) return;
         if ((clientSessions.getOrDefault(player.getUuid(), 0) & dmmessenger.protocol.ProtocolVersion.CAP_VOICE_AVAILABILITY) == 0) return;
         var voice = config.get().messenger();
         boolean enabled = voice.enabled() && voice.voiceEnabled();
-        ServerPlayNetworking.send(player, new dmmessenger.network.VoiceAvailabilityPayload(
+        platform.send(player, new dmmessenger.network.VoiceAvailabilityPayload(
                 new dmmessenger.protocol.Messages.VoiceAvailability(enabled && voice.localChatVoice(),
                         enabled && voice.globalChatVoice(), enabled && voice.adminChatVoice(), enabled && voice.groupsChatsVoice())));
     }
@@ -1525,7 +1529,7 @@ public final class ServerRuntime implements AutoCloseable {
     public int setChatVoice(ServerCommandSource source, boolean moderation, boolean enabled) {
         String permission = moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle";
         if (closed.get() || !permissions.allowed(source, permission)) {
-            source.sendError(Text.literal(config.get().message("command.no_permission")));
+            source.sendError(ChatFormatter.notice(config.get().message("command.no_permission")));
             return 0;
         }
         try {
@@ -1534,17 +1538,17 @@ public final class ServerRuntime implements AutoCloseable {
                         if (closed.get()) return;
                         if (error != null) {
                             DMMessenger.LOGGER.error("Cannot save voice chat settings", error);
-                            source.sendError(Text.literal(config.get().message("command.reload.failed")));
+                            source.sendError(ChatFormatter.notice(config.get().message("command.reload.failed")));
                             return;
                         }
                         config.updateAndGet(current -> current.withChatVoice(moderation, enabled));
                         for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) syncVoiceAvailability(player);
-                        source.sendFeedback(() -> Text.literal("[DM] /" + (moderation ? "adminvoicemes" : "genvoicemes")
+                        source.sendFeedback(() -> ChatFormatter.notice("[DM] /" + (moderation ? "adminvoicemes" : "genvoicemes")
                                 + ": " + (enabled ? "on" : "off")), false);
                     }));
             return 1;
         } catch (RuntimeException error) {
-            source.sendError(Text.literal(config.get().message("command.reload.failed")));
+            source.sendError(ChatFormatter.notice(config.get().message("command.reload.failed")));
             return 0;
         }
     }
@@ -1556,7 +1560,7 @@ public final class ServerRuntime implements AutoCloseable {
     private int reloadFrom(ServerCommandSource source, java.util.function.Supplier<ConfigSnapshot> operation) {
         if (closed.get()) return 0;
         if (!permissions.allowed(source, "dmmessenger.reload")) {
-            source.sendError(Text.literal(config.get().message("command.no_permission")));
+            source.sendError(ChatFormatter.notice(config.get().message("command.no_permission")));
             return 0;
         }
         try {
@@ -1565,12 +1569,12 @@ public final class ServerRuntime implements AutoCloseable {
                 server.execute(() -> {
                     if (closed.get()) return;
                     if (!permissions.allowed(source, "dmmessenger.reload")) {
-                        source.sendError(Text.literal(config.get().message("command.no_permission")));
+                        source.sendError(ChatFormatter.notice(config.get().message("command.no_permission")));
                     } else if (error != null) {
                         DMMessenger.LOGGER.error("Конфигурация отклонена; прежние настройки сохранены", error);
-                        source.sendError(Text.literal(config.get().message("command.reload.failed")));
+                        source.sendError(ChatFormatter.notice(config.get().message("command.reload.failed")));
                     } else if (!candidate.database().equals(config.get().database())) {
-                        source.sendError(Text.literal(config.get().message("command.reload.restart")));
+                        source.sendError(ChatFormatter.notice(config.get().message("command.reload.restart")));
                     } else {
                         // No caller can observe a partially applied collection of YAML files.
                         config.set(candidate);
@@ -1579,13 +1583,13 @@ public final class ServerRuntime implements AutoCloseable {
                         for (ServerPlayerEntity p : server.getPlayerManager().getPlayerList()) {
                             syncTabs(p);
                         }
-                        source.sendFeedback(() -> Text.literal(candidate.message("command.reload.ok")), false);
+                        source.sendFeedback(() -> ChatFormatter.notice(candidate.message("command.reload.ok")), false);
                     }
                 });
             });
             return 1;
         } catch (RuntimeException error) {
-            source.sendError(Text.literal(config.get().message("command.reload.failed")));
+            source.sendError(ChatFormatter.notice(config.get().message("command.reload.failed")));
             DMMessenger.LOGGER.error("Не удалось поставить reload в очередь", error);
             return 0;
         }

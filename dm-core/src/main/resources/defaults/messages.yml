@@ -16,4 +16,4 @@ messages:  # Server response and notification texts; preserve placeholders.
   local.no_receivers: "Поблизости нет игроков, которые могли бы вас услышать"  # Notice when nobody can hear the local message.
   private.disabled: "У данного игрока выключен ЛС"  # Shown when the recipient disabled private messages.
   private.ignored: "Вы в чёрном списке у игрока {player}"  # Reserved ignore notice; current refusals use built-in text.
-  report.admin_notification: "[SoT] Создан новый репорт"  # Notification sent to moderation when a report is created.
+  report.admin_notification: "[DM] Создан новый репорт"  # Notification sent to moderation when a report is created.

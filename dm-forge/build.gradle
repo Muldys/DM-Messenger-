@@ -1,0 +1,113 @@
+plugins {
+    id 'dev.architectury.loom' version '1.10.455' apply false
+}
+
+ext.'loom.platform' = 'forge'
+apply plugin: 'dev.architectury.loom'
+
+group = rootProject.group
+version = rootProject.version
+base { archivesName = 'DM-Messenger-forge' }
+
+repositories { mavenCentral() }
+
+def sharedProjects = [':dm-core', ':dm-protocol', ':dm-audio']
+sharedProjects.each { evaluationDependsOn it }
+
+sourceSets.main {
+    java {
+        srcDir rootProject.file('src/main/java')
+        srcDir rootProject.file('src/client/java')
+        exclude 'dmmessenger/platform/**'
+        exclude 'dmmessenger/server/**'
+        exclude 'dmmessenger/chat/**'
+        exclude 'dmmessenger/reports/**'
+        exclude 'dmmessenger/permissions/**'
+        exclude 'dmmessenger/mixin/**'
+        exclude '**/platform/fabric/**'
+    }
+    resources {
+        srcDir rootProject.file('src/main/resources')
+        srcDir rootProject.file('src/client/resources')
+        exclude 'fabric.mod.json'
+        exclude 'dmmessenger.server.mixins.json'
+    }
+    runtimeClasspath += files(sharedProjects.collect { project(it).sourceSets.main.output })
+}
+
+loom {
+    mods {
+        dm_messenger {
+            sourceSet sourceSets.main
+            sharedProjects.each { shared -> sourceSet 'main', project(shared) }
+        }
+    }
+    forge {
+        mixinConfigs = ['dmmessenger.client.mixins.json']
+    }
+    runs {
+        server { runDir 'run/server' }
+        client { runDir 'run/client' }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
+    mappings "net.fabricmc:yarn:${rootProject.yarn_mappings}:v2"
+    forge 'net.minecraftforge:forge:1.21.1-52.1.20'
+
+    sharedProjects.each { shared -> compileOnly project(shared) }
+    ['org.yaml:snakeyaml:2.7',
+     'io.github.jaredmdobson:concentus:1.0.2'].each { library ->
+        implementation include(library)
+        forgeRuntimeLibrary library
+    }
+    modImplementation include('io.github.llamalad7:mixinextras-forge:0.4.1')
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
+    runtimeOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
+    forgeRuntimeLibrary 'io.github.llamalad7:mixinextras-common:0.4.1'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
+}
+
+tasks.named('jar') {
+    sharedProjects.each { shared ->
+        dependsOn "${shared}:jar"
+        from({ zipTree(project(shared).tasks.named('jar').get().archiveFile.get().asFile) }) {
+            exclude 'META-INF/MANIFEST.MF', 'module-info.class', '**/module-info.class'
+            exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+        }
+    }
+}
+
+def forgeRuntimeClasspath = sourceSets.main.runtimeClasspath
+// Forge's filtered Minecraft view inherits the merged Forge manifest. Give its
+// resource overlay a Minecraft module name and the genuine entrypoint so the
+// bootstrap defers this overlay to the game layer with the other Minecraft code.
+def forgeDevResources = tasks.register('forgeDevResources', Jar) {
+    archiveFileName = 'client-extra.jar'
+    destinationDirectory = layout.buildDirectory.dir('forge-dev-resources')
+    from({ zipTree(forgeRuntimeClasspath.files.find { it.name == 'client-extra.jar' }) }) {
+        exclude 'META-INF/MANIFEST.MF'
+    }
+    from({ zipTree(forgeRuntimeClasspath.files.find { it.name.startsWith('forge-') && it.name.contains('minecraft-merged') }) }) {
+        include 'net/minecraft/client/main/Main.class'
+    }
+    manifest.attributes 'Automatic-Module-Name': 'minecraft'
+}
+sourceSets.main.runtimeClasspath = forgeRuntimeClasspath.filter { it.name != 'client-extra.jar' } + files(forgeDevResources)
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/mods.toml') { expand version: project.version }
+}
+tasks.named('remapJar') {
+    archiveFileName = "DM-Messenger-${project.version}-forge.jar"
+}

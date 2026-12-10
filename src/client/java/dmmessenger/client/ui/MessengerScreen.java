@@ -488,7 +488,7 @@ public final class MessengerScreen extends Screen {
 
         if (this.ctxMenuOpen) {
             boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
+                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
             int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
@@ -709,7 +709,7 @@ public final class MessengerScreen extends Screen {
 
         if (this.ctxMenuOpen) {
             boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
+                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
             int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
@@ -1006,7 +1006,7 @@ public final class MessengerScreen extends Screen {
 
         if (this.ctxMenuOpen) {
             boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
+                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
             int mw = 152;
             int itemH = 18;
             int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
@@ -1104,7 +1104,7 @@ public final class MessengerScreen extends Screen {
         if (this.ctxMenuOpen) {
             if (button == 0) {
                 boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                        && !dmmessenger.messenger.MessengerStore.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
+                        && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
                 int mw = 152;
                 int itemH = 18;
                 int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
@@ -1775,8 +1775,8 @@ public final class MessengerScreen extends Screen {
             }
             // A fixed full-scale curve keeps quiet audio distinct; no invented random peaks.
             int barHeight = Math.max(1, Math.round((float) Math.sqrt(Math.max(0, Math.min(1, level))) * height));
-            int bx = x + i * width / bars;
-            int barWidth = Math.max(1, Math.min(2, width / bars - 1));
+            int bx = x + i * 3;
+            int barWidth = Math.max(1, Math.min(2, width));
             ctx.fill(bx, center - barHeight / 2, bx + barWidth, center - barHeight / 2 + barHeight,
                     i < progress * bars ? t.read() : t.muted());
         }

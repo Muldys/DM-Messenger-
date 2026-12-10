@@ -663,8 +663,7 @@ public final class MessengerStore implements MessengerRepository {
     }
 
     public static boolean isChannelDialog(String dialogId) {
-        return "general".equals(dialogId) || "admin".equals(dialogId)
-                || (dialogId != null && dialogId.startsWith("group:"));
+        return DialogOrder.isChannelDialog(dialogId);
     }
 
     private static String dialogChannelType(String dialogId) {
