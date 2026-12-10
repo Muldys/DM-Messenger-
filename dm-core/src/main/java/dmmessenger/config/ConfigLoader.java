@@ -77,6 +77,11 @@ public final class ConfigLoader {
                 }
             }
             Map<String, Object> settings = read("config.yml");
+            Object nicknamePrefix = settings.getOrDefault("custom_nickname_prefix", "");
+            if (!(nicknamePrefix instanceof String customNicknamePrefix)
+                    || customNicknamePrefix.length() > 32
+                    || customNicknamePrefix.codePoints().anyMatch(Character::isISOControl))
+                throw new ConfigException("custom_nickname_prefix must be a string of up to 32 characters without controls");
             ZoneId.of(string(settings, "timezone"));
             Map<String, Object> database = map(settings.get("database"), "database");
             String dbFile = string(database, "file");
@@ -226,7 +231,7 @@ public final class ConfigLoader {
             Map<String, Object> defaultMessages = map(messageTemplate.get("messages"), "messages");
             for (String key : missingMessages) messages.put(key, string(defaultMessages, key));
             ConfigSnapshot snapshot = new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
-                    maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions);
+                    maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions, customNicknamePrefix);
             ConfigComments.update(directory, FILES, language, Map.of(
                     "permissions.yml", missingFormattingPermissions,
                     "messages.yml", missingMessages), security);

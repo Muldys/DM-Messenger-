@@ -22,9 +22,13 @@ public final class FormattingPermissions {
 
     /** Re-check live rights when displaying saved nicknames; never reinterpret an untrusted plain-text fallback. */
     public static String nickname(String stored, String realName, Predicate<String> allowed) {
+        return nickname(stored, realName, allowed, "");
+    }
+
+    public static String nickname(String stored, String realName, Predicate<String> allowed, String marker) {
         if (stored == null || stored.isBlank() || !allowed.test("dmmessenger.customnickname")
                 || missing(stored, Scope.NICKNAME, allowed) != null) return realName;
-        return stored.startsWith("#") ? stored : "#" + stored;
+        return marker + stored;
     }
 
     /** Returns the first missing permission, or null. Gradient endpoints do not require solid-color rights. */

@@ -14,6 +14,28 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConfigLoaderTest {
     @TempDir Path directory;
 
+    @Test void nicknameMarkerDefaultsToEmptyAndPersistsAcrossReloadAndVoiceChanges() throws Exception {
+        var loader = new ConfigLoader(directory);
+        assertEquals("", loader.load().customNicknamePrefix());
+        replace("config.yml", "custom_nickname_prefix: \"\"", "custom_nickname_prefix: \"#\"");
+        var config = loader.load();
+        assertEquals("#", config.customNicknamePrefix());
+        assertEquals("#", config.withChatVoice(false, false).customNicknamePrefix());
+        assertEquals("#", loader.changeCommentLanguage("ru").customNicknamePrefix());
+    }
+
+    @Test void olderConfigGetsDocumentedNicknameSettingWithoutChangingValues() throws Exception {
+        var loader = new ConfigLoader(directory);
+        loader.load();
+        Path config = directory.resolve("config.yml");
+        Files.writeString(config, Files.readString(config).replaceAll("(?m)^custom_nickname_prefix:.*\\R", ""));
+        assertEquals("", loader.load().customNicknamePrefix());
+        assertTrue(Files.readString(config).contains("custom_nickname_prefix: \"\"  #"));
+        String saved = Files.readString(config);
+        loader.load();
+        assertEquals(saved, Files.readString(config));
+    }
+
     @Test void createsAllDefaultsAndKeepsRefreshAt49() throws Exception {
         ConfigSnapshot config = new ConfigLoader(directory).load();
         assertEquals(6, config.channels().size());

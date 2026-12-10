@@ -95,6 +95,19 @@ public final class ChatFormatter {
         return render(TextFormatter.parseDecoratedName(input));
     }
 
+    public static MutableText notice(String input) {
+        return render(NoticeText.parse(input));
+    }
+
+    public static MutableText reportNotification(String input) {
+        return render(NoticeText.parseReportNotification(input));
+    }
+
+    public static MutableText translatableNotice(String key, String fallback) {
+        Text prefix = Text.literal(NoticeText.PREFIX).styled(style -> style.withColor(NoticeText.PREFIX_COLOR));
+        return Text.translatableWithFallback(key, "%s " + fallback, prefix);
+    }
+
     public static Integer parseRgb(String value) {
         return TextFormatter.parseRgb(value);
     }

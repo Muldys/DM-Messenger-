@@ -65,7 +65,7 @@ final class PaperVoice {
     private void denied(Player sender, VoiceRoutingPolicy.Route route) {
         String key = route != null && route.denial() == VoiceRoutingPolicy.Denial.GROUP_DISABLED
                 ? "dmmessenger.voice.disabled_group" : "dmmessenger.voice.disabled_chat";
-        sender.sendMessage(Component.translatable(key).fallback("[DM] Голосовые сообщения в этом чате отключены."));
+        sender.sendMessage(PaperText.translatableNotice(key, "Голосовые сообщения в этом чате отключены."));
     }
 
     private boolean canUpload(Player sender, Messages.VoiceSend upload) {

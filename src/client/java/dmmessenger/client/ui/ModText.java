@@ -1,6 +1,7 @@
 package dmmessenger.client.ui;
 
 import dmmessenger.client.audio.VoiceAudioEngine;
+import dmmessenger.format.NoticeText;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.text.MutableText;
 import net.minecraft.text.Text;
@@ -87,7 +88,7 @@ public final class ModText {
             if ("dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
                 localized = Text.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + content.getArgs()[0] + "]");
             } else {
-                localized = notice == null ? MutableText.of(message.getContent()) : Text.literal(notice);
+                localized = notice == null ? MutableText.of(message.getContent()) : localizedNotice(notice);
             }
         } else {
             localized = MutableText.of(message.getContent());
@@ -95,6 +96,13 @@ public final class ModText {
         localized.setStyle(message.getStyle());
         for (Text child : message.getSiblings()) localized.append(localizeChatMessage(child, english));
         return localized;
+    }
+
+    private static MutableText localizedNotice(String notice) {
+        if (!notice.startsWith(NoticeText.PREFIX)) return Text.literal(notice);
+        return Text.empty()
+                .append(Text.literal(NoticeText.PREFIX).styled(style -> style.withColor(NoticeText.PREFIX_COLOR)))
+                .append(Text.literal(notice.substring(NoticeText.PREFIX.length())));
     }
 
     private static boolean isEnglish() {

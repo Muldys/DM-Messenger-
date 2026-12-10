@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[52,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="dm_messenger"
+version="${version}"
+displayName="DM Messenger"
+authors="ItsDisa, Muldys"
+description='''DM Messenger client: in-game chat, channels, groups, and voice messenger.'''
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.dm_messenger]]
+modId="forge"
+mandatory=true
+versionRange="[52.1.20,53)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.dm_messenger]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="CLIENT"

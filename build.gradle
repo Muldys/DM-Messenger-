@@ -1,5 +1,5 @@
 plugins {
-    id 'fabric-loom' version '1.10.5'
+    id 'dev.architectury.loom' version '1.10.455'
     id 'maven-publish'
 }
 
@@ -81,12 +81,33 @@ test {
 tasks.named('check') {
     dependsOn subprojects.collect { it.path + ':check' }
     dependsOn 'checkModuleBoundaries'
+    dependsOn 'checkLoaderBoundaries'
+}
+
+tasks.register('checkLoaderBoundaries') {
+    group = 'verification'
+    description = 'Keeps loader APIs inside the adapters shared sources exclude.'
+    def commonSources = files(
+            fileTree('src/main/java') {
+                include '**/*.java'
+                exclude '**/platform/fabric/**', 'dmmessenger/server/DMMessengerServer.java'
+            },
+            fileTree('src/client/java') {
+                include '**/*.java'
+                exclude '**/platform/fabric/**'
+            })
+    inputs.files(commonSources)
+    doLast {
+        def forbidden = ~/\b(?:net\.fabricmc|net\.minecraftforge|net\.neoforged)\./
+        def invalid = commonSources.findAll { it.getText('UTF-8') =~ forbidden }
+        if (!invalid.empty) throw new GradleException('Loader APIs in shared Minecraft sources: ' + invalid.join(', '))
+    }
 }
 
 tasks.register('checkModuleBoundaries') {
     group = 'verification'
     description = 'Rejects platform dependencies in shared module sources.'
-    def sharedSources = files(subprojects.findAll { it.name != 'dm-server-paper' }.collect {
+    def sharedSources = files(subprojects.findAll { it.name !in ['dm-server-paper', 'dm-forge'] }.collect {
         it.fileTree('src/main/java') { include '**/*.java' }
     })
     inputs.files(sharedSources)

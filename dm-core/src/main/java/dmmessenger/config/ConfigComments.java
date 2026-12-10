@@ -105,6 +105,21 @@ final class ConfigComments {
         return withChatVoice(source, moderation, enabled, "en");
     }
 
+    private static String withNicknamePrefix(String source) {
+        MappingNode root = (MappingNode) yaml().compose(new StringReader(source));
+        if (child(root, "custom_nickname_prefix") != null) return source;
+        int[] offsets = characterOffsets(source);
+        int firstKey = offsets[root.getValue().getFirst().getKeyNode().getStartMark().getIndex()];
+        String setting = "custom_nickname_prefix: \"\"";
+        if (root.getFlowStyle() == FlowStyle.FLOW) {
+            int brace = source.lastIndexOf('{', firstKey);
+            return source.substring(0, brace + 1) + setting + ", " + source.substring(brace + 1);
+        }
+        int position = lineStart(source, firstKey);
+        String newline = source.contains("\r\n") ? "\r\n" : "\n";
+        return source.substring(0, position) + setting + newline + source.substring(position);
+    }
+
     static String withChatVoice(String source, boolean moderation, boolean enabled, String language) throws IOException {
         Set<String> keys = moderation ? Set.of("admin_chat") : Set.of("local_chat", "global_chat");
         Set<String> missing = new java.util.HashSet<>(keys);
@@ -424,6 +439,7 @@ final class ConfigComments {
             Path target = directory.resolve(file);
             String before = Files.readString(target, StandardCharsets.UTF_8);
             String prepared = file.equals("config.yml") ? withLanguage(before, language) : before;
+            if (file.equals("config.yml")) prepared = withNicknamePrefix(prepared);
             Set<String> missing = missingDefaults.getOrDefault(file, Set.of());
             if (!missing.isEmpty()) {
                 String section = file.equals("permissions.yml") ? "defaults" : "messages";

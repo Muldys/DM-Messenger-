@@ -30,6 +30,7 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.world.World;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.format.ChatFormatter;
 import dmmessenger.permissions.PermissionService;
 import dmmessenger.security.RequestGuard.Action;
 
@@ -364,7 +365,7 @@ public final class ReportsGui {
         }
 
         private void sendError(String message) {
-            player.sendMessage(Text.literal("§c[DM] " + message), false);
+            player.sendMessage(ChatFormatter.notice("§c[DM] " + message), false);
         }
     }
 

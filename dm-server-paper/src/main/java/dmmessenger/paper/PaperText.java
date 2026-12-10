@@ -1,6 +1,7 @@
 package dmmessenger.paper;
 
 import dmmessenger.format.ChatTemplate;
+import dmmessenger.format.NoticeText;
 import dmmessenger.format.StyledText;
 import dmmessenger.format.TextFormatter;
 import dmmessenger.format.TextStyle;
@@ -16,6 +17,19 @@ public final class PaperText {
 
     public static Component parse(String input) {
         return render(TextFormatter.parseLegacy(input, true, true, true, true));
+    }
+
+    static Component notice(String input) {
+        return render(NoticeText.parse(input));
+    }
+
+    static Component reportNotification(String input) {
+        return render(NoticeText.parseReportNotification(input));
+    }
+
+    static Component translatableNotice(String key, String fallback) {
+        Component prefix = Component.text(NoticeText.PREFIX, TextColor.color(NoticeText.PREFIX_COLOR));
+        return Component.translatable(key, prefix).fallback("%s " + fallback);
     }
 
     public static Component render(StyledText text) {

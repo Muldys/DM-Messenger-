@@ -5,7 +5,7 @@ import dmmessenger.messenger.PcmResampler;
 import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.messenger.VoicePlaybackPcm;
 import dmmessenger.network.VoiceSendPayload;
-import net.fabricmc.loader.api.FabricLoader;
+import dmmessenger.client.DMMessengerClient;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
@@ -744,7 +744,7 @@ public final class VoiceAudioEngine {
     public void setSelectedInputDevice(String name) { selectedInputDevice = name != null ? name : ""; saveDevicePrefs(); }
     public void setSelectedOutputDevice(String name) { selectedOutputDevice = name != null ? name : ""; saveDevicePrefs(); }
 
-    private Path prefsPath() { return FabricLoader.getInstance().getConfigDir().resolve("dm-messenger.properties"); }
+    private Path prefsPath() { return (DMMessengerClient.platform() == null ? Path.of("config") : DMMessengerClient.platform().configDirectory()).resolve("dm-messenger.properties"); }
 
     private static int intPref(Properties props, String key, int fallback) {
         try { return Integer.parseInt(props.getProperty(key, Integer.toString(fallback))); }

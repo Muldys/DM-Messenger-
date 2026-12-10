@@ -78,12 +78,14 @@ class FormattingPermissionsTest {
     @Test void savedNicknameIsRecheckedAgainstLiveNameRightsWithoutUsingMessageRights() {
         Set<String> rights = new java.util.HashSet<>(Set.of("dmmessenger.customnickname",
                 "dmmessenger.customnickname.gradient", "dmmessenger.format.color", "dmmessenger.format.gradient"));
-        assertEquals("#" + GRADIENT, nickname(GRADIENT, "Alex", rights::contains));
+        assertEquals(GRADIENT, nickname(GRADIENT, "Alex", rights::contains));
+        assertEquals("#" + GRADIENT, nickname(GRADIENT, "Alex", rights::contains, "#"));
         rights.remove("dmmessenger.customnickname.gradient");
         assertEquals("Alex", nickname(GRADIENT, "Alex", rights::contains));
-        assertEquals("#Plain", nickname("Plain", "Alex", rights::contains));
+        assertEquals("Plain", nickname("Plain", "Alex", rights::contains));
         assertEquals("#Plain", nickname("#Plain", "Alex", rights::contains));
         rights.remove("dmmessenger.customnickname");
         assertEquals("Alex", nickname("Plain", "Alex", rights::contains));
+        assertEquals("Alex", nickname("Plain", "Alex", rights::contains, "#"));
     }
 }

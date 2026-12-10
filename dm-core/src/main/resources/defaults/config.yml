@@ -8,6 +8,8 @@ schema_version: 1  # Configuration schema version; keep 1.
 # JVM property -Ddmmessenger.configLanguage is used only before this setting exists.
 config_language: en  # Comment language: ru, en or auto; apply with reload.
 
+custom_nickname_prefix: ""  # Optional marker before a custom nickname, e.g. "#"; empty disables it. Apply with reload.
+
 # Time zone for dates in reports and logs (IANA format, e.g. Europe/Moscow).
 timezone: Europe/Moscow  # Validated IANA time zone; current date displays use the Java time zone.
 
