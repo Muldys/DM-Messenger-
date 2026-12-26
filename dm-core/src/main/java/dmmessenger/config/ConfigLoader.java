@@ -63,6 +63,10 @@ public final class ConfigLoader {
         return load(language);
     }
     private ConfigSnapshot load(String requestedLanguage) {
+        return loaderContext(() -> loadSnapshot(requestedLanguage));
+    }
+
+    private ConfigSnapshot loadSnapshot(String requestedLanguage) {
         try {
             Files.createDirectories(directory);
             Map<String, Object> existing = Files.exists(directory.resolve("config.yml")) ? read("config.yml") : Map.of();
@@ -90,9 +94,7 @@ public final class ConfigLoader {
                     || dbFile.isBlank() || relative.getNameCount() == 0) {
                 throw new ConfigException("database.file должен находиться внутри config/dmmessenger");
             }
-            DatabaseOptions db = new DatabaseOptions(dbFile,
-                    integer(database, "busy_timeout_ms", 100, 60_000),
-                    integer(database, "queue_capacity", 16, 65_536));
+            DatabaseOptions db = databaseOptions(database, dbFile);
 
             int maxGroupsPerPlayer = 5;
             int maxGroupNameLength = 16;
@@ -229,6 +231,13 @@ public final class ConfigLoader {
             missingMessages.removeAll(messages.keySet());
             Map<String, Object> messageTemplate = map(ConfigComments.yaml().load(ConfigComments.template("messages.yml", language)), "messages template");
             Map<String, Object> defaultMessages = map(messageTemplate.get("messages"), "messages");
+            // Upgrade only exact old defaults in memory; administrator-owned YAML stays intact.
+            messages.replace("command.status",
+                    "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}.",
+                    string(defaultMessages, "command.status"));
+            messages.replace("command.reload.restart",
+                    "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена.",
+                    string(defaultMessages, "command.reload.restart"));
             for (String key : missingMessages) messages.put(key, string(defaultMessages, key));
             ConfigSnapshot snapshot = new ConfigSnapshot(db, channels, tabs, messages, defaults, buttons,
                     maxGroupsPerPlayer, maxGroupNameLength, groupChatFormat, messengerOptions, securityOptions, customNicknamePrefix);
@@ -277,6 +286,13 @@ public final class ConfigLoader {
 
     /** Persist only the requested voice switches; all other values and comments stay intact. */
     public void setChatVoice(boolean moderation, boolean enabled) {
+        loaderContext(() -> {
+            saveChatVoice(moderation, enabled);
+            return null;
+        });
+    }
+
+    private void saveChatVoice(boolean moderation, boolean enabled) {
         try {
             loadMessengerOptions(); // Reject invalid administrator-owned YAML before writing.
             Path path = directory.resolve("messenger.yml");
@@ -286,6 +302,48 @@ public final class ConfigLoader {
             if (!before.equals(after)) ConfigComments.write(path, after);
         } catch (IOException error) {
             throw new ConfigException("Cannot save voice chat settings", error);
+        }
+    }
+
+    private static DatabaseOptions databaseOptions(Map<String, Object> values, String file) {
+        DatabaseOptions defaults = new DatabaseOptions(file, 5000, 1024);
+        Map<String, Object> settings = new LinkedHashMap<>(Map.ofEntries(
+                Map.entry("type", defaults.backend()), Map.entry("mysql_host", defaults.mysqlHost()),
+                Map.entry("mysql_port", defaults.mysqlPort()), Map.entry("mysql_database", defaults.mysqlDatabase()),
+                Map.entry("mysql_username", defaults.mysqlUsername()), Map.entry("mysql_password", defaults.mysqlPassword()),
+                Map.entry("mysql_ssl_mode", defaults.mysqlSslMode()), Map.entry("pool_size", defaults.poolSize()),
+                Map.entry("worker_threads", defaults.workerThreads()),
+                Map.entry("connection_timeout_ms", defaults.connectionTimeoutMillis())));
+        settings.putAll(values);
+        String backend = string(settings, "type").toLowerCase(java.util.Locale.ROOT);
+        if (!Set.of("sqlite", "mysql").contains(backend)) throw new ConfigException("database.type must be sqlite or mysql");
+        String host = string(settings, "mysql_host"), name = string(settings, "mysql_database");
+        String username = string(settings, "mysql_username");
+        if (!host.matches("[A-Za-z0-9._:\\[\\]-]{1,253}") || !name.matches("[A-Za-z0-9_]{1,64}")
+                || !dmmessenger.security.InputRules.text(username, 128, false))
+            throw new ConfigException("Invalid database MySQL host, database name or username");
+        if (!(settings.get("mysql_password") instanceof String password) || password.length() > 4096)
+            throw new ConfigException("database.mysql_password must be a quoted string of up to 4096 characters");
+        String ssl = string(settings, "mysql_ssl_mode").toUpperCase(java.util.Locale.ROOT);
+        if (!Set.of("DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY").contains(ssl))
+            throw new ConfigException("Invalid database.mysql_ssl_mode");
+        int poolSize = integer(settings, "pool_size", 1, 32);
+        return new DatabaseOptions(file, integer(settings, "busy_timeout_ms", 100, 60_000),
+                integer(settings, "queue_capacity", 16, 65_536), backend, host,
+                integer(settings, "mysql_port", 1, 65535), name, username, password, ssl, poolSize,
+                integer(settings, "worker_threads", 1, poolSize),
+                integer(settings, "connection_timeout_ms", 250, 60_000));
+    }
+
+    private static <T> T loaderContext(java.util.function.Supplier<T> operation) {
+        Thread thread = Thread.currentThread();
+        ClassLoader previousLoader = thread.getContextClassLoader();
+        // Forge resolves transformed parent types through the worker's context loader.
+        thread.setContextClassLoader(ConfigLoader.class.getClassLoader());
+        try {
+            return operation.get();
+        } finally {
+            thread.setContextClassLoader(previousLoader);
         }
     }
 

@@ -105,7 +105,7 @@ public final class ServerRuntime implements AutoCloseable {
         this.groups = new GroupStore(database);
         this.groups.configurePasswords(snapshot.security().passwords());
         this.messenger = new MessengerStore(database);
-        this.permissions = new PermissionService(LuckPermsProvider.get(), config::get);
+        this.permissions = new PermissionService(LuckPermsProvider.get(), config::get, platform::permissionsReady);
         this.chat = new ChatRouter(server, config::get, permissions, this::hasClient,
                 this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups, platform);
         this.chat.setChannelListener(this::onChannelMessage);
@@ -121,21 +121,23 @@ public final class ServerRuntime implements AutoCloseable {
         ConfigLoader loader = new ConfigLoader(directory);
         ConfigSnapshot snapshot = CompletableFuture.supplyAsync(loader::load).join();
         var options = snapshot.database();
-        SqliteStore database = new SqliteStore(directory.resolve(options.file()),
-                options.busyTimeoutMillis(), options.queueCapacity());
+        SqliteStore database = new SqliteStore(directory.resolve(options.file()), options);
+        ServerRuntime runtime = null;
         try {
             // Startup only: the server is not accepting gameplay yet.
             database.initialize().join();
-            ServerRuntime runtime = new ServerRuntime(server, directory, loader, snapshot, database, platform);
+            runtime = new ServerRuntime(server, directory, loader, snapshot, database, platform);
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
             runtime.privateMessages.loadSettings(runtime.messenger.loadPmSettings().join());
-            DMMessenger.LOGGER.info("{} SQLite {}, схема V009; {} каналов, {} вкладок, {} активных мутов",
-                    snapshot.message("system.ready"), database.engineVersion(),
+            DMMessenger.LOGGER.info("{} {}, схема {}; {} каналов, {} вкладок, {} активных мутов",
+                    snapshot.message("system.ready"), database.engineDescription(), database.schemaVersion(),
                     snapshot.channels().size(), snapshot.tabs().size(), runtime.activeMutes.size());
             return runtime;
         } catch (Throwable error) {
-            try { database.close(); } catch (Throwable close) { error.addSuppressed(close); }
+            try {
+                if (runtime != null) runtime.close(); else database.close();
+            } catch (Throwable close) { error.addSuppressed(close); }
             throw error;
         }
     }
@@ -319,6 +321,8 @@ public final class ServerRuntime implements AutoCloseable {
 
     public int status(ServerCommandSource source) {
         String text = config.get().message("command.status")
+                .replace("{database}", database.engineDescription())
+                .replace("{schema}", database.schemaVersion())
                 .replace("{sqlite}", database.engineVersion())
                 .replace("{channels}", Integer.toString(config.get().channels().size()))
                 .replace("{clients}", Integer.toString(clientSessions.size()));
@@ -1610,6 +1614,6 @@ public final class ServerRuntime implements AutoCloseable {
             database.close();
             clientSessions.clear();
         }
-        DMMessenger.LOGGER.info("DM Messenger остановлен: очередь SQLite завершена, соединение закрыто");
+        DMMessenger.LOGGER.info("DM Messenger остановлен: очередь БД завершена, соединение закрыто");
     }
 }

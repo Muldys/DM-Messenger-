@@ -17,19 +17,41 @@ import java.util.UUID;
 public final class ServerController {
     private ServerRuntime runtime;
     private ServerPlatform platform;
+    private CommandDispatcher<ServerCommandSource> pendingCommands;
 
     public ServerRuntime runtime() { return runtime; }
 
-    public void start(MinecraftServer server, Path directory, ServerPlatform platform) {
+    public boolean start(MinecraftServer server, Path directory, ServerPlatform platform) {
+        return start(platform, () -> ServerRuntime.start(server, directory, platform));
+    }
+
+    boolean start(ServerPlatform platform, java.util.function.Supplier<ServerRuntime> startup) {
         if (runtime != null) throw new IllegalStateException("DM Messenger is already running");
         this.platform = java.util.Objects.requireNonNull(platform, "platform");
-        runtime = ServerRuntime.start(server, directory, platform);
+        try {
+            runtime = java.util.Objects.requireNonNull(startup.get(), "runtime");
+            if (pendingCommands != null) {
+                registerCommands(pendingCommands);
+                pendingCommands = null;
+            }
+            return true;
+        } catch (RuntimeException error) {
+            if (runtime != null) {
+                try { runtime.close(); } catch (RuntimeException close) { error.addSuppressed(close); }
+            }
+            runtime = null;
+            this.platform = null;
+            dmmessenger.DMMessenger.LOGGER.error(
+                    "DM Messenger disabled: startup failed. Minecraft will keep running with its normal chat and commands. "
+                            + "Check database.type and the selected database connection/configuration, then restart. "
+                            + "No automatic database transfer or fallback was performed.", error);
+            return false;
+        }
     }
 
     public void stop() {
-        if (runtime != null) {
-            try { runtime.close(); } finally { runtime = null; platform = null; }
-        }
+        try { if (runtime != null) runtime.close(); }
+        finally { runtime = null; platform = null; pendingCommands = null; }
     }
 
     public void tick() { if (runtime != null) runtime.tick(); }
@@ -49,6 +71,12 @@ public final class ServerController {
     }
 
     public void registerCommands(CommandDispatcher<ServerCommandSource> dispatcher) {
+        // The dispatcher exists before the database opens. Preserve vanilla
+        // commands until the selected backend has started successfully.
+        if (runtime == null) {
+            pendingCommands = dispatcher;
+            return;
+        }
         dispatcher.getRoot().getChildren().removeIf(node -> {
             String name = node.getName();
             return "msg".equals(name) || "m".equals(name) || "tell".equals(name) || "w".equals(name)

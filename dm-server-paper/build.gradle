@@ -20,6 +20,8 @@ dependencies {
     implementation project(':dm-protocol')
     implementation project(':dm-audio')
     implementation 'org.xerial:sqlite-jdbc:3.54.1.0'
+    // Keep database logging available in the offline importer as well as Paper.
+    runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.17'
     compileOnly 'io.papermc.paper:paper-api:1.21.1-R0.1-SNAPSHOT'
     compileOnly 'net.luckperms:api:5.4'
     compileOnly('me.clip:placeholderapi:2.12.3') { transitive = false }
@@ -42,13 +44,17 @@ processResources {
 }
 test { useJUnitPlatform() }
 
-// Isolate YAML. SQLite keeps its original JNI package; the adapter selects its JDBC driver explicitly.
+// Isolate bundled libraries. SQLite keeps its original JNI package; the adapter selects its JDBC driver explicitly.
 tasks.named('jar') { archiveClassifier = 'thin' }
 tasks.named('shadowJar') {
     archiveClassifier = ''
     archiveFileName = "DM-Messenger-${project.version}-paper.jar"
     mergeServiceFiles()
     relocate 'org.yaml.snakeyaml', 'dmmessenger.internal.snakeyaml'
+    relocate 'com.zaxxer.hikari', 'dmmessenger.internal.hikari'
+    relocate 'com.mysql', 'dmmessenger.internal.mysql'
+    // The private API/provider forwards to JUL without binding Paper's SLF4J API.
+    relocate 'org.slf4j', 'dmmessenger.internal.slf4j'
     exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class'
 }
 tasks.named('assemble') { dependsOn tasks.named('shadowJar') }

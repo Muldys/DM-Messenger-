@@ -439,7 +439,17 @@ final class ConfigComments {
             Path target = directory.resolve(file);
             String before = Files.readString(target, StandardCharsets.UTF_8);
             String prepared = file.equals("config.yml") ? withLanguage(before, language) : before;
-            if (file.equals("config.yml")) prepared = withNicknamePrefix(prepared);
+            if (file.equals("config.yml")) {
+                prepared = withNicknamePrefix(prepared);
+                Set<String> databaseDefaults = new java.util.HashSet<>(Set.of("type", "mysql_host", "mysql_port",
+                        "mysql_database", "mysql_username", "mysql_password", "mysql_ssl_mode", "pool_size",
+                        "worker_threads", "connection_timeout_ms"));
+                for (Setting setting : settings(prepared))
+                    if (setting.path.size() == 2 && setting.path.getFirst().equals("database"))
+                        databaseDefaults.remove(setting.path.getLast());
+                if (!databaseDefaults.isEmpty()) prepared = addMissingDefaults(prepared,
+                        template(file, language), "database", databaseDefaults);
+            }
             Set<String> missing = missingDefaults.getOrDefault(file, Set.of());
             if (!missing.isEmpty()) {
                 String section = file.equals("permissions.yml") ? "defaults" : "messages";

@@ -31,10 +31,34 @@ public final class DMMessengerPlugin extends JavaPlugin implements Listener {
                 command.setTabCompleter(commands);
             }
             for (var player : getServer().getOnlinePlayers()) runtime.join(player);
-            getLogger().info("DM Messenger " + getPluginMeta().getVersion() + " Paper ready; SQLite V010");
+            getLogger().info("DM Messenger " + getPluginMeta().getVersion() + " Paper ready; " + runtime.databaseDescription());
         } catch (Throwable error) {
-            getLogger().log(java.util.logging.Level.SEVERE, "Cannot start DM Messenger", error);
+            getLogger().log(java.util.logging.Level.SEVERE,
+                    "DM Messenger disabled: startup failed. Minecraft will keep running. "
+                            + "Check database.type and the selected database connection/configuration, then restart. "
+                            + "No automatic database transfer or fallback was performed.", error);
             getServer().getPluginManager().disablePlugin(this);
+            restoreVanillaCommands(getServer().getCommandMap(), this);
+        }
+    }
+
+    static void restoreVanillaCommands(org.bukkit.command.CommandMap commandMap, org.bukkit.plugin.Plugin owner) {
+        var known = commandMap.getKnownCommands();
+        var released = new java.util.HashSet<String>();
+        var owned = new java.util.HashSet<org.bukkit.command.Command>();
+        // Paper's command map forwards to Brigadier: its entry iterator cannot
+        // remove, and inherited HashMap.putIfAbsent bypasses that forwarding.
+        for (var entry : new java.util.HashMap<>(known).entrySet()) {
+            if (!(entry.getValue() instanceof org.bukkit.command.PluginIdentifiableCommand command)
+                    || command.getPlugin() != owner) continue;
+            owned.add(entry.getValue());
+            if (!entry.getKey().contains(":")) released.add(entry.getKey());
+            known.remove(entry.getKey(), entry.getValue());
+        }
+        owned.forEach(command -> command.unregister(commandMap));
+        for (String name : released) {
+            var vanilla = known.get("minecraft:" + name);
+            if (vanilla != null && !known.containsKey(name)) known.put(name, vanilla);
         }
     }
 

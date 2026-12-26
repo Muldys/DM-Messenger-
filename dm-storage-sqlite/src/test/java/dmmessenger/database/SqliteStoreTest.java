@@ -8,6 +8,9 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -101,6 +104,119 @@ class SqliteStoreTest {
                     r.next(); return r.getInt(1);
                 }
             }).join());
+        }
+    }
+
+    @Test void shutdownClosesResourcesWithoutTheFinalWorkersInheritedInterrupt() throws Exception {
+        var closed = new CompletableFuture<Boolean>();
+        var options = new dmmessenger.config.DatabaseOptions("interrupted-close.db", 5000, 64);
+        var store = new SqliteStore(directory.resolve(options.file()), options, path -> {
+            var actual = DriverManager.getConnection("jdbc:sqlite:" + path);
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                    java.sql.Connection.class.getClassLoader(), new Class<?>[] { java.sql.Connection.class },
+                    (proxy, method, arguments) -> {
+                        if (method.getName().equals("close")) {
+                            closed.complete(Thread.currentThread().isInterrupted());
+                            // Like pool shutdown, an already-completed wait must
+                            // still reject an inherited interrupt.
+                            try { new CountDownLatch(0).await(); }
+                            finally { actual.close(); }
+                            return null;
+                        }
+                        try { return method.invoke(actual, arguments); }
+                        catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                    });
+        });
+        try {
+            store.initialize().get(5, TimeUnit.SECONDS);
+            var request = store.submit(c -> {
+                store.close();
+                // No queued task remains: getTask exits without clearing this
+                // flag before invoking terminated on the final worker.
+                Thread.currentThread().interrupt();
+                return true;
+            });
+            assertTrue(request.get(5, TimeUnit.SECONDS));
+            store.close();
+            assertFalse(closed.get(5, TimeUnit.SECONDS));
+        } finally { store.close(); }
+    }
+
+    @Test void completionCallbackCanCloseWithAFullQueueWithoutDeadlock() throws Exception {
+        var store = new SqliteStore(directory.resolve("callback-close.db"), 5000, 1);
+        store.initialize().join();
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            var first = store.submit(c -> {
+                running.countDown();
+                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Test worker timed out");
+                return 1;
+            });
+            assertTrue(running.await(5, TimeUnit.SECONDS));
+            // Attach before completion so close executes synchronously on the
+            // database worker while its only queue slot is occupied.
+            var callback = first.thenRun(store::close);
+            var queued = store.submit(c -> {
+                try (var statement = c.createStatement()) {
+                    statement.executeUpdate("INSERT INTO outbox_events(event_key,event_type,aggregate_id,created_at) "
+                            + "VALUES('queued','test','1',1)");
+                }
+                return 2;
+            });
+            release.countDown();
+            callback.get(5, TimeUnit.SECONDS);
+            assertEquals(2, queued.get(5, TimeUnit.SECONDS));
+            store.close();
+            assertThrows(CompletionException.class, () -> store.submit(c -> 3).join());
+        } finally {
+            release.countDown();
+            store.close();
+        }
+        try (var reopened = new SqliteStore(directory.resolve("callback-close.db"), 5000, 1)) {
+            reopened.initialize().join();
+            assertEquals(1, reopened.submitRead(c -> {
+                try (var statement = c.createStatement(); var rows = statement.executeQuery("SELECT COUNT(*) FROM outbox_events")) {
+                    rows.next(); return rows.getInt(1);
+                }
+            }).join());
+        }
+    }
+
+    @Test void closeWithFullQueueAllowsCompletionCallbacksToSubmitAndObserveRejection() throws Exception {
+        var store = new SqliteStore(directory.resolve("full-close.db"), 5000, 1);
+        store.initialize().join();
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        var first = store.submit(c -> {
+            running.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Test worker timed out");
+            return 1;
+        });
+        assertTrue(running.await(5, TimeUnit.SECONDS));
+        var callback = first.thenCompose(value -> store.submit(c -> 3).handle((result, failure) -> failure));
+        var queued = store.submit(c -> 2);
+        CompletableFuture<Void> closing = new CompletableFuture<>();
+        Thread closer = new Thread(() -> {
+            try { store.close(); closing.complete(null); }
+            catch (Throwable failure) { closing.completeExceptionally(failure); }
+        });
+        closer.start();
+        try {
+            // The closer must have reached its wait with the queue still full.
+            // No timing sleep is needed: wait for its observable blocked state.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (closer.getState() != Thread.State.TIMED_WAITING
+                    && closer.getState() != Thread.State.WAITING && System.nanoTime() < deadline) Thread.onSpinWait();
+            assertTrue(closer.getState() == Thread.State.TIMED_WAITING || closer.getState() == Thread.State.WAITING);
+            release.countDown();
+            assertNotNull(callback.get(5, TimeUnit.SECONDS));
+            assertEquals(2, queued.get(5, TimeUnit.SECONDS));
+            closing.get(5, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            closer.join(5_000);
+            store.close();
         }
     }
 

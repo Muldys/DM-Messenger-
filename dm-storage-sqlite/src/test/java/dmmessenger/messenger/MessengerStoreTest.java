@@ -1,8 +1,9 @@
 package dmmessenger.messenger;
 
+import dmmessenger.database.SqliteStore;
+import dmmessenger.groups.GroupStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import dmmessenger.database.SqliteStore;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -84,6 +85,80 @@ class MessengerStoreTest {
             messages.hideMessageForMe(recipient, "general", staff.id()).join();
             assertTrue(messages.loadChannelHistory(recipient, "general", 0, 10).join().isEmpty());
         }
+    }
+
+    @Test
+    void privateStateRequiresAnExistingConversationAndVisibleMessage() {
+        UUID alice = UUID.randomUUID(), bob = UUID.randomUUID(), carol = UUID.randomUUID();
+        String bobDialog = bob.toString();
+        try (var db = open()) {
+            var messages = new MessengerStore(db);
+            var first = messages.saveMessage(alice, "Alice", bob, "Bob", "first", null, false).join();
+            var reply = messages.saveMessage(bob, "Bob", alice, "Alice", "reply", null, false).join();
+            messages.saveMessage(bob, "Bob", carol, "Carol", "separate", null, false).join();
+
+            messages.hideMessageForMe(alice, bobDialog, Long.MAX_VALUE).join();
+            messages.hideMessageForMe(alice, carol.toString(), first.id()).join();
+            messages.hideMessageForMe(carol, bobDialog, first.id()).join();
+            messages.clearOrDeleteDialog(alice, carol.toString(), true).join();
+            messages.clearOrDeleteDialog(carol, alice.toString(), false).join();
+            messages.clearOrDeleteDialog(alice, "invalid dialog", true).join();
+            assertStateRows(db, 0, 0);
+
+            messages.hideMessageForMe(alice, bobDialog, first.id()).join();
+            assertEquals(List.of(reply), messages.loadHistory(alice, bob, 0, 10).join());
+            assertEquals(List.of(first, reply), messages.loadHistory(bob, alice, 0, 10).join());
+            messages.clearOrDeleteDialog(alice, bobDialog, false).join();
+            messages.hideMessageForMe(alice, bobDialog, reply.id()).join();
+            assertTrue(messages.loadHistory(alice, bob, 0, 10).join().isEmpty());
+            assertEquals(1, messages.markDialogRead(bob, alice).join());
+            assertStateRows(db, 1, 1);
+        }
+    }
+
+    @Test
+    void channelStateRequiresACanonicalDialogAndCurrentAccess() {
+        UUID owner = UUID.randomUUID(), formerMember = UUID.randomUUID();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            var messages = new MessengerStore(db);
+            var group = groups.createGroup(owner, "Owner", "Test Group", "").join().details();
+            String key = Long.toString(group.id());
+            String dialog = "group:" + key;
+            assertTrue(groups.joinGroup(group.id(), formerMember, "Member", "").join().ok());
+
+            messages.markChannelRead(owner, dialog).join();
+            messages.clearOrDeleteDialog(owner, dialog, false).join();
+            assertStateRows(db, 0, 0);
+
+            var message = messages.saveChannelMessage("group", key, "group", owner, "Owner", "hello", List.of(owner, formerMember)).join();
+            assertTrue(groups.kickMember(group.id(), owner, formerMember).join().ok());
+            messages.markChannelRead(formerMember, dialog).join();
+            messages.hideMessageForMe(formerMember, dialog, message.id()).join();
+            messages.clearOrDeleteDialog(formerMember, dialog, true).join();
+            messages.clearOrDeleteDialog(owner, "group:0" + key, true).join();
+            messages.markChannelRead(owner, "group:" + Long.MAX_VALUE).join();
+            messages.markChannelRead(owner, "group:invalid").join();
+            messages.clearOrDeleteDialog(owner, "admin", true, Set.of("global")).join();
+            assertStateRows(db, 0, 0);
+
+            messages.markChannelRead(owner, dialog).join();
+            assertEquals(0, messages.loadChannelDialogSummary(owner, dialog).join().unreadCount());
+            messages.clearOrDeleteDialog(owner, dialog, true).join();
+            assertTrue(messages.loadChannelDialogSummary(owner, dialog).join().hidden());
+            assertTrue(messages.loadChannelHistory(owner, dialog, 0, 10).join().isEmpty());
+            assertStateRows(db, 0, 1);
+        }
+    }
+
+    private static void assertStateRows(SqliteStore db, int hiddenMessages, int dialogs) {
+        var counts = db.submit(c -> {
+            try (var statement = c.createStatement(); var rows = statement.executeQuery(
+                    "SELECT (SELECT COUNT(*) FROM messenger_hidden_messages), (SELECT COUNT(*) FROM messenger_dialog_state)")) {
+                rows.next();
+                return List.of(rows.getInt(1), rows.getInt(2));
+            }
+        }).join();
+        assertEquals(List.of(hiddenMessages, dialogs), counts);
     }
 
     @Test

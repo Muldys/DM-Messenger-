@@ -1,5 +1,6 @@
 package dmmessenger.database;
 
+import dmmessenger.config.DatabaseOptions;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class SqliteStore implements dmmessenger.moderation.ModerationRepository {
     private static final String[] MIGRATIONS = {
@@ -40,7 +42,13 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     private final Path file;
     private final int busyTimeout;
     private final ConnectionFactory connectionFactory;
+    private final DatabaseOptions options;
+    private final java.util.Set<Thread> workerThreads = ConcurrentHashMap.newKeySet();
+    private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private Connection connection;
+    private volatile MySqlBackend mysql;
+    private volatile boolean initialized;
+    private boolean initializing;
     private volatile String engineVersion = "not opened";
     private boolean closing;
 
@@ -48,29 +56,76 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     public interface ConnectionFactory { Connection open(Path file) throws Exception; }
 
     public SqliteStore(Path file, int busyTimeout, int queueCapacity) {
-        this(file, busyTimeout, queueCapacity, path -> {
+        this(file, new DatabaseOptions(file.toString(), busyTimeout, queueCapacity));
+    }
+
+    /** Allows an adapter to isolate its JDBC driver from other server plugins. */
+    public SqliteStore(Path file, int busyTimeout, int queueCapacity, ConnectionFactory connectionFactory) {
+        this(file, new DatabaseOptions(file.toString(), busyTimeout, queueCapacity), connectionFactory);
+    }
+
+    public SqliteStore(Path file, DatabaseOptions options) {
+        this(file, options, path -> {
             Class.forName("org.sqlite.JDBC");
             return DriverManager.getConnection("jdbc:sqlite:" + path);
         });
     }
 
-    /** Allows an adapter to isolate its JDBC driver from other server plugins. */
-    public SqliteStore(Path file, int busyTimeout, int queueCapacity, ConnectionFactory connectionFactory) {
+    /** The explicit connection factory is used only by the SQLite backend. */
+    public SqliteStore(Path file, DatabaseOptions options, ConnectionFactory connectionFactory) {
         this.file = file.toAbsolutePath().normalize();
-        this.busyTimeout = busyTimeout;
+        this.options = java.util.Objects.requireNonNull(options);
+        if (!"sqlite".equals(options.backend()) && !"mysql".equals(options.backend()))
+            throw new IllegalArgumentException("Unsupported database backend: " + options.backend());
+        if (options.workerThreads() < 1 || options.workerThreads() > 64
+                || options.poolSize() < 1 || options.poolSize() > 64
+                || options.connectionTimeoutMillis() < 250 || options.connectionTimeoutMillis() > 60_000)
+            throw new IllegalArgumentException("Invalid database worker, pool or timeout bounds");
+        this.busyTimeout = options.busyTimeoutMillis();
         this.connectionFactory = java.util.Objects.requireNonNull(connectionFactory);
-        this.executor = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(queueCapacity), task -> {
-                    Thread thread = new Thread(task, "dmmessenger-sqlite");
+        int workers = "mysql".equals(options.backend()) ? options.workerThreads() : 1;
+        this.executor = new ThreadPoolExecutor(workers, workers, 0, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(options.queueCapacity()), task -> {
+                    Thread thread = new Thread(task, "dmmessenger-" + options.backend());
                     thread.setDaemon(false);
+                    workerThreads.add(thread);
                     return thread;
-                }, new ThreadPoolExecutor.AbortPolicy());
-        executor.prestartCoreThread();
+                }, new ThreadPoolExecutor.AbortPolicy()) {
+            @Override protected void terminated() {
+                // ThreadPoolExecutor may enter this hook on an interrupted final
+                // worker. Resource shutdown uses interruptible waits internally.
+                boolean interrupted = Thread.interrupted();
+                try {
+                    if (mysql != null) mysql.close();
+                    if (connection != null) {
+                        try { connection.close(); } finally { connection = null; }
+                    }
+                    closed.complete(null);
+                } catch (Throwable failure) { closed.completeExceptionally(failure); }
+                finally { if (interrupted) Thread.currentThread().interrupt(); }
+            }
+        };
+        executor.prestartAllCoreThreads();
     }
 
     public CompletableFuture<Void> initialize() {
         return execute(c -> {
-            if (connection != null) throw new IllegalStateException("БД уже открыта");
+            synchronized (this) {
+                if (initializing) throw new IllegalStateException("Database is already initialized or initialization was attempted");
+                initializing = true;
+            }
+            if ("mysql".equals(options.backend())) {
+                MySqlBackend backend = new MySqlBackend(options);
+                try {
+                    engineVersion = backend.initialize();
+                    mysql = backend;
+                    initialized = true;
+                } catch (Exception | Error failure) {
+                    backend.close();
+                    throw failure;
+                }
+                return null;
+            }
             Files.createDirectories(file.getParent());
             connection = connectionFactory.open(file);
             try (var statement = connection.createStatement()) {
@@ -86,20 +141,31 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             if (compareVersion(engineVersion, "3.27.0") < 0)
                 throw new SQLException("SQLite слишком старый для выбранного режима WAL и VACUUM INTO: " + engineVersion);
             migrate();
+            initialized = true;
             return null;
-        }, false);
+        }, false, false);
     }
 
-    public <T> CompletableFuture<T> submit(SqlWork<T> work) { return execute(work, true); }
+    public <T> CompletableFuture<T> submit(SqlWork<T> work) { return execute(work, true, false); }
 
-    private synchronized <T> CompletableFuture<T> execute(SqlWork<T> work, boolean requireConnection) {
+    /** Pure queries may use separate repeatable-read MySQL transactions concurrently. */
+    public <T> CompletableFuture<T> submitRead(SqlWork<T> work) { return execute(work, true, true); }
+
+    private synchronized <T> CompletableFuture<T> execute(SqlWork<T> work, boolean requireConnection, boolean readOnly) {
         CompletableFuture<T> future = new CompletableFuture<>();
-        if (closing) return CompletableFuture.failedFuture(new IllegalStateException("SQLite закрывается"));
+        if (closing) return CompletableFuture.failedFuture(new IllegalStateException("Database is closing"));
         try {
             executor.execute(() -> {
                 try {
-                    if (requireConnection && connection == null) throw new IllegalStateException("SQLite ещё не открыт");
-                    future.complete(work.run(connection));
+                    if (requireConnection && !initialized) throw new IllegalStateException("Database is not initialized");
+                    if (requireConnection && "mysql".equals(options.backend())) {
+                        MySqlBackend backend = mysql;
+                        if (backend == null) throw new IllegalStateException("MySQL is not initialized");
+                        future.complete(backend.execute(work, readOnly));
+                    } else {
+                        if (requireConnection && connection == null) throw new IllegalStateException("SQLite ещё не открыт");
+                        future.complete(work.run(connection));
+                    }
                 } catch (Throwable error) {
                     future.completeExceptionally(error);
                 }
@@ -166,6 +232,33 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     }
 
     public String engineVersion() { return engineVersion; }
+    public String backendName() { return "mysql".equals(options.backend()) ? "MySQL" : "SQLite"; }
+    public String schemaVersion() {
+        return "mysql".equals(options.backend()) ? "V001" : String.format(Locale.ROOT, "V%03d", MIGRATIONS.length);
+    }
+    public String engineDescription() { return backendName() + " " + engineVersion; }
+
+    /** Verify an offline import source without opening it for writes or migrating it. */
+    public static void verifyCurrentSqliteSchema(Connection source) throws Exception {
+        if (SqlDialect.of(source) != SqlDialect.SQLITE) throw new SQLException("Source must be SQLite");
+        int expectedVersion = 1;
+        try (var query = source.createStatement();
+             var rows = query.executeQuery("SELECT version, checksum FROM schema_migrations ORDER BY version")) {
+            while (rows.next()) {
+                int version = rows.getInt(1);
+                if (version != expectedVersion || version > MIGRATIONS.length)
+                    throw new SQLException("Source must have a complete current SQLite migration history");
+                try (InputStream resource = SqliteStore.class.getResourceAsStream(MIGRATIONS[version - 1])) {
+                    if (resource == null) throw new SQLException("Missing SQLite migration " + version);
+                    String checksum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(resource.readAllBytes()));
+                    if (!checksum.equals(rows.getString(2))) throw new SQLException("Source SQLite migration checksum mismatch: " + version);
+                }
+                expectedVersion++;
+            }
+        }
+        if (expectedVersion != MIGRATIONS.length + 1)
+            throw new SQLException("Source must have a complete current SQLite migration history");
+    }
 
 
 
@@ -195,7 +288,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                     insert.executeUpdate();
                 }
                 try (var idStmt = connection.createStatement();
-                     var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                     var keys = idStmt.executeQuery(SqlDialect.of(connection).lastInsertIdQuery())) {
                     if (!keys.next()) throw new SQLException("Не получен ID созданного репорта");
                     reportId = keys.getLong(1);
                 }
@@ -221,7 +314,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
 
     @Override
     public CompletableFuture<java.util.List<ReportSummary>> listReports(java.util.UUID authorFilterOrNull, int limit) {
-        return this.<java.util.List<ReportSummary>>submit(connection -> {
+        return this.<java.util.List<ReportSummary>>submitRead(connection -> {
             java.util.List<ReportSummary> result = new java.util.ArrayList<>();
             String sql = "SELECT " + REPORT_COLUMNS + " FROM reports"
                     + (authorFilterOrNull != null ? " WHERE author_uuid = ?" : "")
@@ -244,7 +337,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
 
     @Override
     public CompletableFuture<ReportSummary> getReport(long reportId) {
-        return submit(connection -> {
+        return submitRead(connection -> {
             try (var query = connection.prepareStatement(
                     "SELECT " + REPORT_COLUMNS + " FROM reports WHERE id = ?")) {
                 query.setLong(1, reportId);
@@ -294,21 +387,31 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                 }
                 String actorId = actorUuid.toString();
                 try (var update = connection.prepareStatement("""
-                        UPDATE reports SET status = ?1, updated_at = ?2, version = version + 1,
-                            assigned_moderator_uuid = CASE ?1
-                                WHEN 'IN_PROGRESS' THEN ?3 WHEN 'OPEN' THEN NULL ELSE assigned_moderator_uuid END,
-                            assigned_moderator_name = CASE ?1
-                                WHEN 'IN_PROGRESS' THEN ?4 WHEN 'OPEN' THEN NULL ELSE assigned_moderator_name END,
-                            resolved_moderator_uuid = CASE ?1 WHEN 'RESOLVED' THEN ?3 END,
-                            resolved_moderator_name = CASE ?1 WHEN 'RESOLVED' THEN ?4 END
-                        WHERE id = ?5
+                        UPDATE reports SET status = ?, updated_at = ?, version = version + 1,
+                            assigned_moderator_uuid = CASE ?
+                                WHEN 'IN_PROGRESS' THEN ? WHEN 'OPEN' THEN NULL ELSE assigned_moderator_uuid END,
+                            assigned_moderator_name = CASE ?
+                                WHEN 'IN_PROGRESS' THEN ? WHEN 'OPEN' THEN NULL ELSE assigned_moderator_name END,
+                            resolved_moderator_uuid = CASE ? WHEN 'RESOLVED' THEN ? END,
+                            resolved_moderator_name = CASE ? WHEN 'RESOLVED' THEN ? END
+                        WHERE id = ? AND status = ?
                         """)) {
                     update.setString(1, toStatus);
                     update.setLong(2, now);
-                    update.setString(3, actorId);
-                    update.setString(4, actorName);
-                    update.setLong(5, reportId);
-                    update.executeUpdate();
+                    update.setString(3, toStatus);
+                    update.setString(4, actorId);
+                    update.setString(5, toStatus);
+                    update.setString(6, actorName);
+                    update.setString(7, toStatus);
+                    update.setString(8, actorId);
+                    update.setString(9, toStatus);
+                    update.setString(10, actorName);
+                    update.setLong(11, reportId);
+                    update.setString(12, fromStatus);
+                    if (update.executeUpdate() != 1) {
+                        connection.rollback();
+                        return false;
+                    }
                 }
                 try (var history = connection.prepareStatement(
                         "INSERT INTO report_status_history(report_id, actor_uuid, actor_name, from_status, to_status, changed_at) "
@@ -363,7 +466,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     }
 
     public CompletableFuture<Boolean> isIgnored(java.util.UUID ownerUuid, java.util.UUID targetUuid) {
-        return this.<Boolean>submit(connection -> {
+        return this.<Boolean>submitRead(connection -> {
             try (var check = connection.prepareStatement(
                     "SELECT 1 FROM ignored_players WHERE owner_uuid = ? AND ignored_uuid = ?")) {
                 check.setString(1, ownerUuid.toString());
@@ -435,7 +538,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     }
 
     public CompletableFuture<java.util.Map<java.util.UUID, ActiveMute>> loadActiveMutes() {
-        return this.<java.util.Map<java.util.UUID, ActiveMute>>submit(connection -> {
+        return this.<java.util.Map<java.util.UUID, ActiveMute>>submitRead(connection -> {
             long now = Instant.now().toEpochMilli();
             java.util.Map<java.util.UUID, ActiveMute> mutes = new java.util.HashMap<>();
             try (var ps = connection.prepareStatement(
@@ -469,10 +572,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             try (var ps = connection.prepareStatement(
                     "INSERT INTO player_settings(player_uuid, last_known_name, custom_nickname, updated_at) "
                             + "VALUES(?,?,?,?) "
-                            + "ON CONFLICT(player_uuid) DO UPDATE SET "
-                            + "last_known_name = excluded.last_known_name, "
-                            + "custom_nickname = excluded.custom_nickname, "
-                            + "updated_at = excluded.updated_at")) {
+                            + SqlDialect.of(connection).upsert("player_uuid", "last_known_name", "custom_nickname", "updated_at"))) {
                 ps.setString(1, playerUuid.toString());
                 ps.setString(2, lastKnownName);
                 if (nicknameOrNull != null) ps.setString(3, nicknameOrNull);
@@ -485,7 +585,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     }
 
     public CompletableFuture<java.util.Map<java.util.UUID, String>> loadCustomNicknames() {
-        return this.<java.util.Map<java.util.UUID, String>>submit(connection -> {
+        return this.<java.util.Map<java.util.UUID, String>>submitRead(connection -> {
             java.util.Map<java.util.UUID, String> map = new java.util.HashMap<>();
             try (var ps = connection.prepareStatement(
                     "SELECT player_uuid, custom_nickname FROM player_settings WHERE custom_nickname IS NOT NULL");
@@ -499,33 +599,33 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
         });
     }
 
+    /**
+     * Drain accepted work and close resources. A database-worker callback only
+     * requests shutdown, since waiting for its own worker would deadlock; an
+     * external caller can subsequently call close again to await completion.
+     */
     @Override
     public void close() {
-        CompletableFuture<Void> finished = new CompletableFuture<>();
         synchronized (this) {
-            if (closing) return;
-            closing = true;
-            Runnable close = () -> {
-                try {
-                    if (connection != null) {
-                        try { connection.close(); } finally { connection = null; }
-                    }
-                    finished.complete(null);
-                } catch (Throwable e) { finished.completeExceptionally(e); }
-            };
-            try { executor.getQueue().put(close); }
-            catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Остановка SQLite прервана", error);
+            if (!closing) {
+                closing = true;
+                // shutdown drains accepted work without adding a close task to
+                // the bounded queue. Resource closure happens in terminated().
+                executor.shutdown();
             }
-            executor.shutdown();
         }
-        finished.join();
+        // Completion callbacks execute on database workers. They may request
+        // shutdown, but must return so their own worker can finish and drain.
+        if (workerThreads.contains(Thread.currentThread())) return;
         try {
-            if (!executor.awaitTermination(30, TimeUnit.SECONDS)) throw new IllegalStateException("Поток SQLite не завершился");
+            closed.get(30, TimeUnit.SECONDS);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Остановка SQLite прервана", error);
+            throw new IllegalStateException("Database shutdown interrupted", error);
+        } catch (java.util.concurrent.ExecutionException error) {
+            throw new IllegalStateException("Could not close the database", error.getCause());
+        } catch (java.util.concurrent.TimeoutException error) {
+            throw new IllegalStateException("Database worker did not finish in 30 seconds; accepted work continues draining", error);
         }
     }
 

@@ -44,6 +44,8 @@ public final class DataImport {
             }
             // Validate copies. ConfigLoader can update comments only in the staging directory.
             var snapshot = new ConfigLoader(stage).load();
+            if (!"sqlite".equals(snapshot.database().backend()))
+                throw new IOException("This directory import requires SQLite. Use DatabaseImport for SQLite to MySQL conversion.");
             Path databaseRelative = Path.of(snapshot.database().file());
             Path originalDatabase = source.resolve(databaseRelative).normalize();
             rejectLinks(originalDatabase);

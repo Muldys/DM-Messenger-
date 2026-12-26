@@ -6,7 +6,12 @@ repositories { mavenCentral() }
 
 dependencies {
     api project(':dm-core')
-    runtimeOnly 'org.xerial:sqlite-jdbc:3.54.1.0'
+    implementation 'com.zaxxer:HikariCP:7.1.0'
+    implementation('com.mysql:mysql-connector-j:26.10.0') {
+        // Only JDBC is used; Connector/J's protobuf dependency serves X DevAPI.
+        exclude group: 'com.google.protobuf', module: 'protobuf-java'
+    }
+    implementation 'org.xerial:sqlite-jdbc:3.54.1.0'
     testImplementation platform('org.junit:junit-bom:5.11.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

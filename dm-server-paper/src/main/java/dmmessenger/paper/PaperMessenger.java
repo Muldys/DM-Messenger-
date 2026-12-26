@@ -216,16 +216,37 @@ final class PaperMessenger {
         runtime.messenger.saveChannelMessage(channelType, dialog.startsWith("group:") ? dialog.substring(6) : dialog,
                 type, sender, name, body, recipients).whenComplete((saved, error) -> runtime.execute(() -> {
             if (error != null) { runtime.logFailure("Cannot save channel message", error); return; }
-            for (UUID id : recipients) {
-                Player viewer = Bukkit.getPlayer(id);
-                if (!runtime.current(viewer) || !runtime.hasClient(id)) continue;
-                if (!"group".equals(type) && !runtime.readableTypes(viewer).contains(type)) continue;
-                authorizeChannel(viewer, savedDialog, allowed -> {
-                    if (allowed) runtime.send(id, new Messages.MessengerEvent(savedDialog, title(savedDialog), "", true,
-                            new Messages.MessageEntry(saved.id(), id.equals(sender), body(type, name, body), -1, 0, saved.createdAt(), id.equals(sender))));
-                });
+            if (saved == null) return;
+            List<Player> viewers = recipients.stream().map(Bukkit::getPlayer).filter(runtime::current)
+                    .filter(player -> runtime.hasClient(player.getUniqueId())).toList();
+            if (viewers.isEmpty()) return;
+            if ("group".equals(channelType)) {
+                runtime.groups().getGroupMemberUuids(Long.parseLong(saved.channelKey())).whenComplete((members, failure) ->
+                        runtime.execute(() -> {
+                            if (failure != null) { runtime.logFailure("Cannot check group message audience", failure); return; }
+                            sendChannelEvent(savedDialog, saved, viewers, new HashSet<>(members));
+                        }));
+            } else {
+                sendChannelEvent(savedDialog, saved, viewers, null);
             }
         }));
+    }
+
+    private void sendChannelEvent(String dialog, MessengerRepository.ChannelMessage saved,
+                                  List<Player> viewers, Set<UUID> groupMembers) {
+        String text = body(saved.subType(), saved.senderName(), saved.body());
+        for (Player viewer : viewers) {
+            UUID id = viewer.getUniqueId();
+            if (groupMembers != null && !groupMembers.contains(id)) continue;
+            if (!runtime.current(viewer) || !runtime.hasClient(id)) continue;
+            if (groupMembers == null) {
+                Set<String> readable = runtime.readableTypes(viewer);
+                if (!readable.contains(saved.subType()) || ("admin".equals(dialog) && !readable.contains("admin"))) continue;
+            }
+            boolean outgoing = id.equals(saved.senderUuid());
+            runtime.send(id, new Messages.MessengerEvent(dialog, title(dialog), "", true,
+                    new Messages.MessageEntry(saved.id(), outgoing, text, -1, 0, saved.createdAt(), outgoing)));
+        }
     }
 
     static Messages.MessageEntry privateEntry(MessengerRepository.SavedMessage row, boolean outgoing) {

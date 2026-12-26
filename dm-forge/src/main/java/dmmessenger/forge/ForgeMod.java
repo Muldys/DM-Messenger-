@@ -10,8 +10,9 @@ import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 @Mod(DMMessenger.ID)
 public final class ForgeMod {
     public ForgeMod(FMLJavaModLoadingContext context) {
+        ForgeNetwork.initialize();
+        DistExecutor.unsafeRunWhenOn(Dist.DEDICATED_SERVER, () -> () -> new ForgeServerBootstrap());
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
-            ForgeNetwork.initialize();
             ForgeClientPlatform.initialize(context.getModEventBus());
         });
     }

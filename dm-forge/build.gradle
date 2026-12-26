@@ -11,26 +11,20 @@ base { archivesName = 'DM-Messenger-forge' }
 
 repositories { mavenCentral() }
 
-def sharedProjects = [':dm-core', ':dm-protocol', ':dm-audio']
+def sharedProjects = [':dm-core', ':dm-storage-sqlite', ':dm-protocol', ':dm-audio']
 sharedProjects.each { evaluationDependsOn it }
 
 sourceSets.main {
     java {
         srcDir rootProject.file('src/main/java')
         srcDir rootProject.file('src/client/java')
-        exclude 'dmmessenger/platform/**'
-        exclude 'dmmessenger/server/**'
-        exclude 'dmmessenger/chat/**'
-        exclude 'dmmessenger/reports/**'
-        exclude 'dmmessenger/permissions/**'
-        exclude 'dmmessenger/mixin/**'
+        exclude 'dmmessenger/server/DMMessengerServer.java'
         exclude '**/platform/fabric/**'
     }
     resources {
         srcDir rootProject.file('src/main/resources')
         srcDir rootProject.file('src/client/resources')
         exclude 'fabric.mod.json'
-        exclude 'dmmessenger.server.mixins.json'
     }
     runtimeClasspath += files(sharedProjects.collect { project(it).sourceSets.main.output })
 }
@@ -43,7 +37,8 @@ loom {
         }
     }
     forge {
-        mixinConfigs = ['dmmessenger.client.mixins.json']
+        mixinConfigs = ['dmmessenger.client.mixins.json', 'dmmessenger.server.mixins.json',
+                        'dmmessenger.forge.mixins.json']
     }
     runs {
         server { runDir 'run/server' }
@@ -57,12 +52,19 @@ dependencies {
     forge 'net.minecraftforge:forge:1.21.1-52.1.20'
 
     sharedProjects.each { shared -> compileOnly project(shared) }
+    compileOnly 'net.luckperms:api:5.4'
     ['org.yaml:snakeyaml:2.7',
+     'org.xerial:sqlite-jdbc:3.54.1.0',
      'io.github.jaredmdobson:concentus:1.0.2'].each { library ->
         implementation include(library)
         forgeRuntimeLibrary library
     }
     modImplementation include('io.github.llamalad7:mixinextras-forge:0.4.1')
+    ['com.zaxxer:HikariCP:7.1.0', 'com.mysql:mysql-connector-j:26.10.0'].each { library ->
+        implementation(library) { transitive = false }
+        include(library) { transitive = false }
+        forgeRuntimeLibrary(library) { transitive = false }
+    }
     compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
     runtimeOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
     forgeRuntimeLibrary 'io.github.llamalad7:mixinextras-common:0.4.1'
@@ -70,6 +72,8 @@ dependencies {
 }
 
 tasks.named('jar') {
+    // Shared modules use overlapping DM packages, so keep them in the mod's
+    // module. External libraries retain their own nested JAR/module metadata.
     sharedProjects.each { shared ->
         dependsOn "${shared}:jar"
         from({ zipTree(project(shared).tasks.named('jar').get().archiveFile.get().asFile) }) {

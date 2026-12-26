@@ -88,7 +88,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         configuration = new AtomicReference<>(snapshot);
         guard = new RequestGuard(snapshot.security());
         database = new SqliteStore(directory.resolve(snapshot.database().file()),
-                snapshot.database().busyTimeoutMillis(), snapshot.database().queueCapacity(),
+                snapshot.database(),
                 path -> org.sqlite.JDBC.createConnection("jdbc:sqlite:" + path, new java.util.Properties()));
         try {
             database.initialize().join();
@@ -114,12 +114,13 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                     new PacketIngressGuard(guard, () -> config().security()), () -> config().security());
         } catch (Throwable error) {
             files.shutdownNow();
-            database.close();
+            try { database.close(); } catch (Throwable close) { error.addSuppressed(close); }
             throw error;
         }
     }
 
     public ConfigSnapshot config() { return configuration.get(); }
+    String databaseDescription() { return database.engineDescription() + "; schema " + database.schemaVersion(); }
     public GroupStore groups() { return groups; }
     public ModerationRepository moderation() { return database; }
     public RequestGuard guard() { return guard; }
@@ -336,7 +337,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
 
     void status(CommandSender source) {
         long clients = Bukkit.getOnlinePlayers().stream().filter(p -> hasClient(p.getUniqueId())).count();
-        notice(source, config().message("command.status").replace("{sqlite}", database.engineVersion())
+        notice(source, config().message("command.status")
+                .replace("{database}", database.engineDescription()).replace("{schema}", database.schemaVersion())
+                .replace("{sqlite}", database.engineVersion())
                 .replace("{channels}", String.valueOf(config().channels().size())).replace("{clients}", String.valueOf(clients)));
     }
 

@@ -8,7 +8,17 @@ import net.minecraft.server.network.ServerPlayNetworkHandler;
 
 /** Associates the current Netty decoding call with its authenticated play connection, never a payload UUID. */
 public final class FabricPacketIngress {
-    private record Context(PacketIngressGuard guard, java.util.UUID player) { }
+    private static final class Context {
+        private final PacketIngressGuard guard;
+        private final java.util.UUID player;
+        private boolean admitted;
+        private boolean malformed;
+
+        private Context(PacketIngressGuard guard, java.util.UUID player) {
+            this.guard = guard;
+            this.player = player;
+        }
+    }
     private static volatile PacketIngressGuard active;
     private static final ThreadLocal<Context> DECODING = new ThreadLocal<>();
     private FabricPacketIngress() { }
@@ -25,14 +35,23 @@ public final class FabricPacketIngress {
 
     public static void exit() { DECODING.remove(); }
 
-    static void beforeDecode(int bytes) {
+    public static boolean isDecoding() { return DECODING.get() != null; }
+
+    public static void beforeDecode(int bytes) {
         Context context = DECODING.get();
-        if (context != null && !context.guard.allow(context.player, bytes))
+        if (context == null || context.admitted) return;
+        if (!context.guard.allow(context.player, bytes))
             throw new DecoderException("DM Messenger incoming payload limit exceeded");
+        context.admitted = true;
     }
 
-    static void malformed() {
+    public static boolean malformed() {
         Context context = DECODING.get();
-        if (context != null) context.guard.malformed(context.player);
+        if (context == null) return false;
+        if (!context.malformed) {
+            context.guard.malformed(context.player);
+            context.malformed = true;
+        }
+        return true;
     }
 }

@@ -1,11 +1,14 @@
 package dmmessenger.forge;
 
 import dmmessenger.network.*;
+import dmmessenger.security.PacketIngressGuard;
+import dmmessenger.server.ServerController;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.ClientConnection;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.util.Identifier;
 import net.minecraftforge.event.network.CustomPayloadEvent;
 import net.minecraftforge.network.ChannelBuilder;
@@ -20,19 +23,22 @@ import java.util.function.BiConsumer;
 /** Optional plugin channels using the same identifiers and bytes as Fabric and Paper. */
 public final class ForgeNetwork {
     private static final Map<Identifier, PayloadType<?>> PAYLOADS = new LinkedHashMap<>();
+    private static volatile ServerState serverState;
     private static boolean initialized;
+
+    private record ServerState(ServerController controller, PacketIngressGuard ingress) { }
 
     private ForgeNetwork() { }
 
     public static synchronized void initialize() {
         if (initialized) return;
         initialized = true;
-        serverbound(HelloPayload.ID, HelloPayload.CODEC);
-        serverbound(TabChatSendPayload.ID, TabChatSendPayload.CODEC);
-        serverbound(GroupActionPayload.ID, GroupActionPayload.CODEC);
-        serverbound(MessengerActionPayload.ID, MessengerActionPayload.CODEC);
-        serverbound(VoiceSendPayload.ID, VoiceSendPayload.CODEC);
-        serverbound(VoiceRequestPayload.ID, VoiceRequestPayload.CODEC);
+        serverbound(HelloPayload.ID, HelloPayload.CODEC, ServerController::receive);
+        serverbound(TabChatSendPayload.ID, TabChatSendPayload.CODEC, ServerController::receive);
+        serverbound(GroupActionPayload.ID, GroupActionPayload.CODEC, ServerController::receive);
+        serverbound(MessengerActionPayload.ID, MessengerActionPayload.CODEC, ServerController::receive);
+        serverbound(VoiceSendPayload.ID, VoiceSendPayload.CODEC, ServerController::receive);
+        serverbound(VoiceRequestPayload.ID, VoiceRequestPayload.CODEC, ServerController::receive);
         clientbound(WelcomePayload.ID, WelcomePayload.CODEC);
         clientbound(TabsSyncPayload.ID, TabsSyncPayload.CODEC);
         clientbound(TabMessagePayload.ID, TabMessagePayload.CODEC);
@@ -47,9 +53,16 @@ public final class ForgeNetwork {
         clientbound(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
     }
 
+    @FunctionalInterface
+    private interface ServerReceiver<T> {
+        void receive(ServerController controller, ServerPlayerEntity player, T payload);
+    }
+
     private static <T extends CustomPayload> void serverbound(CustomPayload.Id<T> id,
-            PacketCodec<RegistryByteBuf, T> codec) {
-        define(id, codec).serverbound = true;
+            PacketCodec<RegistryByteBuf, T> codec, ServerReceiver<T> receiver) {
+        PayloadType<T> type = define(id, codec);
+        type.serverbound = true;
+        type.serverReceiver = receiver;
     }
 
     private static <T extends CustomPayload> void clientbound(CustomPayload.Id<T> id,
@@ -86,6 +99,21 @@ public final class ForgeNetwork {
         return (PayloadType<T>) type;
     }
 
+    public static void activateServer(ServerController controller) {
+        var runtime = java.util.Objects.requireNonNull(controller.runtime(), "runtime");
+        serverState = new ServerState(controller, new PacketIngressGuard(runtime.requestGuard(), runtime::securityOptions));
+        FabricPacketIngress.activate(serverState.ingress());
+    }
+
+    public static void deactivateServer() {
+        FabricPacketIngress.close();
+        serverState = null;
+    }
+
+    public static boolean isRegistered(Identifier id) { return PAYLOADS.containsKey(id); }
+
+    public static boolean isServerActive() { return serverState != null; }
+
     public static boolean canSend(ClientConnection connection, CustomPayload.Id<?> id) {
         return connection != null && connection.isOpen()
                 && NetworkContext.get(connection).getRemoteChannels().contains(id.id());
@@ -95,6 +123,14 @@ public final class ForgeNetwork {
         if (!canSend(connection, payload.getId())) return;
         PayloadType<?> type = type(payload.getId());
         if (!type.serverbound) throw new IllegalArgumentException("Not a client request: " + payload.getId());
+        sendTyped(connection, payload, type);
+    }
+
+    public static void sendToPlayer(ServerPlayerEntity player, CustomPayload payload) {
+        ClientConnection connection = player.networkHandler.getConnection();
+        if (!canSend(connection, payload.getId())) return;
+        PayloadType<?> type = type(payload.getId());
+        if (!type.clientbound) throw new IllegalArgumentException("Not a server response: " + payload.getId());
         sendTyped(connection, payload, type);
     }
 
@@ -112,6 +148,7 @@ public final class ForgeNetwork {
         private final EventNetworkChannel channel;
         private boolean serverbound;
         private boolean clientbound;
+        private ServerReceiver<T> serverReceiver;
         private BiConsumer<T, ClientConnection> clientReceiver;
 
         private PayloadType(CustomPayload.Id<T> id, PacketCodec<RegistryByteBuf, T> codec) {
@@ -127,15 +164,35 @@ public final class ForgeNetwork {
             if (raw == null) return;
             ClientConnection connection = context.getConnection();
             var listener = connection.getPacketListener();
+            ServerState state = context.isServerSide() ? serverState : null;
+            ServerPlayerEntity sender = context.isServerSide() ? context.getSender() : null;
             try {
-                if (!context.isClientSide() || !clientbound || clientReceiver == null) return;
+                if (context.isServerSide()) {
+                    if (!serverbound || serverReceiver == null || state == null || sender == null
+                            || sender.networkHandler != listener) return;
+                } else if (!clientbound || clientReceiver == null) {
+                    return;
+                }
                 // Forge preserves registry context when wrapping a PLAY payload's raw bytes.
                 if (!(raw instanceof RegistryByteBuf buffer)) return;
-                T payload = codec.decode(buffer);
-                if (buffer.isReadable()) throw new DecoderException("Trailing DM Messenger payload bytes");
+                T payload;
+                try {
+                    payload = codec.decode(buffer);
+                    if (buffer.isReadable()) throw new DecoderException("Trailing DM Messenger payload bytes");
+                } catch (RuntimeException error) {
+                    if (state != null && sender != null && !FabricPacketIngress.malformed())
+                        state.ingress.malformed(sender.getUuid());
+                    throw error;
+                }
                 context.enqueueWork(() -> {
                     if (!connection.isOpen() || connection.getPacketListener() != listener) return;
-                    clientReceiver.accept(payload, connection);
+                    if (context.isServerSide()) {
+                        if (serverState != state || sender.isDisconnected() || sender.getServer() == null
+                                || sender.getServer().getPlayerManager().getPlayer(sender.getUuid()) != sender) return;
+                        serverReceiver.receive(state.controller, sender, payload);
+                    } else {
+                        clientReceiver.accept(payload, connection);
+                    }
                 });
             } finally {
                 raw.release();

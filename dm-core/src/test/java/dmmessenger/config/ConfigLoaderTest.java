@@ -14,6 +14,93 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConfigLoaderTest {
     @TempDir Path directory;
 
+    @Test void databaseMessagesUpgradeOnlyExactLegacyDefaultsWithoutRewritingValues() throws Exception {
+        ConfigLoader loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        ConfigSnapshot defaults = loader.load();
+        String oldStatus = "DM Messenger: SQLite {sqlite}; каналов: {channels}; согласованных клиентов: {clients}.";
+        String oldRestart = "DM Messenger: изменение параметров SQLite требует перезапуска. Конфигурация не применена.";
+        replace("messages.yml", defaults.message("command.status"), oldStatus);
+        replace("messages.yml", defaults.message("command.reload.restart"), oldRestart);
+        ConfigSnapshot upgraded = loader.load();
+        assertEquals(defaults.message("command.status"), upgraded.message("command.status"));
+        assertEquals(defaults.message("command.reload.restart"), upgraded.message("command.reload.restart"));
+        String source = Files.readString(directory.resolve("messages.yml"));
+        assertTrue(source.contains(oldStatus));
+        assertTrue(source.contains(oldRestart));
+
+        String customStatus = "My database {sqlite} / {database} / {schema}";
+        String customRestart = "Custom SQLite maintenance notice";
+        replace("messages.yml", oldStatus, customStatus);
+        replace("messages.yml", oldRestart, customRestart);
+        ConfigSnapshot custom = loader.load();
+        assertEquals(customStatus, custom.message("command.status"));
+        assertEquals(customRestart, custom.message("command.reload.restart"));
+    }
+
+    @Test void mysqlOptionsPreserveSecretsAndLocalizedComments() throws Exception {
+        ConfigLoader loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        assertEquals("sqlite", loader.load().database().backend());
+        replace("config.yml", "type: sqlite", "type: mysql");
+        replace("config.yml", "mysql_password: \"\"", "mysql_password: 'private#value:42'");
+        replace("config.yml", "mysql_port: 3306", "mysql_port: 3307");
+        DatabaseOptions options = loader.load().database();
+        assertEquals("mysql", options.backend());
+        assertEquals(3307, options.mysqlPort());
+        assertEquals("private#value:42", options.mysqlPassword());
+        assertFalse(options.toString().contains(options.mysqlPassword()));
+        assertEquals(options, loader.changeCommentLanguage("ru").database());
+        assertTrue(Files.readString(directory.resolve("config.yml")).contains("TCP-порт MySQL"));
+        String content = Files.readString(directory.resolve("config.yml"));
+        loader.load();
+        assertEquals(content, Files.readString(directory.resolve("config.yml")));
+    }
+
+    @Test void legacyDatabaseSettingsGainDefaultsWithoutChangingSqlite() throws Exception {
+        ConfigLoader loader = new ConfigLoader(directory, "en", Locale.ENGLISH);
+        loader.load();
+        Path config = directory.resolve("config.yml");
+        String content = Files.readString(config).replaceAll("(?m)^  (type|mysql_[a-z_]+|pool_size|worker_threads|connection_timeout_ms):[^\\r\\n]*\\r?\\n", "");
+        Files.writeString(config, content);
+        assertEquals(new DatabaseOptions("data/dmmessenger.db", 5000, 1024), loader.load().database());
+        assertTrue(Files.readString(config).contains("type: sqlite"));
+        assertTrue(Files.readString(config).contains("mysql_password: \"\""));
+    }
+
+    @Test void rejectsUnsupportedDatabaseAndPoolSettingsBeforeRewriting() throws Exception {
+        ConfigLoader loader = new ConfigLoader(directory);
+        loader.load();
+        Path config = directory.resolve("config.yml");
+        String valid = Files.readString(config);
+        for (String invalid : List.of(valid.replace("type: sqlite", "type: unknown"),
+                valid.replace("worker_threads: 4", "worker_threads: 5"),
+                valid.replace("mysql_port: 3306", "mysql_port: 0"),
+                valid.replace("mysql_database: \"dmmessenger\"", "mysql_database: 'invalid?query=yes'"))) {
+            Files.writeString(config, invalid);
+            assertThrows(ConfigException.class, loader::load);
+            assertEquals(invalid, Files.readString(config));
+        }
+    }
+
+    @Test void restoresWorkerContextLoaderAfterValidAndInvalidYaml() throws Exception {
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        ClassLoader workerLoader = new ClassLoader(null) { };
+        try {
+            thread.setContextClassLoader(workerLoader);
+            var loader = new ConfigLoader(directory);
+            assertEquals(6, loader.load().channels().size());
+            assertSame(workerLoader, thread.getContextClassLoader());
+            loader.setChatVoice(false, false);
+            assertFalse(loader.load().messenger().localChatVoice());
+            assertSame(workerLoader, thread.getContextClassLoader());
+            Files.writeString(directory.resolve("channels.yml"), "schema_version: 1\nschema_version: 1\n");
+            assertThrows(ConfigException.class, loader::load);
+            assertSame(workerLoader, thread.getContextClassLoader());
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+    }
+
     @Test void nicknameMarkerDefaultsToEmptyAndPersistsAcrossReloadAndVoiceChanges() throws Exception {
         var loader = new ConfigLoader(directory);
         assertEquals("", loader.load().customNicknamePrefix());

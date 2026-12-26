@@ -1,6 +1,7 @@
 package dmmessenger.messenger;
 
 import dmmessenger.database.SqliteStore;
+import dmmessenger.database.SqlDialect;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -22,6 +23,9 @@ import java.util.concurrent.CompletableFuture;
  * Persistence layer for private messages, dialogs, unread counts, and /msgt settings.
  */
 public final class MessengerStore implements MessengerRepository {
+    private static final String PRIVATE_DIALOG_FILTER = "((pm.sender_uuid = ? AND pm.receiver_uuid = ?) "
+            + "OR (pm.sender_uuid = ? AND pm.receiver_uuid = ?))";
+
     private final SqliteStore store;
 
     public MessengerStore(SqliteStore store) {
@@ -63,7 +67,7 @@ public final class MessengerStore implements MessengerRepository {
                     ps.executeUpdate();
                 }
                 try (var idStmt = c.createStatement();
-                     var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                     var keys = idStmt.executeQuery(SqlDialect.of(c).lastInsertIdQuery())) {
                     if (!keys.next()) throw new SQLException("Не получен ID личного сообщения");
                     id = keys.getLong(1);
                 }
@@ -81,7 +85,7 @@ public final class MessengerStore implements MessengerRepository {
 
     public CompletableFuture<List<DialogSummary>> loadDialogs(UUID viewerUuid, int limit) {
         String viewer = viewerUuid.toString();
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             Map<UUID, Integer> unreadBySender = new HashMap<>();
             try (var ps = c.prepareStatement(
                     "SELECT sender_uuid, COUNT(*) AS cnt FROM private_messages "
@@ -131,31 +135,25 @@ public final class MessengerStore implements MessengerRepository {
         String v = viewerUuid.toString();
         String p = peerUuid.toString();
         String dKey = "pm:" + p;
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             long clearedBefore = getClearedBeforeId(c, v, dKey);
             List<SavedMessage> list = new ArrayList<>();
             String sql = beforeId > 0
                     ? "SELECT pm.id, pm.sender_uuid, pm.sender_name, pm.receiver_uuid, pm.receiver_name, "
                             + "pm.body, pm.voice_id, COALESCE(vn.duration_ms, 0) AS dur, pm.created_at, pm.read_at "
                             + "FROM private_messages pm LEFT JOIN voice_notes vn ON pm.voice_id = vn.id "
-                            + "WHERE ((pm.sender_uuid = ? AND pm.receiver_uuid = ?) "
-                            + "OR (pm.sender_uuid = ? AND pm.receiver_uuid = ?)) AND pm.id > ? AND pm.id < ? "
+                             + "WHERE " + PRIVATE_DIALOG_FILTER + " AND pm.id > ? AND pm.id < ? "
                             + "AND NOT EXISTS (SELECT 1 FROM messenger_hidden_messages h WHERE h.viewer_uuid = ? AND h.chat_kind = 'pm' AND h.message_id = pm.id) "
                             + "ORDER BY pm.id DESC LIMIT ?"
                     : "SELECT pm.id, pm.sender_uuid, pm.sender_name, pm.receiver_uuid, pm.receiver_name, "
                             + "pm.body, pm.voice_id, COALESCE(vn.duration_ms, 0) AS dur, pm.created_at, pm.read_at "
                             + "FROM private_messages pm LEFT JOIN voice_notes vn ON pm.voice_id = vn.id "
-                            + "WHERE ((pm.sender_uuid = ? AND pm.receiver_uuid = ?) "
-                            + "OR (pm.sender_uuid = ? AND pm.receiver_uuid = ?)) AND pm.id > ? "
+                             + "WHERE " + PRIVATE_DIALOG_FILTER + " AND pm.id > ? "
                             + "AND NOT EXISTS (SELECT 1 FROM messenger_hidden_messages h WHERE h.viewer_uuid = ? AND h.chat_kind = 'pm' AND h.message_id = pm.id) "
                             + "ORDER BY pm.id DESC LIMIT ?";
             try (var ps = c.prepareStatement(sql)) {
-                ps.setString(1, v);
-                ps.setString(2, p);
-                ps.setString(3, p);
-                ps.setString(4, v);
-                ps.setLong(5, clearedBefore);
-                int idx = 6;
+                int idx = bindPrivateDialog(ps, 1, v, p);
+                ps.setLong(idx++, clearedBefore);
                 if (beforeId > 0) ps.setLong(idx++, beforeId);
                 ps.setString(idx++, v);
                 ps.setInt(idx, limit);
@@ -199,7 +197,7 @@ public final class MessengerStore implements MessengerRepository {
     }
 
     public CompletableFuture<Integer> countTotalUnread(UUID receiverUuid) {
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             try (var ps = c.prepareStatement(
                     "SELECT COUNT(*) FROM private_messages WHERE receiver_uuid = ? AND read_at IS NULL")) {
                 ps.setString(1, receiverUuid.toString());
@@ -212,7 +210,7 @@ public final class MessengerStore implements MessengerRepository {
 
     @Override
     public CompletableFuture<KnownPlayer> findKnownPlayer(UUID uuid) {
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             try (var ps = c.prepareStatement("SELECT last_known_name FROM player_settings WHERE player_uuid = ?")) {
                 ps.setString(1, uuid.toString());
                 try (var rows = ps.executeQuery()) { return rows.next() ? new KnownPlayer(uuid, rows.getString(1)) : null; }
@@ -227,10 +225,10 @@ public final class MessengerStore implements MessengerRepository {
 
     @Override
     public CompletableFuture<KnownPlayer> findKnownPlayer(String name) {
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             try (var ps = c.prepareStatement(
                     "SELECT player_uuid, last_known_name FROM player_settings "
-                            + "WHERE last_known_name = ? COLLATE NOCASE ORDER BY updated_at DESC LIMIT 1")) {
+                            + "WHERE " + SqlDialect.of(c).caseInsensitiveNameEquals() + " ORDER BY updated_at DESC LIMIT 1")) {
                 ps.setString(1, name);
                 try (var rs = ps.executeQuery()) {
                     return rs.next() ? new KnownPlayer(UUID.fromString(rs.getString(1)), rs.getString(2)) : null;
@@ -240,7 +238,7 @@ public final class MessengerStore implements MessengerRepository {
     }
 
     public CompletableFuture<List<KnownPlayer>> searchKnownPlayers(String query, UUID excludeUuid, int limit) {
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             List<KnownPlayer> result = new ArrayList<>();
             String pattern = "%" + (query == null ? "" : query.trim().toLowerCase(Locale.ROOT)) + "%";
             try (var ps = c.prepareStatement(
@@ -268,10 +266,7 @@ public final class MessengerStore implements MessengerRepository {
             try (var ps = c.prepareStatement(
                     "INSERT INTO player_settings(player_uuid, last_known_name, private_messages_enabled, updated_at) "
                             + "VALUES(?,?,?,?) "
-                            + "ON CONFLICT(player_uuid) DO UPDATE SET "
-                            + "last_known_name = excluded.last_known_name, "
-                            + "private_messages_enabled = excluded.private_messages_enabled, "
-                            + "updated_at = excluded.updated_at")) {
+                            + SqlDialect.of(c).upsert("player_uuid", "last_known_name", "private_messages_enabled", "updated_at"))) {
                 ps.setString(1, playerUuid.toString());
                 ps.setString(2, name);
                 ps.setInt(3, enabled ? 1 : 0);
@@ -283,7 +278,7 @@ public final class MessengerStore implements MessengerRepository {
     }
 
     public CompletableFuture<Map<UUID, Boolean>> loadPmSettings() {
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             Map<UUID, Boolean> map = new HashMap<>();
             try (var ps = c.prepareStatement("SELECT player_uuid, private_messages_enabled FROM player_settings");
                  var rs = ps.executeQuery()) {
@@ -309,7 +304,7 @@ public final class MessengerStore implements MessengerRepository {
                 ps.executeUpdate();
             }
             try (var idStmt = c.createStatement();
-                 var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                 var keys = idStmt.executeQuery(SqlDialect.of(c).lastInsertIdQuery())) {
                 if (!keys.next()) throw new SQLException("Не получен ID голосовой записи");
                 return keys.getLong(1);
             }
@@ -318,7 +313,7 @@ public final class MessengerStore implements MessengerRepository {
 
     public CompletableFuture<VoiceMeta> getAuthorizedVoiceNote(long voiceId, UUID requesterUuid) {
         String req = requesterUuid.toString();
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             try (var ps = c.prepareStatement(
                     "SELECT vn.id, vn.file_name, vn.duration_ms, cm.channel_type FROM voice_notes vn "
                             + "LEFT JOIN channel_messages cm ON cm.voice_id = vn.id "
@@ -327,7 +322,7 @@ public final class MessengerStore implements MessengerRepository {
                             + "OR (cm.id IS NOT NULL AND EXISTS (SELECT 1 FROM channel_message_visibility vis "
                             + "WHERE vis.message_id = cm.id AND vis.viewer_uuid = ?) "
                             + "AND (cm.channel_type <> 'group' OR EXISTS (SELECT 1 FROM chat_group_members gm "
-                            + "WHERE gm.group_id = CAST(cm.channel_key AS INTEGER) AND gm.player_uuid = ?)))) LIMIT 1")) {
+                            + "WHERE gm.group_id = " + SqlDialect.of(c).channelGroupId() + " AND gm.player_uuid = ?)))) LIMIT 1")) {
                 ps.setLong(1, voiceId);
                 ps.setString(2, req);
                 ps.setString(3, req);
@@ -345,8 +340,7 @@ public final class MessengerStore implements MessengerRepository {
     private static void upsertKnownPlayer(Connection c, UUID uuid, String name, long now) throws SQLException {
         try (var ps = c.prepareStatement(
                 "INSERT INTO player_settings(player_uuid, last_known_name, updated_at) VALUES(?,?,?) "
-                        + "ON CONFLICT(player_uuid) DO UPDATE SET "
-                        + "last_known_name = excluded.last_known_name, updated_at = excluded.updated_at")) {
+                        + SqlDialect.of(c).upsert("player_uuid", "last_known_name", "updated_at"))) {
             ps.setString(1, uuid.toString());
             ps.setString(2, name);
             ps.setLong(3, now);
@@ -434,13 +428,14 @@ public final class MessengerStore implements MessengerRepository {
         }
         long id;
         try (var idStmt = c.createStatement();
-             var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+             var keys = idStmt.executeQuery(SqlDialect.of(c).lastInsertIdQuery())) {
             if (!keys.next()) throw new SQLException("Не получен ID сообщения канала");
             id = keys.getLong(1);
         }
         if (!viewers.isEmpty()) {
             try (var vps = c.prepareStatement(
-                    "INSERT OR IGNORE INTO channel_message_visibility(message_id, viewer_uuid) VALUES(?,?)")) {
+                    "INSERT INTO channel_message_visibility(message_id, viewer_uuid) VALUES(?,?)"
+                            + SqlDialect.of(c).ignoreDuplicate("message_id"))) {
                 for (UUID viewer : viewers) {
                     vps.setLong(1, id);
                     vps.setString(2, viewer.toString());
@@ -453,7 +448,7 @@ public final class MessengerStore implements MessengerRepository {
         try (var ups = c.prepareStatement(
                 "UPDATE messenger_dialog_state SET hidden = 0 WHERE dialog_key = ? AND hidden = 1 "
                         + "AND EXISTS (SELECT 1 FROM channel_messages cm WHERE cm.id = ? AND "
-                        + channelAudienceSql("messenger_dialog_state.viewer_uuid") + ")")) {
+                        + channelAudienceSql(c, "messenger_dialog_state.viewer_uuid") + ")")) {
             ups.setString(1, dKey);
             ups.setLong(2, id);
             ups.executeUpdate();
@@ -466,12 +461,12 @@ public final class MessengerStore implements MessengerRepository {
             UUID viewerUuid, String dialogId, long beforeId, int limit, Set<String> allowedSubTypes) {
         String v = viewerUuid.toString();
         Set<String> subTypes = allowedSubTypes == null ? null : Set.copyOf(allowedSubTypes);
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             long clearedBefore = getClearedBeforeId(c, v, dialogId);
             String sql = "SELECT cm.id, cm.channel_type, cm.channel_key, cm.sub_type, cm.sender_uuid, cm.sender_name, "
                     + "cm.body, cm.voice_id, COALESCE(vn.duration_ms, 0) AS voice_duration_ms, cm.created_at "
                     + "FROM channel_messages cm LEFT JOIN voice_notes vn ON vn.id = cm.voice_id "
-                    + channelFilterSql(subTypes) + "AND cm.id > ? " + (beforeId > 0 ? "AND cm.id < ? " : "")
+                    + channelFilterSql(c, subTypes) + "AND cm.id > ? " + (beforeId > 0 ? "AND cm.id < ? " : "")
                     + "ORDER BY cm.id DESC LIMIT ?";
 
             List<ChannelMessage> list = new ArrayList<>();
@@ -510,7 +505,7 @@ public final class MessengerStore implements MessengerRepository {
             UUID viewerUuid, String dialogId, Set<String> allowedSubTypes) {
         String v = viewerUuid.toString();
         Set<String> subTypes = allowedSubTypes == null ? null : Set.copyOf(allowedSubTypes);
-        return store.submit(c -> {
+        return store.submitRead(c -> {
             long clearedBefore = 0;
             boolean hidden = false;
             long lastReadId = 0;
@@ -527,7 +522,7 @@ public final class MessengerStore implements MessengerRepository {
                     }
                 }
             }
-            String filter = channelFilterSql(subTypes) + "AND cm.id > ? ";
+            String filter = channelFilterSql(c, subTypes) + "AND cm.id > ? ";
             String lastSql = "SELECT cm.sub_type, cm.sender_name, cm.body, cm.voice_id, cm.created_at "
                     + "FROM channel_messages cm " + filter + "ORDER BY cm.id DESC LIMIT 1";
             String preview = "";
@@ -559,13 +554,17 @@ public final class MessengerStore implements MessengerRepository {
     }
 
     @Override public CompletableFuture<Void> markChannelRead(UUID viewerUuid, String dialogId, Set<String> allowedSubTypes) {
+        if (!isChannelDialog(dialogId) || !isCanonicalDialog(dialogId) || !allowsChannelState(dialogId, allowedSubTypes)) {
+            return CompletableFuture.completedFuture(null);
+        }
         String v = viewerUuid.toString();
         Set<String> subTypes = allowedSubTypes == null ? null : Set.copyOf(allowedSubTypes);
         return store.submit(c -> {
             long maxId = newestVisibleChannelMessageId(c, v, dialogId, subTypes);
+            if (maxId == 0 || maxId <= getClearedBeforeId(c, v, dialogId)) return null;
             try (var ps = c.prepareStatement(
                     "INSERT INTO messenger_dialog_state(viewer_uuid, dialog_key, last_read_id) VALUES(?,?,?) "
-                            + "ON CONFLICT(viewer_uuid, dialog_key) DO UPDATE SET last_read_id = MAX(last_read_id, excluded.last_read_id)")) {
+                            + SqlDialect.of(c).dialogReadUpsert())) {
                 ps.setString(1, v);
                 ps.setString(2, dialogId);
                 ps.setLong(3, maxId);
@@ -577,21 +576,30 @@ public final class MessengerStore implements MessengerRepository {
 
     @Override public CompletableFuture<Void> hideMessageForMe(
             UUID viewerUuid, String dialogId, long messageId, Set<String> allowedSubTypes) {
+        boolean channel = isChannelDialog(dialogId);
+        if (messageId <= 0 || !isCanonicalDialog(dialogId) || (channel && !allowsChannelState(dialogId, allowedSubTypes))) {
+            return CompletableFuture.completedFuture(null);
+        }
         String v = viewerUuid.toString();
         Set<String> subTypes = allowedSubTypes == null ? null : Set.copyOf(allowedSubTypes);
         return store.submit(c -> {
-            String insert = "INSERT OR IGNORE INTO messenger_hidden_messages(viewer_uuid, chat_kind, message_id) ";
-            if (isChannelDialog(dialogId)) {
+            String insert = "INSERT INTO messenger_hidden_messages(viewer_uuid, chat_kind, message_id) ";
+            long clearedBefore = getClearedBeforeId(c, v, channel ? dialogId : "pm:" + dialogId);
+            if (messageId <= clearedBefore) return null;
+            if (channel) {
                 try (var ps = c.prepareStatement(insert + "SELECT ?, 'channel', cm.id FROM channel_messages cm "
-                        + channelFilterSql(subTypes) + "AND cm.id = ?")) {
+                        + channelFilterSql(c, subTypes) + "AND cm.id = ?"
+                        + SqlDialect.of(c).ignoreDuplicate("message_id"))) {
                     ps.setString(1, v);
                     ps.setLong(bindChannelFilter(ps, 2, v, dialogId, subTypes), messageId);
                     ps.executeUpdate();
                 }
             } else {
-                try (var ps = c.prepareStatement(insert + "VALUES(?, 'pm', ?)")) {
+                try (var ps = c.prepareStatement(insert + "SELECT ?, 'pm', pm.id FROM private_messages pm "
+                        + "WHERE " + PRIVATE_DIALOG_FILTER + " AND pm.id = ?"
+                        + SqlDialect.of(c).ignoreDuplicate("message_id"))) {
                     ps.setString(1, v);
-                    ps.setLong(2, messageId);
+                    ps.setLong(bindPrivateDialog(ps, 2, v, dialogId), messageId);
                     ps.executeUpdate();
                 }
             }
@@ -623,33 +631,34 @@ public final class MessengerStore implements MessengerRepository {
 
     @Override public CompletableFuture<Void> clearOrDeleteDialog(
             UUID viewerUuid, String dialogId, boolean hide, Set<String> allowedSubTypes) {
+        boolean channel = isChannelDialog(dialogId);
+        if (!isCanonicalDialog(dialogId) || (channel && !allowsChannelState(dialogId, allowedSubTypes))) {
+            return CompletableFuture.completedFuture(null);
+        }
         String v = viewerUuid.toString();
-        String dKey = isChannelDialog(dialogId) ? dialogId : "pm:" + dialogId;
+        String dKey = channel ? dialogId : "pm:" + dialogId;
         Set<String> subTypes = allowedSubTypes == null ? null : Set.copyOf(allowedSubTypes);
         return store.submit(c -> {
-            long maxId = 0;
-            if (isChannelDialog(dialogId)) {
+            long maxId;
+            if (channel) {
                 maxId = newestVisibleChannelMessageId(c, v, dialogId, subTypes);
+                // Members may hide an empty group. Clearing it has no effect until there is visible history.
+                if (maxId == 0 && (!hide || (!DialogOrder.pinned(dialogId) && !isGroupMember(c, v, dialogId)))) {
+                    return null;
+                }
             } else {
                 try (var ps = c.prepareStatement(
-                        "SELECT COALESCE(MAX(id), 0) FROM private_messages "
-                                + "WHERE (sender_uuid = ? AND receiver_uuid = ?) OR (sender_uuid = ? AND receiver_uuid = ?)")) {
-                    ps.setString(1, v);
-                    ps.setString(2, dialogId);
-                    ps.setString(3, dialogId);
-                    ps.setString(4, v);
+                        "SELECT COALESCE(MAX(pm.id), 0) FROM private_messages pm WHERE " + PRIVATE_DIALOG_FILTER)) {
+                    bindPrivateDialog(ps, 1, v, dialogId);
                     try (var rs = ps.executeQuery()) {
-                        if (rs.next()) maxId = rs.getLong(1);
+                        if (!rs.next() || (maxId = rs.getLong(1)) == 0) return null;
                     }
                 }
             }
             try (var ps = c.prepareStatement(
                     "INSERT INTO messenger_dialog_state(viewer_uuid, dialog_key, cleared_before_id, hidden, last_read_id) "
                             + "VALUES(?,?,?,?,?) "
-                            + "ON CONFLICT(viewer_uuid, dialog_key) DO UPDATE SET "
-                            + "cleared_before_id = MAX(cleared_before_id, excluded.cleared_before_id), "
-                            + "hidden = CASE WHEN ? = 1 THEN 1 ELSE hidden END, "
-                            + "last_read_id = MAX(last_read_id, excluded.last_read_id)")) {
+                            + SqlDialect.of(c).dialogClearUpsert())) {
                 ps.setString(1, v);
                 ps.setString(2, dKey);
                 ps.setLong(3, maxId);
@@ -666,6 +675,48 @@ public final class MessengerStore implements MessengerRepository {
         return DialogOrder.isChannelDialog(dialogId);
     }
 
+    private static boolean isCanonicalDialog(String dialogId) {
+        if (dialogId == null) return false;
+        if (DialogOrder.pinned(dialogId)) return true;
+        try {
+            if (isChannelDialog(dialogId)) {
+                String key = dialogChannelKey(dialogId);
+                long groupId = Long.parseLong(key);
+                return groupId > 0 && Long.toString(groupId).equals(key);
+            }
+            return dialogId.length() == 36 && UUID.fromString(dialogId).toString().equals(dialogId);
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean allowsChannelState(String dialogId, Set<String> allowedSubTypes) {
+        if (allowedSubTypes == null) return true;
+        return switch (dialogId) {
+            case "admin" -> allowedSubTypes.contains("admin");
+            case "general" -> allowedSubTypes.stream().anyMatch(type -> !"admin".equals(type));
+            default -> !allowedSubTypes.isEmpty();
+        };
+    }
+
+    private static boolean isGroupMember(Connection c, String viewer, String dialogId) throws SQLException {
+        try (var ps = c.prepareStatement("SELECT 1 FROM chat_group_members WHERE group_id = ? AND player_uuid = ?")) {
+            ps.setLong(1, Long.parseLong(dialogChannelKey(dialogId)));
+            ps.setString(2, viewer);
+            try (var rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    private static int bindPrivateDialog(PreparedStatement ps, int index, String viewer, String peer) throws SQLException {
+        ps.setString(index++, viewer);
+        ps.setString(index++, peer);
+        ps.setString(index++, peer);
+        ps.setString(index++, viewer);
+        return index;
+    }
+
     private static String dialogChannelType(String dialogId) {
         if ("general".equals(dialogId)) return "general";
         if ("admin".equals(dialogId)) return "admin";
@@ -677,15 +728,15 @@ public final class MessengerStore implements MessengerRepository {
         return dialogId.substring("group:".length());
     }
 
-    private static String channelAudienceSql(String viewer) {
+    private static String channelAudienceSql(Connection c, String viewer) throws SQLException {
         return "((cm.audience_scoped = 0 AND cm.voice_id IS NULL AND (cm.channel_type <> 'general' OR cm.sub_type = 'global')) "
                 + "OR EXISTS (SELECT 1 FROM channel_message_visibility vis WHERE vis.message_id = cm.id AND vis.viewer_uuid = " + viewer + ")) "
                 + "AND (cm.channel_type <> 'group' OR EXISTS (SELECT 1 FROM chat_group_members gm "
-                + "WHERE gm.group_id = CAST(cm.channel_key AS INTEGER) AND gm.player_uuid = " + viewer + ")) ";
+                + "WHERE gm.group_id = " + SqlDialect.of(c).channelGroupId() + " AND gm.player_uuid = " + viewer + ")) ";
     }
 
-    private static String channelFilterSql(Set<String> allowedSubTypes) {
-        String filter = "WHERE cm.channel_type = ? AND cm.channel_key = ? AND " + channelAudienceSql("?")
+    private static String channelFilterSql(Connection c, Set<String> allowedSubTypes) throws SQLException {
+        String filter = "WHERE cm.channel_type = ? AND cm.channel_key = ? AND " + channelAudienceSql(c, "?")
                 + "AND NOT EXISTS (SELECT 1 FROM messenger_hidden_messages h "
                 + "WHERE h.viewer_uuid = ? AND h.chat_kind = 'channel' AND h.message_id = cm.id) ";
         if (allowedSubTypes == null) return filter;
@@ -709,7 +760,7 @@ public final class MessengerStore implements MessengerRepository {
     private static long newestVisibleChannelMessageId(Connection c, String viewer, String dialog,
                                                       Set<String> allowedSubTypes) throws SQLException {
         try (var ps = c.prepareStatement("SELECT COALESCE(MAX(cm.id), 0) FROM channel_messages cm "
-                + channelFilterSql(allowedSubTypes))) {
+                + channelFilterSql(c, allowedSubTypes))) {
             bindChannelFilter(ps, 1, viewer, dialog, allowedSubTypes);
             try (var rs = ps.executeQuery()) {
                 return rs.next() ? rs.getLong(1) : 0L;

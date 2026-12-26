@@ -14,16 +14,26 @@ custom_nickname_prefix: ""  # Optional marker before a custom nickname, e.g. "#"
 timezone: Europe/Moscow  # Validated IANA time zone; current date displays use the Java time zone.
 
 # ------------------------------------------------------------------------------
-# SQLite database
+# Database connection
 # WARNING: changing database settings requires a full server restart.
 # ------------------------------------------------------------------------------
-database:  # SQLite settings; changing them requires a full server restart.
+database:  # Database settings; changing them requires a full server restart.
+  type: sqlite  # sqlite: local file; mysql: separately installed MySQL 8.4+ server. Switching does not move data.
   # Database file path relative to config/dmmessenger/
   file: data/dmmessenger.db  # SQLite file relative to config/dmmessenger/.
   # SQLite lock timeout in milliseconds (100..60000)
   busy_timeout_ms: 5000  # Database lock wait in milliseconds; 100..60000.
   # Background write queue capacity (16..65536)
   queue_capacity: 1024  # Waiting database tasks; 16..65536.
+  mysql_host: "127.0.0.1"  # MySQL hostname or IP; used only when type is mysql.
+  mysql_port: 3306  # MySQL TCP port; 1..65535.
+  mysql_database: "dmmessenger"  # Existing dedicated MySQL database; letters, digits and underscore, up to 64 characters.
+  mysql_username: "dmmessenger"  # MySQL account with access to this database.
+  mysql_password: ""  # MySQL account password; keep quoted and do not share this file.
+  mysql_ssl_mode: VERIFY_IDENTITY  # TLS: DISABLED, PREFERRED, REQUIRED, VERIFY_CA or VERIFY_IDENTITY; trust the server certificate.
+  pool_size: 4  # Maximum MySQL connections; 1..32.
+  worker_threads: 4  # MySQL background workers; 1..pool_size. SQLite uses one worker.
+  connection_timeout_ms: 5000  # Maximum wait for a MySQL pool connection; 250..60000 ms.
 
 # ------------------------------------------------------------------------------
 # Player groups (/groups and the groups button above chat)

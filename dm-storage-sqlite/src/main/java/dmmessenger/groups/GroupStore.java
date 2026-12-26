@@ -2,6 +2,7 @@ package dmmessenger.groups;
 
 import dmmessenger.config.PasswordPolicy;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.database.SqlDialect;
 import dmmessenger.security.InputRules;
 
 import java.sql.Connection;
@@ -48,19 +49,19 @@ public final class GroupStore implements GroupRepository {
     }
 
     public CompletableFuture<List<GroupInfo>> listPlayerGroups(UUID playerUuid) {
-        return store.submit(c -> queryGroups(c, playerUuid, null, true, Integer.MAX_VALUE));
+        return store.submitRead(c -> queryGroups(c, playerUuid, null, true, Integer.MAX_VALUE));
     }
 
     public CompletableFuture<List<GroupInfo>> searchGroups(UUID viewerUuid, String query, int limit) {
-        return store.submit(c -> queryGroups(c, viewerUuid, query, false, limit));
+        return store.submitRead(c -> queryGroups(c, viewerUuid, query, false, limit));
     }
 
     public CompletableFuture<GroupDetails> getGroupDetails(long groupId) {
-        return store.submit(c -> loadDetails(c, groupId));
+        return store.submitRead(c -> loadDetails(c, groupId));
     }
 
     public CompletableFuture<List<UUID>> getGroupMemberUuids(long groupId) {
-        return store.submit(c -> loadMemberUuids(c, groupId));
+        return store.submitRead(c -> loadMemberUuids(c, groupId));
     }
 
     public CompletableFuture<ActionResult> createGroup(
@@ -118,7 +119,7 @@ public final class GroupStore implements GroupRepository {
                 ins.executeUpdate();
             }
             try (var idStmt = c.createStatement();
-                 var keys = idStmt.executeQuery("SELECT last_insert_rowid()")) {
+                 var keys = idStmt.executeQuery(SqlDialect.of(c).lastInsertIdQuery())) {
                 if (!keys.next()) throw new SQLException("Не получен ID новой группы");
                 groupId = keys.getLong(1);
             }
