@@ -69,6 +69,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     final ReportActions reports;
     final PaperReportsMenu reportsMenu;
     private final PaperTransport transport;
+    private PaperLiveVoice liveVoice;
     private final Map<UUID, Long> sessions = new HashMap<>();
     private final Map<UUID, ModerationRepository.ActiveMute> mutes = new HashMap<>();
     private final Map<UUID, String> nicknames = new HashMap<>();
@@ -120,6 +121,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     }
 
     public ConfigSnapshot config() { return configuration.get(); }
+    void startLiveVoice() { liveVoice = new PaperLiveVoice(this); }
     String databaseDescription() { return database.engineDescription() + "; schema " + database.schemaVersion(); }
     public GroupStore groups() { return groups; }
     public ModerationRepository moderation() { return database; }
@@ -341,6 +343,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 .replace("{database}", database.engineDescription()).replace("{schema}", database.schemaVersion())
                 .replace("{sqlite}", database.engineVersion())
                 .replace("{channels}", String.valueOf(config().channels().size())).replace("{clients}", String.valueOf(clients)));
+        if (liveVoice != null) notice(source, "DM live voice: " + liveVoice.status());
     }
 
     void nickname(Player player, String raw) {
@@ -408,6 +411,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
 
     @Override public void close() {
         if (closed) return;
+        if (liveVoice != null) { liveVoice.close(); liveVoice = null; }
         reportsMenu.close();
         closed = true;
         transport.close();

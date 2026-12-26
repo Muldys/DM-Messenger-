@@ -36,7 +36,8 @@ public final class ConfigLoader {
             "dmmessenger.groups.color", "dmmessenger.groups.gradient", "dmmessenger.groups.style");
     private static final Set<String> PLAYER_PERMISSIONS = Set.of("dmmessenger.general", "dmmessenger.local.send",
             "dmmessenger.global.send", "dmmessenger.private.send", "dmmessenger.private.toggle", "dmmessenger.ignore.use",
-            "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use");
+            "dmmessenger.report.create", "dmmessenger.report.view.own", "dmmessenger.groups.use",
+            "dmmessenger.voice.send", "dmmessenger.voice.receive");
     private static final Set<String> VOICE_CONTROL_PERMISSIONS = Set.of(
             "dmmessenger.voicemessages.general.toggle", "dmmessenger.voicemessages.admin.toggle");
     private static final Map<Integer, String> BUTTONS = Map.of(
@@ -206,8 +207,10 @@ public final class ConfigLoader {
             }
             Set<String> missingFormattingPermissions = new HashSet<>(FORMATTING_PERMISSIONS);
             missingFormattingPermissions.addAll(VOICE_CONTROL_PERMISSIONS);
+            missingFormattingPermissions.addAll(Set.of("dmmessenger.voice.send", "dmmessenger.voice.receive"));
             missingFormattingPermissions.removeAll(defaults.keySet());
-            for (String node : missingFormattingPermissions) defaults.put(node, false);
+            for (String node : missingFormattingPermissions) defaults.put(node,
+                    node.equals("dmmessenger.voice.send") || node.equals("dmmessenger.voice.receive"));
             Map<String, Object> report = read("reports.yml");
             integer(report, "page_size", 45, 45);
             Map<Integer, String> buttons = new HashMap<>();

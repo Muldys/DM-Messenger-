@@ -52,6 +52,8 @@ dependencies {
     forge 'net.minecraftforge:forge:1.21.1-52.1.20'
 
     sharedProjects.each { shared -> compileOnly project(shared) }
+    implementation include(project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements'))
+    forgeRuntimeLibrary project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
     compileOnly 'net.luckperms:api:5.4'
     ['org.yaml:snakeyaml:2.7',
      'org.xerial:sqlite-jdbc:3.54.1.0',

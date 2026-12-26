@@ -1,0 +1,445 @@
+package dmmessenger.client.audio;
+
+import dmmessenger.messenger.MicrophoneArbiter;
+import dmmessenger.messenger.PlayerVoiceVolumes;
+import dmmessenger.messenger.StreamingPcmResampler;
+import dmmessenger.messenger.VoicePlaybackPcm;
+import dmmessenger.voice.plasmo.PlasmoVoiceClient.AudioFrame;
+import dmmessenger.voice.plasmo.PlasmoVoiceClient.StreamEnd;
+import io.github.jaredmdobson.concentus.OpusApplication;
+import io.github.jaredmdobson.concentus.OpusDecoder;
+import io.github.jaredmdobson.concentus.OpusEncoder;
+import io.github.jaredmdobson.concentus.OpusPacketInfo;
+
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.LineUnavailableException;
+import javax.sound.sampled.SourceDataLine;
+import javax.sound.sampled.TargetDataLine;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
+
+/** Live mono Opus audio. Device operations and codec work run exclusively on two bounded workers. */
+public final class LiveVoiceAudioEngine implements AutoCloseable {
+    private static final int RATE = 48_000;
+    private static final int SAMPLES = RATE / 50;
+    private static final int MAX_SPEAKERS = 32;
+    private static final int MAX_TRACKED_PLAYERS = 1_024;
+    private static final int MAX_VOLUMES = PlayerVoiceVolumes.MAX_PLAYERS;
+    private static final int MAX_RETIRED = 128;
+    private static final long FRAME_NS = TimeUnit.MILLISECONDS.toNanos(20);
+    private static final long IDLE_NS = TimeUnit.SECONDS.toNanos(5);
+
+    private final Consumer<byte[]> sendAudio;
+    private final Runnable endAudio;
+    private final AtomicBoolean requested = new AtomicBoolean();
+    private final Object state = new Object();
+    private final Map<UUID, Speaker> speakers = new LinkedHashMap<>();
+    private final LinkedHashMap<UUID, Boolean> retiredSources = new LinkedHashMap<>();
+    private final LinkedHashMap<UUID, Integer> volumes = new LinkedHashMap<>(16, .75F, true);
+    private final Thread captureWorker;
+    private final Thread playbackWorker;
+    private volatile Map<UUID, Float> spatialDistances = Map.of();
+    private volatile Set<UUID> speakingPlayers = Set.of();
+    private volatile boolean closed;
+    private volatile boolean transmitting;
+    private volatile boolean captureFailed;
+    private volatile long generation;
+    private volatile String lastError = "";
+
+    public LiveVoiceAudioEngine(Consumer<byte[]> sendAudio, Runnable endAudio) {
+        this.sendAudio = Objects.requireNonNull(sendAudio, "sendAudio");
+        this.endAudio = Objects.requireNonNull(endAudio, "endAudio");
+        captureWorker = worker(this::captureLoop, "dm-live-capture");
+        playbackWorker = worker(this::playbackLoop, "dm-live-playback");
+        captureWorker.start();
+        playbackWorker.start();
+    }
+
+    private static Thread worker(Runnable action, String name) {
+        Thread thread = new Thread(action, name);
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    /** Never opens a device, waits for input or runs an encoder on the calling thread. */
+    public void setTransmitting(boolean value) {
+        if (closed) return;
+        if (value && !captureFailed && requested.compareAndSet(false, true)) lastError = "";
+        else if (!value) { requested.set(false); captureFailed = false; }
+        LockSupport.unpark(captureWorker);
+    }
+
+    public boolean transmitting() { return transmitting; }
+    public String lastError() { return lastError; }
+    public Set<UUID> speakingPlayers() { return speakingPlayers; }
+
+    /** Distances in blocks from a game-thread world snapshot; unknown players are silent. */
+    public void setSpatialDistances(Map<UUID, Float> distances) {
+        var bounded = new LinkedHashMap<UUID, Float>();
+        for (var entry : distances.entrySet()) {
+            if (bounded.size() == MAX_TRACKED_PLAYERS) break;
+            Float distance = entry.getValue();
+            if (entry.getKey() != null && distance != null && Float.isFinite(distance) && distance >= 0) {
+                bounded.put(entry.getKey(), distance);
+            }
+        }
+        spatialDistances = Map.copyOf(bounded);
+    }
+
+    public void setPlayerVolume(UUID playerId, int percent) {
+        Objects.requireNonNull(playerId, "playerId");
+        synchronized (state) {
+            volumes.put(playerId, VoicePlaybackPcm.clampVolume(percent));
+            while (volumes.size() > MAX_VOLUMES) volumes.remove(volumes.keySet().iterator().next());
+        }
+    }
+
+    public void receive(AudioFrame frame) {
+        if (closed || frame == null || frame.sourcePlayerId() == null || frame.sourceSessionId() == null) return;
+        byte[] opus = frame.opus();
+        if (opus == null || opus.length == 0 || opus.length > 1_275 || frame.sequence() < 0) return;
+        synchronized (state) {
+            if (closed || retiredSources.containsKey(frame.sourceSessionId())) return;
+            Speaker speaker = speakers.get(frame.sourceSessionId());
+            if (speaker == null) {
+                Iterator<Speaker> iterator = speakers.values().iterator();
+                while (iterator.hasNext()) {
+                    Speaker old = iterator.next();
+                    if (old.playerId.equals(frame.sourcePlayerId())) {
+                        retire(old.sourceId);
+                        iterator.remove();
+                    }
+                }
+                if (speakers.size() >= MAX_SPEAKERS) return;
+                speaker = new Speaker(frame.sourcePlayerId(), frame.sourceSessionId());
+                speakers.put(frame.sourceSessionId(), speaker);
+            } else if (!speaker.playerId.equals(frame.sourcePlayerId())) return;
+            long now = System.nanoTime();
+            if (speaker.buffer.offer(frame.sequence(), opus, now, frame.distance())) speaker.lastReceived = now;
+        }
+        LockSupport.unpark(playbackWorker);
+    }
+
+    public void end(StreamEnd end) {
+        if (end == null) return;
+        synchronized (state) {
+            Speaker speaker = speakers.get(end.sourceSessionId());
+            if (speaker != null && speaker.playerId.equals(end.sourcePlayerId())) speaker.buffer.end(end.sequence());
+        }
+    }
+
+    /** Invalidates pending work without joining workers or touching audio devices on this thread. */
+    public void reset() {
+        requested.set(false);
+        captureFailed = false;
+        synchronized (state) {
+            generation++;
+            speakers.clear();
+            retiredSources.clear();
+            spatialDistances = Map.of();
+            speakingPlayers = Set.of();
+        }
+        LockSupport.unpark(captureWorker);
+        LockSupport.unpark(playbackWorker);
+    }
+
+    @Override public void close() {
+        closed = true;
+        reset();
+    }
+
+    private void retire(UUID sourceId) {
+        retiredSources.put(sourceId, true);
+        while (retiredSources.size() > MAX_RETIRED) retiredSources.remove(retiredSources.keySet().iterator().next());
+    }
+
+    private void captureLoop() {
+        while (!closed) {
+            if (!requested.get()) {
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                continue;
+            }
+            long session = generation;
+            boolean started = false;
+            TargetDataLine line = null;
+            var lease = MicrophoneArbiter.tryAcquire(MicrophoneArbiter.Owner.LIVE);
+            if (lease == null) {
+                lastError = "Микрофон занят записью голосового сообщения.";
+                captureFailed = true;
+                requested.set(false);
+                continue;
+            }
+            try {
+                String device = VoiceAudioEngine.get().selectedInputDevice();
+                int preferredRate = VoiceAudioEngine.get().selectedInputSampleRate();
+                line = (TargetDataLine) VoiceAudioEngine.openLine(true, device, preferredRate, 80);
+                if (closed || !requested.get() || generation != session) continue;
+                int hardwareRate = Math.round(line.getFormat().getSampleRate());
+                var resampler = new StreamingPcmResampler(hardwareRate, RATE);
+                var encoder = new OpusEncoder(RATE, 1, OpusApplication.OPUS_APPLICATION_VOIP);
+                encoder.setBitrate(48_000);
+                encoder.setUseVBR(false);
+                encoder.setComplexity(5);
+                line.start();
+                transmitting = true;
+                started = true;
+                byte[] raw = new byte[hardwareRate / 50 * 2];
+                short[] pcm = new short[SAMPLES];
+                byte[] encoded = new byte[1_275];
+                int position = 0;
+                while (!closed && requested.get() && generation == session
+                        && device.equals(VoiceAudioEngine.get().selectedInputDevice())
+                        && preferredRate == VoiceAudioEngine.get().selectedInputSampleRate()) {
+                    int available = line.available();
+                    if (available < 2) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
+                        continue;
+                    }
+                    // Hardware backlog is discarded instead of sending delayed voice in a burst.
+                    if (available > raw.length * 3) {
+                        line.flush();
+                        position = 0;
+                        continue;
+                    }
+                    int count = line.read(raw, position, Math.min(raw.length - position, available & ~1));
+                    if (count <= 0) throw new LineUnavailableException("Microphone stopped delivering PCM");
+                    position += count;
+                    if (position != raw.length) continue;
+                    position = 0;
+                    byte[] converted = resampler.process(raw);
+                    for (int i = 0; i < SAMPLES; i++) pcm[i] = (short) ((converted[i * 2] & 255) | converted[i * 2 + 1] << 8);
+                    int length = encoder.encode(pcm, 0, SAMPLES, encoded, 0, encoded.length);
+                    if (!closed && requested.get() && generation == session) sendAudio.accept(Arrays.copyOf(encoded, length));
+                }
+            } catch (Exception error) {
+                if (!closed && generation == session) {
+                    lastError = "Живой голос: не удалось открыть выбранный микрофон или передать звук. Проверьте устройство и частоту в настройках.";
+                    captureFailed = true;
+                    requested.set(false);
+                }
+            } finally {
+                closeLine(line);
+                lease.close();
+                transmitting = false;
+                if (started && !closed && generation == session) {
+                    try { endAudio.run(); }
+                    catch (RuntimeException error) { lastError = "Не удалось завершить передачу голоса."; }
+                }
+            }
+        }
+    }
+
+    private void playbackLoop() {
+        SourceDataLine output = null;
+        StreamingPcmResampler resampler = null;
+        String device = "";
+        int preferredRate = -1;
+        long outputGeneration = -1;
+        long nextTick = System.nanoTime();
+        long lastAudio = 0;
+        long nextOutputAttempt = 0;
+        while (!closed) {
+            long now = System.nanoTime();
+            if (now < nextTick) {
+                LockSupport.parkNanos(nextTick - now);
+                continue;
+            }
+            long session = generation;
+            String wantedDevice = VoiceAudioEngine.get().selectedOutputDevice();
+            int wantedRate = VoiceAudioEngine.get().selectedOutputSampleRate();
+            boolean settingsChanged = !device.equals(wantedDevice) || preferredRate != wantedRate;
+            if (output != null && (session != outputGeneration || settingsChanged)) {
+                closeLine(output);
+                output = null;
+                nextOutputAttempt = 0;
+            }
+            if (settingsChanged) nextOutputAttempt = 0;
+            device = wantedDevice;
+            preferredRate = wantedRate;
+            // Wait before taking/decoding a frame. A temporarily full device buffer
+            // must not turn a valid network frame into an audio dropout.
+            if (output != null) {
+                try {
+                    int frameBytes = Math.round(output.getFormat().getSampleRate()) / 50 * 2;
+                    if (output.available() < frameBytes) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
+                        continue;
+                    }
+                } catch (RuntimeException error) {
+                    closeLine(output);
+                    output = null;
+                }
+            }
+            nextTick = nextPlaybackTick(nextTick, now);
+            List<DecodeWork> work = takeFrames(now);
+            float[] mixed = new float[SAMPLES];
+            Set<UUID> active = new HashSet<>();
+            Map<UUID, Float> distances = spatialDistances;
+            for (DecodeWork item : work) {
+                Speaker speaker = item.speaker;
+                try {
+                    byte[] data = item.frame.opus;
+                    if (OpusPacketInfo.getNumEncodedChannels(data, 0) != 1
+                            || OpusPacketInfo.getNumSamples(data, 0, data.length, RATE) != SAMPLES) continue;
+                    if (speaker.decoder == null) speaker.decoder = new OpusDecoder(RATE, 1);
+                    short[] pcm = new short[SAMPLES];
+                    if (speaker.decoder.decode(data, 0, data.length, pcm, 0, SAMPLES, false) != SAMPLES) continue;
+                    synchronized (state) {
+                        if (speakers.get(speaker.sourceId) != speaker) continue;
+                    }
+                    float gain = spatialGain(distances.get(speaker.playerId), item.frame.distance) * item.volume / 100F;
+                    if (gain <= 0) continue;
+                    active.add(speaker.playerId);
+                    for (int i = 0; i < SAMPLES; i++) mixed[i] += pcm[i] * gain;
+                } catch (Exception ignored) {
+                    // A malformed frame affects this source only, never the mixer worker.
+                    speaker.decoder = null;
+                }
+            }
+            if (generation != session || closed) continue;
+            speakingPlayers = Set.copyOf(active);
+            int globalVolume = VoiceAudioEngine.get().outputVolume();
+            if (active.isEmpty() || globalVolume == 0) {
+                if (output != null && now - lastAudio > TimeUnit.MILLISECONDS.toNanos(500)) {
+                    closeLine(output);
+                    output = null;
+                }
+                if (output == null) continue;
+            }
+            try {
+                if (output == null) {
+                    if (now < nextOutputAttempt) continue;
+                    output = (SourceDataLine) VoiceAudioEngine.openLine(false, wantedDevice, wantedRate, 80);
+                    outputGeneration = session;
+                    resampler = new StreamingPcmResampler(RATE, Math.round(output.getFormat().getSampleRate()));
+                    if (generation != session || closed) { closeLine(output); output = null; continue; }
+                    // A small device lead absorbs timer wakeup jitter without changing
+                    // the speech rate. Starting an empty line causes periodic underruns.
+                    byte[] lead = resampler.process(new byte[SAMPLES * 4]);
+                    int frameBytes = Math.round(output.getFormat().getSampleRate()) / 50 * 2;
+                    if (output.available() >= lead.length + frameBytes) output.write(lead, 0, lead.length);
+                    output.start();
+                }
+                byte[] pcm = resampler.process(mixPcm(mixed, globalVolume));
+                // This worker is the only writer; capacity was reserved before decoding.
+                output.write(pcm, 0, pcm.length);
+                if (!active.isEmpty() && globalVolume != 0) lastAudio = now;
+            } catch (Exception error) {
+                closeLine(output);
+                output = null;
+                nextOutputAttempt = now + TimeUnit.SECONDS.toNanos(5);
+                lastError = "Живой голос: выбранный вывод недоступен. Проверьте устройство и частоту в настройках.";
+            }
+        }
+        closeLine(output);
+        speakingPlayers = Set.of();
+    }
+
+    private List<DecodeWork> takeFrames(long now) {
+        List<DecodeWork> work = new ArrayList<>(MAX_SPEAKERS);
+        synchronized (state) {
+            Iterator<Speaker> iterator = speakers.values().iterator();
+            while (iterator.hasNext()) {
+                Speaker speaker = iterator.next();
+                if (now - speaker.lastReceived > IDLE_NS) { iterator.remove(); continue; }
+                EncodedFrame frame = speaker.buffer.poll(now);
+                if (frame != null) work.add(new DecodeWork(speaker, frame, volumes.getOrDefault(speaker.playerId, 100)));
+            }
+        }
+        return work;
+    }
+
+    static byte[] mixPcm(float[] mixed, int percent) {
+        byte[] pcm = new byte[mixed.length * 2];
+        float volume = VoicePlaybackPcm.clampVolume(percent) / 100F;
+        for (int i = 0; i < mixed.length; i++) {
+            int sample = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(mixed[i] * volume)));
+            pcm[i * 2] = (byte) sample;
+            pcm[i * 2 + 1] = (byte) (sample >> 8);
+        }
+        return pcm;
+    }
+
+    static long nextPlaybackTick(long previous, long now) {
+        // Keep the cadence tied to the previous deadline, not the actual (often late)
+        // wakeup. After a long stall resume live audio rather than catch up in a burst.
+        return now - previous >= FRAME_NS * 3 ? now + FRAME_NS : previous + FRAME_NS;
+    }
+
+    static float spatialGain(Float distance, short radius) {
+        return distance == null || !Float.isFinite(distance) || distance < 0 || radius <= 0
+                ? 0F : Math.max(0F, 1F - distance / radius);
+    }
+
+    private static void closeLine(DataLine line) {
+        if (line == null) return;
+        try { line.stop(); } catch (Exception ignored) { }
+        try { line.flush(); } catch (Exception ignored) { }
+        try { line.close(); } catch (Exception ignored) { }
+    }
+
+    private static final class Speaker {
+        final UUID playerId;
+        final UUID sourceId;
+        final FrameBuffer buffer = new FrameBuffer();
+        long lastReceived;
+        // Decoder is created/accessed exclusively by the one playback worker.
+        OpusDecoder decoder;
+        Speaker(UUID playerId, UUID sourceId) { this.playerId = playerId; this.sourceId = sourceId; }
+    }
+
+    record EncodedFrame(long sequence, byte[] opus, long receivedAt, short distance) { }
+    private record DecodeWork(Speaker speaker, EncodedFrame frame, int volume) { }
+
+    /** Bounded live jitter buffer: discard old/duplicate frames, never replay a delayed backlog. */
+    static final class FrameBuffer {
+        private static final int LIMIT = 6;
+        private static final long MAX_AGE = TimeUnit.MILLISECONDS.toNanos(160);
+        private static final long START_DELAY = TimeUnit.MILLISECONDS.toNanos(40);
+        private final ArrayDeque<EncodedFrame> frames = new ArrayDeque<>(LIMIT);
+        private long lastSequence = -1;
+        private long endedSequence = -1;
+        private boolean playing;
+
+        boolean offer(long sequence, byte[] opus, long receivedAt) {
+            return offer(sequence, opus, receivedAt, (short) 32);
+        }
+
+        boolean offer(long sequence, byte[] opus, long receivedAt, short distance) {
+            if (sequence < 0 || sequence <= lastSequence || sequence <= endedSequence) return false;
+            lastSequence = sequence;
+            if (frames.size() == LIMIT) frames.removeFirst();
+            frames.addLast(new EncodedFrame(sequence, opus.clone(), receivedAt, distance));
+            return true;
+        }
+
+        EncodedFrame poll(long now) {
+            while (!frames.isEmpty() && now - frames.peekFirst().receivedAt > MAX_AGE) {
+                frames.removeFirst();
+                playing = false;
+            }
+            if (frames.isEmpty()) { playing = false; return null; }
+            if (!playing) {
+                if (now - frames.peekFirst().receivedAt < START_DELAY) return null;
+                playing = true;
+            }
+            return frames.pollFirst();
+        }
+
+        void end(long sequence) { endedSequence = Math.max(endedSequence, sequence); }
+        int size() { return frames.size(); }
+    }
+}

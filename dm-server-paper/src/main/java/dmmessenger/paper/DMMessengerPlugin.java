@@ -31,6 +31,7 @@ public final class DMMessengerPlugin extends JavaPlugin implements Listener {
                 command.setTabCompleter(commands);
             }
             for (var player : getServer().getOnlinePlayers()) runtime.join(player);
+            runtime.startLiveVoice();
             getLogger().info("DM Messenger " + getPluginMeta().getVersion() + " Paper ready; " + runtime.databaseDescription());
         } catch (Throwable error) {
             getLogger().log(java.util.logging.Level.SEVERE,

@@ -4,6 +4,7 @@ import dmmessenger.DMMessenger;
 import dmmessenger.messenger.PcmResampler;
 import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.messenger.VoicePlaybackPcm;
+import dmmessenger.messenger.MicrophoneArbiter;
 import dmmessenger.network.VoiceSendPayload;
 import dmmessenger.client.DMMessengerClient;
 
@@ -63,13 +64,15 @@ public final class VoiceAudioEngine {
         final TargetDataLine line;
         final int rate;
         final int maxBytes;
+        final MicrophoneArbiter.Lease microphoneLease;
         final long started = System.nanoTime();
         volatile boolean stopped;
         volatile boolean cancelled;
         volatile boolean encoding;
 
-        Recording(TargetDataLine line, int seconds) {
+        Recording(TargetDataLine line, int seconds, MicrophoneArbiter.Lease microphoneLease) {
             this.line = line;
+            this.microphoneLease = microphoneLease;
             this.rate = Math.round(line.getFormat().getSampleRate());
             this.maxBytes = seconds * rate * 2;
         }
@@ -174,12 +177,17 @@ public final class VoiceAudioEngine {
 
     public synchronized boolean startRecording(int maxSeconds) {
         if (recording != null) return false;
+        var microphoneLease = MicrophoneArbiter.tryAcquire(MicrophoneArbiter.Owner.RECORDING);
+        if (microphoneLease == null) {
+            lastError = "Микрофон занят живым голосом. Отпустите клавишу разговора и повторите запись.";
+            return false;
+        }
         stopPlayback();
         discardPreview();
         lastError = "";
         try {
             TargetDataLine mic = (TargetDataLine) openLine(true, selectedInputDevice, inputSampleRate);
-            Recording session = new Recording(mic, Math.max(1, Math.min(300, maxSeconds)));
+            Recording session = new Recording(mic, Math.max(1, Math.min(300, maxSeconds)), microphoneLease);
             recording = session;
             actualInputSampleRate = session.rate;
             mic.start();
@@ -188,6 +196,7 @@ public final class VoiceAudioEngine {
         } catch (Exception e) {
             Recording session = recording;
             if (session != null) session.line.close();
+            microphoneLease.close();
             recording = null;
             lastError = "Не удалось открыть выбранный микрофон. Проверьте устройство и частоту в настройках.";
             DMMessenger.LOGGER.warn("Cannot open voice microphone", e);
@@ -216,6 +225,7 @@ public final class VoiceAudioEngine {
             session.stopped = true;
             try { session.line.stop(); } catch (Exception ignored) { }
             try { session.line.close(); } catch (Exception ignored) { }
+            session.microphoneLease.close();
         }
         try {
             if (session.cancelled || pcm.size() < 2) return;
@@ -656,6 +666,11 @@ public final class VoiceAudioEngine {
     }
 
     private static DataLine openLine(boolean input, String device, int preferredRate) throws LineUnavailableException {
+        return openLine(input, device, preferredRate, input ? 0 : 60);
+    }
+
+    /** Shared device/rate fallback; live streams request a bounded hardware buffer. */
+    static DataLine openLine(boolean input, String device, int preferredRate, int bufferMillis) throws LineUnavailableException {
         Mixer mixer = selectedMixer(device);
         LinkedHashSet<Integer> candidates = new LinkedHashSet<>();
         if (SAMPLE_RATES.contains(preferredRate)) candidates.add(preferredRate);
@@ -667,8 +682,9 @@ public final class VoiceAudioEngine {
             try {
                 if (!(mixer == null ? AudioSystem.isLineSupported(info) : mixer.isLineSupported(info))) continue;
                 line = (DataLine) (mixer == null ? AudioSystem.getLine(info) : mixer.getLine(info));
-                if (input) ((TargetDataLine) line).open(format(rate));
-                else ((SourceDataLine) line).open(format(rate), rate * 2 * 60 / 1000);
+                if (input && bufferMillis <= 0) ((TargetDataLine) line).open(format(rate));
+                else if (input) ((TargetDataLine) line).open(format(rate), rate * 2 * bufferMillis / 1000);
+                else ((SourceDataLine) line).open(format(rate), rate * 2 * bufferMillis / 1000);
                 return line;
             } catch (Exception e) {
                 last = e;

@@ -1,0 +1,10 @@
+# Live voice transport. Restart the server after changing these settings.
+enabled: false  # Enable live voice independently of recorded voice messages.
+bind_host: "0.0.0.0"  # Local interface to bind; use an IP address present on this server.
+port: 24454  # UDP port, 1..65535; open/forward UDP separately from the Minecraft TCP port.
+public_host: ""  # Public host without a port; empty uses the client's Minecraft server host.
+public_port: 0  # Public UDP port, 0..65535; 0 advertises the bound port.
+max_distance: 32  # Maximum proximity radius in blocks, 1..128; the server limits client choices.
+mtu: 1024  # Maximum voice UDP datagram size in bytes, 512..1400.
+max_packets_per_second: 100  # Maximum incoming voice packets per player per second, 50..250.
+session_timeout_seconds: 30  # Disconnect an inactive UDP voice session after 10..120 seconds.

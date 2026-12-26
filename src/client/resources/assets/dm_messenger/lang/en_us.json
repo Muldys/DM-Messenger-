@@ -1,5 +1,8 @@
 {
   "key.dmmessenger.messenger": "Open DM Messenger",
+  "key.dmmessenger.ptt": "Push to talk",
+  "key.dmmessenger.voice_settings": "DM Messenger audio settings",
+  "key.dmmessenger.player_volumes": "Player volume",
   "category.dmmessenger": "DM Messenger",
   "dmmessenger.ui.search_player": "Search player...",
   "dmmessenger.ui.found_players": "Found players",

@@ -33,6 +33,7 @@ public final class DMMessengerClient {
     public static void initialize(ClientPlatform hooks) {
         platform = java.util.Objects.requireNonNull(hooks);
         ClientTransport.initialize(hooks, DMMessengerClient::receive, DMMessengerClient::reset);
+        LiveVoiceClientController.initialize(hooks);
         hooks.modifyGameMessage(ModText::localizeChatMessage);
         messengerKey = hooks.registerKeyBinding(new KeyBinding(
                 "key.dmmessenger.messenger",

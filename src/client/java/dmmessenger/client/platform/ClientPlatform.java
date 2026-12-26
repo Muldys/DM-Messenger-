@@ -25,4 +25,5 @@ public interface ClientPlatform {
     KeyBinding registerKeyBinding(KeyBinding key);
     void modifyGameMessage(UnaryOperator<Text> modifier);
     Path configDirectory();
+    default boolean externalVoiceClientInstalled() { return false; }
 }

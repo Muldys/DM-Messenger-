@@ -1,0 +1,63 @@
+DM Messenger live voice: bundled library notices
+
+This distribution uses the following independent libraries. Their licenses apply
+to the respective libraries; this notice does not relicense other DM Messenger
+code. DM Messenger is not endorsed by these library authors.
+
+Plasmo Voice protocol 2.2.2
+  Copyright: Plasmo Voice contributors.
+  License: GNU Lesser General Public License, version 3.
+  Exact upstream tag: https://github.com/plasmoapp/plasmo-voice/tree/2.2.2
+  Commit: 010495bbf94199f4210bb4d33c6fa9388ca63bec
+  Artifact: su.plo.voice:protocol:2.2.2
+  Sources: https://repo.plasmoverse.com/releases/su/plo/voice/protocol/2.2.2/protocol-2.2.2-sources.jar
+  Included licenses: LGPL-3.0.txt and GPL-3.0.txt.
+
+Plasmo Minecraft Server Library API Common 2.2.2
+  Copyright (c) 2023 Plasmo.
+  License: MIT; included in slib-MIT.txt.
+  Exact upstream tag: https://github.com/plasmoapp/mc-slib/tree/2.2.2
+  Commit: 9985bcd991de674a5ccd3644dec40ac2db2dc1ef
+  Artifact: su.plo.slib:api-common:2.2.2
+  Sources: https://repo.plasmoverse.com/releases/su/plo/slib/api-common/2.2.2/api-common-2.2.2-sources.jar
+
+Kotlin JVM standard library 2.4.20
+  Copyright holders: JetBrains s.r.o. and respective authors and developers.
+  License: Apache License, version 2.0; included in kotlin-Apache-2.0.txt.
+  Upstream: https://github.com/JetBrains/kotlin/tree/v2.4.20
+  Artifact: org.jetbrains.kotlin:kotlin-stdlib:2.4.20
+  Sources: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.4.20/kotlin-stdlib-2.4.20-sources.jar
+  The upstream NOTICE and third-party notices for JVM/common standard library
+  code are included alongside this notice.
+
+Library sources and changes
+  Exact published sources JARs for all three artifacts accompany the binary in
+  META-INF/licenses/dm-live-voice/sources/. The upstream sources are unmodified.
+  To isolate these libraries from other Minecraft mods, the build relocates
+  su.plo to dmmessenger.internal.voice.plasmo and kotlin to
+  dmmessenger.internal.voice.kotlin. It removes JAR signatures/module descriptors
+  invalidated by packaging, and merges Java service files. No minimization or
+  algorithm changes are applied. The transformation is reproducible with the
+  dm-voice-plasmo/build.gradle file in the corresponding DM Messenger source.
+
+Replacement and relinking
+  You may replace or modify the bundled libraries, and reverse engineer the
+  combined work for debugging those library modifications, as permitted by the
+  LGPL. This distribution imposes no additional restriction on those activities.
+  The complete application source/build files corresponding to this version are
+  available in the matching DM Messenger source distribution:
+  https://github.com/Muldys/DM-Messenger-
+  Extract a bundled sources JAR above or obtain the pinned upstream source.
+  Build an interface-compatible replacement, then substitute its local binary
+  in the bundledLibraries dependency in dm-voice-plasmo/build.gradle. Run with
+  Java 21: gradlew :dm-voice-plasmo:shadowJar. This regenerates the same private
+  package relocation while linking the DM voice adapter to the replacement.
+  Rebuild the applicable distribution with :remapJar (Fabric),
+  :dm-forge:remapJar (Forge), or :dm-server-paper:shadowJar (Paper), then replace
+  that application JAR. Keep the matching application source/build files with
+  any redistributed modified combined work. No signature or activation check
+  is required to run an interface-compatible replacement.
+
+Guava and fastutil are supplied by the Minecraft/Paper platform and are not
+included in this voice library JAR. This library includes no Minecraft, Paper,
+Forge, Fabric, Simple Voice Chat, native audio codec, or voice-server binary.

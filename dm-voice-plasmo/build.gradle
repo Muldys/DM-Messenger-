@@ -1,0 +1,82 @@
+plugins {
+    id 'java-library'
+    id 'com.gradleup.shadow' version '8.3.6'
+}
+
+group = rootProject.group
+version = rootProject.version
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://repo.plasmoverse.com/releases/'
+        content { includeGroupByRegex 'su\\.plo\\..*' }
+    }
+}
+configurations {
+    bundledLibraries {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    librarySources {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+    implementation.extendsFrom bundledLibraries
+    bundledRuntimeElements {
+        canBeConsumed = true
+        canBeResolved = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.SHADOWED))
+            attribute(org.gradle.api.attributes.java.TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 21)
+        }
+    }
+}
+
+dependencies {
+    api project(':dm-core')
+    bundledLibraries('su.plo.voice:protocol:2.2.2') { transitive = false }
+    bundledLibraries('su.plo.slib:api-common:2.2.2') { transitive = false }
+    bundledLibraries('org.jetbrains.kotlin:kotlin-stdlib:2.4.20') { transitive = false }
+    librarySources('su.plo.voice:protocol:2.2.2:sources') { transitive = false }
+    librarySources('su.plo.slib:api-common:2.2.2:sources') { transitive = false }
+    librarySources('org.jetbrains.kotlin:kotlin-stdlib:2.4.20:sources') { transitive = false }
+    compileOnly 'com.google.guava:guava:33.3.1-jre'
+    compileOnly 'it.unimi.dsi:fastutil:8.5.18'
+    testImplementation 'com.google.guava:guava:33.3.1-jre'
+    testImplementation 'it.unimi.dsi:fastutil:8.5.18'
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    withSourcesJar()
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+test { useJUnitPlatform() }
+
+tasks.named('jar') { archiveClassifier = 'thin' }
+tasks.named('shadowJar') {
+    archiveClassifier = ''
+    configurations = [project.configurations.bundledLibraries]
+    relocate 'su.plo', 'dmmessenger.internal.voice.plasmo'
+    relocate 'kotlin', 'dmmessenger.internal.voice.kotlin'
+    mergeServiceFiles()
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', '**/module-info.class'
+    from(project.configurations.librarySources) {
+        into 'META-INF/licenses/dm-live-voice/sources'
+    }
+    manifest.attributes 'Automatic-Module-Name': 'dmmessenger.voice.plasmo'
+}
+artifacts {
+    bundledRuntimeElements(tasks.named('shadowJar'))
+}
+tasks.named('assemble') { dependsOn tasks.named('shadowJar') }

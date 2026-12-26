@@ -19,6 +19,7 @@ import dmmessenger.client.ClientMessengerStore;
 import dmmessenger.client.ClientGroupsStore;
 import dmmessenger.client.ClientGroupsStore.VoiceAvailability;
 import dmmessenger.client.ClientVoiceAvailabilityStore;
+import dmmessenger.client.LiveVoiceClientController;
 import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.format.ChatFormatter;
 import dmmessenger.network.MessengerActionPayload;
@@ -110,6 +111,7 @@ public final class MessengerScreen extends Screen {
     private boolean loadingOlder;
     private long lastLoadedBeforeId = -1L;
     private boolean showAudioSettings;
+    private boolean audioSettingsTab;
     private int settingsScroll;
     private int settingsScrollMax;
     private boolean draggingBackgroundTransparency;
@@ -162,6 +164,14 @@ public final class MessengerScreen extends Screen {
     private final List<ThemeHit> themeHits = new ArrayList<>();
     private final List<ThemeHit> languageHits = new ArrayList<>();
     private final List<RateHit> rateHits = new ArrayList<>();
+    private final List<SettingsActionHit> settingsTabHits = new ArrayList<>();
+    private final List<SettingsActionHit> liveVoiceHits = new ArrayList<>();
+
+    private record SettingsActionHit(Runnable action, int x, int y, int w, int h) {
+        boolean contains(double mx, double my) {
+            return mx >= x && mx < x + w && my >= y && my < y + h;
+        }
+    }
 
     private record RateHit(boolean input, int rate, int x, int y, int w, int h) {
         boolean contains(double mx, double my) {
@@ -196,6 +206,13 @@ public final class MessengerScreen extends Screen {
 
     public MessengerScreen() {
         super(Text.literal("DM Messenger"));
+    }
+
+    public static MessengerScreen audioSettings() {
+        MessengerScreen screen = new MessengerScreen();
+        screen.showAudioSettings = true;
+        screen.audioSettingsTab = true;
+        return screen;
     }
 
     public void scrollToBottom() {
@@ -397,94 +414,114 @@ public final class MessengerScreen extends Screen {
         renderCloseButton(ctx, t, rx + rw - 27, py + 9, mouseX, mouseY);
 
         VoiceAudioEngine audio = VoiceAudioEngine.get();
-        List<String> inputs = audio.listInputDevices();
-        List<String> outputs = audio.listOutputDevices();
         this.deviceHits.clear();
         this.themeHits.clear();
         this.languageHits.clear();
         this.rateHits.clear();
+        this.settingsTabHits.clear();
+        this.liveVoiceHits.clear();
         this.transparencyHit = null;
         this.volumeHit = null;
 
-        int top = py + 44;
+        int tabWidth = (rw - 32) / 2;
+        renderSettingsChoice(ctx, t, tr("Оформление", "Appearance"), !this.audioSettingsTab,
+                rx + 14, py + 43, tabWidth, mouseX, mouseY);
+        renderSettingsChoice(ctx, t, tr("Звук", "Audio"), this.audioSettingsTab,
+                rx + 18 + tabWidth, py + 43, tabWidth, mouseX, mouseY);
+        this.settingsTabHits.add(new SettingsActionHit(() -> selectSettingsTab(false), rx + 14, py + 43, tabWidth, 20));
+        this.settingsTabHits.add(new SettingsActionHit(() -> selectSettingsTab(true), rx + 18 + tabWidth, py + 43, tabWidth, 20));
+
+        int top = py + 72;
         int bottom = py + ph - 10;
         ctx.enableScissor(rx + 1, top, rx + rw - 1, bottom);
         int y = top - this.settingsScroll;
 
-        ctx.drawText(this.textRenderer, tr("Тема оформления:", "Theme:"), rx + 14, y + 2, t.accent(), t.shadowText());
-        y += 15;
-        String currentTheme = audio.selectedTheme();
-        int btnW = (rw - 36) / 3;
-        y = renderThemeButtons(ctx, t, currentTheme, rx + 14, y, btnW, mouseX, mouseY);
+        if (!this.audioSettingsTab) {
+            ctx.drawText(this.textRenderer, tr("Тема оформления:", "Theme:"), rx + 14, y + 2, t.accent(), t.shadowText());
+            y += 15;
+            String currentTheme = audio.selectedTheme();
+            int btnW = (rw - 36) / 3;
+            y = renderThemeButtons(ctx, t, currentTheme, rx + 14, y, btnW, mouseX, mouseY);
 
-        ctx.drawText(this.textRenderer, tr("Язык:", "Language:"), rx + 14, y + 2, t.accent(), t.shadowText());
-        y += 15;
-        String[] languageIds = {"auto", "ru", "en"};
-        String[] languageLabels = {tr("Авто", "Auto"), "Русский", "English"};
-        for (int index = 0; index < languageIds.length; index++) {
-            int x = rx + 14 + index * (btnW + 4);
-            String id = languageIds[index];
-            renderSettingsChoice(ctx, t, languageLabels[index], id.equals(audio.selectedLanguage()),
-                    x, y, btnW, mouseX, mouseY);
-            if (y + 20 > top && y < bottom) {
-                int hitTop = Math.max(y, top);
-                this.languageHits.add(new ThemeHit(id, x, hitTop, btnW, Math.min(y + 20, bottom) - hitTop));
+            ctx.drawText(this.textRenderer, tr("Язык:", "Language:"), rx + 14, y + 2, t.accent(), t.shadowText());
+            y += 15;
+            String[] languageIds = {"auto", "ru", "en"};
+            String[] languageLabels = {tr("Авто", "Auto"), "Русский", "English"};
+            for (int index = 0; index < languageIds.length; index++) {
+                int x = rx + 14 + index * (btnW + 4);
+                String id = languageIds[index];
+                renderSettingsChoice(ctx, t, languageLabels[index], id.equals(audio.selectedLanguage()),
+                        x, y, btnW, mouseX, mouseY);
+                if (y + 20 > top && y < bottom) {
+                    int hitTop = Math.max(y, top);
+                    this.languageHits.add(new ThemeHit(id, x, hitTop, btnW, Math.min(y + 20, bottom) - hitTop));
+                }
             }
-        }
-        y += 24;
+            y += 24;
 
-        y += 10;
-        int transparency = this.transparencyPreview >= 0
-                ? this.transparencyPreview : audio.messengerBackgroundTransparency();
-        ctx.drawText(this.textRenderer, tr("Прозрачность фона: ", "Background transparency: ") + transparency + "%",
-                rx + 14, y + 2, t.accent(), t.shadowText());
-        y += 17;
-        int sliderX = rx + 14;
-        int sliderW = rw - 28;
-        int sliderY = y;
-        fillBackground(ctx, sliderX, sliderY + 3, sliderW, 8, t.buttonIdle());
-        ChatUiRenderer.drawRoundedBorder(ctx, sliderX, sliderY + 3, sliderW, 8, t.divider());
-        int knobX = sliderX + (int) Math.round((sliderW - 10) * transparency / 100.0);
-        fillBackground(ctx, knobX, sliderY, 10, 14, t.accent());
-        ChatUiRenderer.drawRoundedBorder(ctx, knobX, sliderY, 10, 14, t.accent());
-        ctx.drawText(this.textRenderer, "0%", sliderX, sliderY + 17, t.muted(), t.shadowText());
-        ctx.drawText(this.textRenderer, "100%", sliderX + sliderW - this.textRenderer.getWidth("100%"),
-                sliderY + 17, t.muted(), t.shadowText());
-        this.transparencyHit = new SliderHit(sliderX, sliderY, sliderW, 14, top, bottom);
-
-        y += 34;
-        ctx.drawText(this.textRenderer, tr("Микрофон (устройство ввода):", "Microphone (input device):"), rx + 14, y + 2, t.accent(), t.shadowText());
-        y += 16;
-        y = renderDeviceOption(ctx, t, true, "", tr("По умолчанию (система)", "Default (system)"),
-                audio.selectedInputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
-        for (String dev : inputs) {
-            y = renderDeviceOption(ctx, t, true, dev, dev,
-                    dev.equals(audio.selectedInputDevice()), rx + 14, y, rw - 28, mouseX, mouseY);
-        }
-        y = renderSampleRates(ctx, t, true, audio.supportedInputSampleRates(), audio.selectedInputSampleRate(),
-                rx + 14, y + 4, rw - 28, top, bottom, mouseX, mouseY);
-
-        y += 10;
-        ctx.drawText(this.textRenderer, tr("Наушники / Динамики (вывод):", "Headphones / Speakers (output):"), rx + 14, y + 2, t.accent(), t.shadowText());
-        y += 16;
-        y = renderDeviceOption(ctx, t, false, "", tr("По умолчанию (система)", "Default (system)"),
-                audio.selectedOutputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
-        for (String dev : outputs) {
-            y = renderDeviceOption(ctx, t, false, dev, dev,
-                    dev.equals(audio.selectedOutputDevice()), rx + 14, y, rw - 28, mouseX, mouseY);
-        }
-        y = renderSampleRates(ctx, t, false, audio.supportedOutputSampleRates(), audio.selectedOutputSampleRate(),
-                rx + 14, y + 4, rw - 28, top, bottom, mouseX, mouseY);
-        y += 6;
-        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
-                "Opus · до 48 кГц. Частоты относятся только к голосовым DM Messenger. Повышение частоты вывода не улучшает старые записи.",
-                "Opus · up to 48 kHz. These rates affect DM Messenger voice messages only. Higher playback rates do not restore detail in old recordings.")), rw - 28)) {
-            ctx.drawText(this.textRenderer, line, rx + 14, y, t.muted(), t.shadowText());
             y += 10;
+            int transparency = this.transparencyPreview >= 0
+                    ? this.transparencyPreview : audio.messengerBackgroundTransparency();
+            ctx.drawText(this.textRenderer, tr("Прозрачность фона: ", "Background transparency: ") + transparency + "%",
+                    rx + 14, y + 2, t.accent(), t.shadowText());
+            y += 17;
+            int sliderX = rx + 14;
+            int sliderW = rw - 28;
+            int sliderY = y;
+            fillBackground(ctx, sliderX, sliderY + 3, sliderW, 8, t.buttonIdle());
+            ChatUiRenderer.drawRoundedBorder(ctx, sliderX, sliderY + 3, sliderW, 8, t.divider());
+            int knobX = sliderX + (int) Math.round((sliderW - 10) * transparency / 100.0);
+            fillBackground(ctx, knobX, sliderY, 10, 14, t.accent());
+            ChatUiRenderer.drawRoundedBorder(ctx, knobX, sliderY, 10, 14, t.accent());
+            ctx.drawText(this.textRenderer, "0%", sliderX, sliderY + 17, t.muted(), t.shadowText());
+            ctx.drawText(this.textRenderer, "100%", sliderX + sliderW - this.textRenderer.getWidth("100%"),
+                    sliderY + 17, t.muted(), t.shadowText());
+            this.transparencyHit = new SliderHit(sliderX, sliderY, sliderW, 14, top, bottom);
+
+            y += 34;
+        } else {
+            List<String> inputs = audio.listInputDevices();
+            List<String> outputs = audio.listOutputDevices();
+            y = renderLiveVoiceControls(ctx, t, rx + 14, y, rw - 28, top, bottom, mouseX, mouseY);
+            ctx.drawText(this.textRenderer, tr("Микрофон (устройство ввода):", "Microphone (input device):"), rx + 14, y + 2, t.accent(), t.shadowText());
+            y += 16;
+            y = renderDeviceOption(ctx, t, true, "", tr("По умолчанию (система)", "Default (system)"),
+                    audio.selectedInputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
+            for (String dev : inputs) {
+                y = renderDeviceOption(ctx, t, true, dev, dev,
+                        dev.equals(audio.selectedInputDevice()), rx + 14, y, rw - 28, mouseX, mouseY);
+            }
+            y = renderSampleRates(ctx, t, true, audio.supportedInputSampleRates(), audio.selectedInputSampleRate(),
+                    rx + 14, y + 4, rw - 28, top, bottom, mouseX, mouseY);
+
+            y += 10;
+            ctx.drawText(this.textRenderer, tr("Наушники / Динамики (вывод):", "Headphones / Speakers (output):"), rx + 14, y + 2, t.accent(), t.shadowText());
+            y += 16;
+            y = renderDeviceOption(ctx, t, false, "", tr("По умолчанию (система)", "Default (system)"),
+                    audio.selectedOutputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
+            for (String dev : outputs) {
+                y = renderDeviceOption(ctx, t, false, dev, dev,
+                        dev.equals(audio.selectedOutputDevice()), rx + 14, y, rw - 28, mouseX, mouseY);
+            }
+            y = renderSampleRates(ctx, t, false, audio.supportedOutputSampleRates(), audio.selectedOutputSampleRate(),
+                    rx + 14, y + 4, rw - 28, top, bottom, mouseX, mouseY);
+            y += 6;
+            for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
+                    "Устройства и частоты общие для голосовых сообщений и живого голоса. Opus · до 48 кГц. Повышение частоты вывода не улучшает старые записи.",
+                    "Devices and sample rates are shared by voice messages and live voice. Opus · up to 48 kHz. Higher playback rates do not restore detail in old recordings.")), rw - 28)) {
+                ctx.drawText(this.textRenderer, line, rx + 14, y, t.muted(), t.shadowText());
+                y += 10;
+            }
         }
         this.settingsScrollMax = Math.max(0, y + this.settingsScroll + 6 - bottom);
         this.settingsScroll = Math.min(this.settingsScroll, this.settingsScrollMax);
         ctx.disableScissor();
+        if (this.settingsScrollMax > 0) {
+            int viewport = bottom - top;
+            int thumbHeight = Math.max(16, viewport * viewport / (viewport + this.settingsScrollMax));
+            int thumbY = top + (viewport - thumbHeight) * this.settingsScroll / this.settingsScrollMax;
+            ctx.fill(rx + rw - 5, thumbY, rx + rw - 3, thumbY + thumbHeight, t.accent());
+        }
 
         if (this.ctxMenuOpen) {
             boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
@@ -526,6 +563,71 @@ public final class MessengerScreen extends Screen {
             ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Подтвердить", "Confirm"), mx + 63, my + 52, confirmHovered ? 0xFFFFFFFF : t.text());
             fillBackground(ctx, mx + mw - 106, my + 46, 86, 20, t.buttonIdle());
             ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Отмена", "Cancel"), mx + mw - 63, my + 52, t.text());
+        }
+    }
+
+    private void selectSettingsTab(boolean audio) {
+        this.audioSettingsTab = audio;
+        this.settingsScroll = 0;
+        this.settingsScrollMax = 0;
+        this.draggingBackgroundTransparency = false;
+    }
+
+    private int renderLiveVoiceControls(DrawContext ctx, ThemePalette t, int x, int y, int width,
+            int top, int bottom, int mouseX, int mouseY) {
+        ctx.drawText(this.textRenderer, tr("Живой голос", "Live voice"), x, y + 2, t.accent(), t.shadowText());
+        y += 16;
+        String status = LiveVoiceClientController.status();
+        String localizedStatus = switch (status) {
+            case "External voice client" -> tr("Используется установленный голосовой мод", "Using the installed voice mod");
+            case "Disconnected" -> tr("Нет подключения", "Disconnected");
+            case "Connected (Plasmo 2.2.2)" -> tr("Подключено (Plasmo 2.2.2)", "Connected (Plasmo 2.2.2)");
+            case "Waiting for voice server" -> tr("Ожидание голосового сервера", "Waiting for voice server");
+            default -> status;
+        };
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(localizedStatus), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
+        }
+        if ("External voice client".equals(status)) return y + 14;
+        y += 5;
+        boolean stacked = width < 260;
+        int buttonWidth = stacked ? width : (width - 4) / 2;
+        renderLiveVoiceAction(ctx, t, tr("Микрофон: ", "Microphone: ")
+                        + (LiveVoiceClientController.muted() ? tr("выкл.", "off") : tr("вкл.", "on")),
+                !LiveVoiceClientController.muted(), LiveVoiceClientController::toggleMuted,
+                x, y, buttonWidth, top, bottom, mouseX, mouseY);
+        renderLiveVoiceAction(ctx, t, tr("Звук: ", "Sound: ")
+                        + (LiveVoiceClientController.deafened() ? tr("выкл.", "off") : tr("вкл.", "on")),
+                !LiveVoiceClientController.deafened(), LiveVoiceClientController::toggleDeafened,
+                stacked ? x : x + buttonWidth + 4, stacked ? y + 24 : y,
+                buttonWidth, top, bottom, mouseX, mouseY);
+        y += stacked ? 51 : 27;
+        String talkKey = tr("не назначена", "unbound");
+        if (this.client != null) {
+            for (var key : this.client.options.allKeys) {
+                if ("key.dmmessenger.ptt".equals(key.getTranslationKey())) {
+                    talkKey = key.getBoundKeyLocalizedText().getString();
+                    break;
+                }
+            }
+        }
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(
+                tr("Разговор — удерживать ", "Hold to talk: ") + talkKey
+                        + tr(". Клавиша меняется в управлении Minecraft.", ". Change the key in Minecraft Controls.")), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
+        }
+        return y + 14;
+    }
+
+    private void renderLiveVoiceAction(DrawContext ctx, ThemePalette t, String label, boolean selected,
+            Runnable action, int x, int y, int width, int top, int bottom, int mouseX, int mouseY) {
+        renderSettingsChoice(ctx, t, clipPlain(label, width - 8), selected, x, y, width, mouseX, mouseY);
+        int visibleTop = Math.max(y, top);
+        int visibleBottom = Math.min(y + 20, bottom);
+        if (visibleBottom > visibleTop) {
+            this.liveVoiceHits.add(new SettingsActionHit(action, x, visibleTop, width, visibleBottom - visibleTop));
         }
     }
 
@@ -1210,7 +1312,21 @@ public final class MessengerScreen extends Screen {
                 return true;
             }
             if (this.showAudioSettings && mouseX > px + lw) {
-                if (mouseY < py + 44 || mouseY >= py + ph - 10) return true;
+                for (SettingsActionHit hit : this.settingsTabHits) {
+                    if (hit.contains(mouseX, mouseY)) {
+                        playClick();
+                        hit.action().run();
+                        return true;
+                    }
+                }
+                if (mouseY < py + 72 || mouseY >= py + ph - 10) return true;
+                for (SettingsActionHit hit : this.liveVoiceHits) {
+                    if (hit.contains(mouseX, mouseY)) {
+                        playClick();
+                        hit.action().run();
+                        return true;
+                    }
+                }
                 if (this.transparencyHit != null && this.transparencyHit.contains(mouseX, mouseY)) {
                     this.draggingBackgroundTransparency = true;
                     updateTransparencyPreview(mouseX);
@@ -1485,8 +1601,12 @@ public final class MessengerScreen extends Screen {
             this.emojiPickerOpen = false;
             return true;
         }
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.showAudioSettings) {
+            this.showAudioSettings = false;
+            return true;
+        }
         if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)
-                && this.messageField != null && this.messageField.isFocused()) {
+                && !this.showAudioSettings && this.messageField != null && this.messageField.isFocused()) {
             sendCurrentMessage();
             return true;
         }

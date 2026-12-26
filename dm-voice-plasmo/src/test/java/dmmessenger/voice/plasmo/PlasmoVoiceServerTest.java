@@ -1,0 +1,458 @@
+package dmmessenger.voice.plasmo;
+
+import com.google.common.io.ByteStreams;
+import dmmessenger.config.LiveVoiceOptions;
+import dmmessenger.voice.LiveVoiceSession;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import su.plo.voice.proto.data.audio.source.PlayerSourceInfo;
+import su.plo.voice.proto.packets.Packet;
+import su.plo.voice.proto.packets.PacketDirection;
+import su.plo.voice.proto.packets.tcp.PacketTcpCodec;
+import su.plo.voice.proto.packets.tcp.clientbound.*;
+import su.plo.voice.proto.packets.tcp.serverbound.*;
+import su.plo.voice.proto.packets.udp.PacketUdp;
+import su.plo.voice.proto.packets.udp.PacketUdpCodec;
+import su.plo.voice.proto.packets.udp.bothbound.PingPacket;
+import su.plo.voice.proto.packets.udp.clientbound.SourceAudioPacket;
+import su.plo.voice.proto.packets.udp.serverbound.PlayerAudioPacket;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Real loopback datagrams and published protocol codecs; no microphone/playback claim. */
+@Timeout(15)
+class PlasmoVoiceServerTest {
+    private static final byte[] OPUS_TEST_BYTES = {0x78, 0x12, 0x23, 0x34, 0x45};
+    private static final long WAIT_NANOS = TimeUnit.SECONDS.toNanos(3);
+    private final UUID serverId = UUID.randomUUID();
+    private final LinkedBlockingQueue<PlasmoVoiceServer.Outbound> outbound = new LinkedBlockingQueue<>();
+    private final List<PlasmoVoiceServer.Outbound> pending = new ArrayList<>();
+    private final Map<UUID, PlasmoVoiceServer.Player> players = new LinkedHashMap<>();
+    private final List<Client> clients = new ArrayList<>();
+    private final List<String> logs = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private PlasmoVoiceServer server;
+    private InetSocketAddress endpoint;
+
+    @BeforeEach void startServer() throws Exception {
+        int port;
+        try (var reservation = new DatagramSocket(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
+            port = reservation.getLocalPort();
+        }
+        var options = new LiveVoiceOptions(true, "127.0.0.1", port, "127.0.0.1", 0,
+                32, 1024, 250, 30);
+        endpoint = new InetSocketAddress("127.0.0.1", port);
+        server = new PlasmoVoiceServer(options, serverId, outbound::offer, logs::add);
+    }
+
+    @AfterEach void closeServer() {
+        if (server != null) server.close();
+        for (Client client : clients) client.socket.close();
+        if (server != null) assertEquals(0, server.connectedPlayers());
+        assertTrue(logs.stream().noneMatch(log -> log.contains("internal error")), logs.toString());
+    }
+
+    @Test void bootstrapAndBidirectionalRelayUseRecipientTokensAndWrappedSharedAudioKey() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        await(() -> server.connectedPlayers() == 2);
+        assertArrayEquals(alice.audioKey.getEncoded(), bob.audioKey.getEncoded());
+        assertNotEquals(alice.secret, bob.secret);
+        assertEquals(serverId, bob.config.getServerId());
+        assertEquals(48_000, bob.config.getCaptureInfo().getSampleRate());
+
+        sendAudio(alice, 1, 16, OPUS_TEST_BYTES);
+        PacketUdp envelope = receiveAudio(bob);
+        assertEquals(bob.secret, envelope.getSecret());
+        assertNotEquals(alice.secret, envelope.getSecret());
+        SourceAudioPacket received = (SourceAudioPacket) envelope.getPacketUntyped();
+        assertEquals(1, received.getSequenceNumber());
+        assertEquals(16, received.getDistance());
+        assertArrayEquals(OPUS_TEST_BYTES, decrypt(bob, received.getData()));
+
+        sendTcp(bob, new SourceInfoRequestPacket(received.getSourceId()));
+        SourceInfoPacket source = awaitTcp(bob, SourceInfoPacket.class);
+        assertInstanceOf(PlayerSourceInfo.class, source.getSourceInfo());
+        assertEquals(received.getSourceId(), source.getSourceInfo().getId());
+
+        sendAudio(bob, 3, 32, new byte[]{9, 8, 7});
+        SourceAudioPacket reverse = (SourceAudioPacket) receiveAudio(alice).getPacketUntyped();
+        assertArrayEquals(new byte[]{9, 8, 7}, decrypt(alice, reverse.getData()));
+        assertNotEquals(received.getSourceId(), reverse.getSourceId());
+
+        sendTcp(alice, new PlayerAudioEndPacket(2, PlasmoPackets.proximityActivationId(), (short) 16));
+        SourceAudioEndPacket end = awaitTcp(bob, SourceAudioEndPacket.class);
+        assertEquals(received.getSourceId(), end.getSourceId());
+        assertEquals(2, end.getSequenceNumber());
+    }
+
+    @Test void currentWorldRadiusAndServerPermissionsGateEveryDatagram() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        receiveAudio(bob);
+
+        publish(bob, at(bob.session, "nether", 5, 0, 0));
+        sendAudio(alice, 2, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(bob, at(bob.session, "world", 9, 0, 0));
+        sendAudio(alice, 3, 8, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(bob, at(bob.session, "world", 0, 33, 0));
+        sendAudio(alice, 4, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+
+        publish(bob, flags(at(bob.session, "world", 5, 0, 0), true, false, false, false));
+        sendAudio(alice, 5, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(bob, flags(bob.session, true, true, false, true));
+        sendAudio(alice, 6, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(bob, flags(bob.session, true, true, false, false));
+        publish(alice, flags(alice.session, false, true, false, false));
+        sendAudio(alice, 7, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(alice, flags(alice.session, true, true, true, false));
+        sendAudio(alice, 8, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        publish(alice, flags(alice.session, true, true, false, false));
+        sendAudio(alice, 9, 32, OPUS_TEST_BYTES);
+        assertEquals(9, ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSequenceNumber());
+    }
+
+    @Test void clientMuteAndDeafenUpdatesTakeEffectWithoutGameReconnect() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+
+        sendTcp(alice, new PlayerStatePacket(false, true));
+        barrier(alice);
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        sendTcp(alice, new PlayerStatePacket(false, false));
+        sendTcp(bob, new PlayerStatePacket(true, false));
+        barrier(bob);
+        sendAudio(alice, 2, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+        sendTcp(bob, new PlayerStatePacket(false, false));
+        barrier(bob);
+        sendAudio(alice, 3, 32, OPUS_TEST_BYTES);
+        assertEquals(3, ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSequenceNumber());
+    }
+
+    @Test void renewedHandshakeInvalidatesOldTokenAndChangesSourceIdentity() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        sendAudio(alice, 10, 32, OPUS_TEST_BYTES);
+        UUID oldSource = ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSourceId();
+        UUID oldToken = alice.secret;
+        handshake(alice);
+        assertNotEquals(oldToken, alice.secret);
+        send(alice, new PlayerAudioPacket(99, encrypt(alice, OPUS_TEST_BYTES),
+                PlasmoPackets.proximityActivationId(), (short) 32, false), oldToken);
+        assertNoAudio(bob);
+        sendAudio(alice, 0, 32, OPUS_TEST_BYTES);
+        SourceAudioPacket fresh = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        assertNotEquals(oldSource, fresh.getSourceId());
+        assertEquals(0, fresh.getSequenceNumber());
+        assertArrayEquals(OPUS_TEST_BYTES, decrypt(bob, fresh.getData()));
+    }
+
+    @Test void gameReconnectRejectsOldGameSessionAndUdpToken() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        receiveAudio(bob);
+        LiveVoiceSession oldSession = alice.session;
+        UUID oldToken = alice.secret;
+        publish(alice, new LiveVoiceSession(oldSession.playerId(), UUID.randomUUID(), "world",
+                0, 0, 0, true, true, false, false));
+        send(alice, new PlayerAudioPacket(100, encrypt(alice, OPUS_TEST_BYTES),
+                PlasmoPackets.proximityActivationId(), (short) 32, false), oldToken);
+        assertNoAudio(bob);
+        assertTrue(server.receiveTcp(oldSession.playerId(), oldSession.sessionId(),
+                PacketTcpCodec.encode(new PlayerStatePacket(false, false))));
+        handshake(alice);
+        sendAudio(alice, 0, 32, OPUS_TEST_BYTES);
+        assertEquals(0, ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSequenceNumber());
+        players.remove(alice.session.playerId());
+        server.publishPlayers(players.values());
+        await(() -> server.connectedPlayers() == 1);
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        assertNoAudio(bob);
+    }
+
+    @Test void malformedPacketsAndInvalidActivationDoNotKillHealthyRelay() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        receiveAudio(bob);
+        long droppedBefore = server.droppedPackets();
+        sendRaw(alice, new byte[]{0});
+        sendRaw(alice, new byte[1025]);
+        send(alice, new PlayerAudioPacket(2, new byte[31], PlasmoPackets.proximityActivationId(), (short) 32, false), alice.secret);
+        assertFalse(server.receiveTcp(alice.session.playerId(), alice.session.sessionId(), new byte[4097]));
+        assertTrue(server.receiveTcp(alice.session.playerId(), alice.session.sessionId(), new byte[]{10}));
+        send(alice, new PlayerAudioPacket(3, encrypt(alice, OPUS_TEST_BYTES), UUID.randomUUID(), (short) 32, false), alice.secret);
+        send(alice, new PlayerAudioPacket(4, encrypt(alice, OPUS_TEST_BYTES), PlasmoPackets.proximityActivationId(), (short) 33, false), alice.secret);
+        send(alice, new PlayerAudioPacket(5, encrypt(alice, OPUS_TEST_BYTES), PlasmoPackets.proximityActivationId(), (short) 32, true), alice.secret);
+        assertNoAudio(bob);
+        await(() -> server.droppedPackets() > droppedBefore);
+        sendAudio(alice, 6, 32, OPUS_TEST_BYTES);
+        SourceAudioPacket healthy = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        assertArrayEquals(OPUS_TEST_BYTES, decrypt(bob, healthy.getData()));
+        assertEquals(2, server.connectedPlayers());
+    }
+
+    @Test void duplicateAudioSequenceAndForeignEndpointCannotInjectFrames() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 5, 0, 0);
+        handshake(alice);
+        handshake(bob);
+        sendAudio(alice, 5, 32, OPUS_TEST_BYTES);
+        receiveAudio(bob);
+        sendAudio(alice, 5, 32, OPUS_TEST_BYTES);
+        sendAudio(alice, 4, 32, OPUS_TEST_BYTES);
+        send(bob, new PlayerAudioPacket(10, encrypt(alice, OPUS_TEST_BYTES),
+                PlasmoPackets.proximityActivationId(), (short) 32, false), alice.secret);
+        assertNoAudio(bob);
+        sendAudio(alice, 6, 32, OPUS_TEST_BYTES);
+        assertEquals(6, ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSequenceNumber());
+    }
+
+    @Test void endMarkerRespectsRequestedDistanceAndInvalidEndDoesNotAdvanceSequence() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client near = addClient("Near", "world", 5, 0, 0);
+        Client far = addClient("Far", "world", 20, 0, 0);
+        handshake(alice);
+        handshake(near);
+        handshake(far);
+        sendAudio(alice, 1, 8, OPUS_TEST_BYTES);
+        UUID sourceId = ((SourceAudioPacket) receiveAudio(near).getPacketUntyped()).getSourceId();
+        assertNoAudio(far);
+        sendTcp(alice, new PlayerAudioEndPacket(2, PlasmoPackets.proximityActivationId(), (short) 8));
+        assertEquals(sourceId, awaitTcp(near, SourceAudioEndPacket.class).getSourceId());
+        barrier(far);
+        assertNoPendingTcp(far, SourceAudioEndPacket.class);
+
+        sendTcp(alice, new PlayerAudioEndPacket(3, PlasmoPackets.proximityActivationId(), (short) 0));
+        barrier(alice);
+        sendAudio(alice, 3, 8, OPUS_TEST_BYTES);
+        assertEquals(3, ((SourceAudioPacket) receiveAudio(near).getPacketUntyped()).getSequenceNumber());
+    }
+
+    private Client addClient(String name, String world, double x, double y, double z) throws Exception {
+        var session = new LiveVoiceSession(UUID.randomUUID(), UUID.randomUUID(), world, x, y, z,
+                true, true, false, false);
+        var generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        var client = new Client(name, session, generator.generateKeyPair());
+        clients.add(client);
+        publish(client, session);
+        return client;
+    }
+
+    private void publish(Client client, LiveVoiceSession state) {
+        client.session = state;
+        players.put(state.playerId(), new PlasmoVoiceServer.Player(state, client.name));
+        server.publishPlayers(players.values());
+    }
+
+    private void handshake(Client client) throws Exception {
+        assertTrue(server.requestPlayerInfo(client.session.playerId(), client.session.sessionId()));
+        if (client.secret == null) awaitTcp(client, PlayerInfoRequestPacket.class);
+        // A re-handshake can be client initiated while the server's info-request retry is throttled.
+        sendTcp(client, new PlayerInfoPacket(PlasmoPackets.MINECRAFT_VERSION, PlasmoPackets.CLIENT_VERSION,
+                client.keys.getPublic().getEncoded(), false, false));
+        ConnectionPacket connection = awaitTcp(client, ConnectionPacket.class);
+        client.secret = connection.getSecret();
+        assertEquals(endpoint.getPort(), connection.getPort());
+        send(client, new PingPacket(), client.secret);
+        client.config = awaitTcp(client, ConfigPacket.class);
+        assertNotNull(client.config.getEncryption());
+        assertEquals("AES/CBC/PKCS5Padding", client.config.getEncryption().getAlgorithm());
+        var unwrap = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        unwrap.init(Cipher.DECRYPT_MODE, client.keys.getPrivate());
+        client.audioKey = new SecretKeySpec(unwrap.doFinal(client.config.getEncryption().getData()), "AES");
+        // Consuming the server's acknowledgement also establishes ordering for later negative checks.
+        PacketUdp ping = receive(client, packet -> packet instanceof PingPacket, WAIT_NANOS);
+        assertNotNull(ping);
+        assertEquals(client.secret, ping.getSecret());
+    }
+
+    private void sendTcp(Client client, Packet<?> packet) {
+        byte[] encoded = PacketTcpCodec.encode(packet);
+        assertNotNull(encoded);
+        assertTrue(server.receiveTcp(client.session.playerId(), client.session.sessionId(), encoded));
+    }
+
+    private <T extends Packet<?>> T awaitTcp(Client client, Class<T> type) throws Exception {
+        return awaitTcp(client, type, packet -> true);
+    }
+
+    private <T extends Packet<?>> T awaitTcp(Client client, Class<T> type, Predicate<T> filter) throws Exception {
+        long deadline = System.nanoTime() + WAIT_NANOS;
+        while (System.nanoTime() < deadline) {
+            for (int i = 0; i < pending.size(); i++) {
+                var candidate = pending.get(i);
+                if (!candidate.playerId().equals(client.session.playerId())
+                        || !candidate.sessionId().equals(client.session.sessionId())) continue;
+                Packet<?> packet = PacketTcpCodec.decode(ByteStreams.newDataInput(candidate.payload()),
+                        PacketDirection.CLIENT).orElseThrow();
+                if (type.isInstance(packet) && filter.test(type.cast(packet))) {
+                    pending.remove(i);
+                    return type.cast(packet);
+                }
+            }
+            var next = outbound.poll(20, TimeUnit.MILLISECONDS);
+            if (next != null) pending.add(next);
+        }
+        fail("No " + type.getSimpleName() + " for " + client.name + "; logs=" + logs);
+        return null;
+    }
+
+    private void barrier(Client client) throws Exception {
+        String marker = UUID.randomUUID().toString().substring(0, 16);
+        sendTcp(client, new LanguageRequestPacket(marker));
+        awaitTcp(client, LanguagePacket.class, language -> language.getLanguageName().equals(marker));
+    }
+
+    private void assertNoPendingTcp(Client client, Class<? extends Packet<?>> type) throws Exception {
+        outbound.drainTo(pending);
+        for (var candidate : pending) {
+            if (!candidate.playerId().equals(client.session.playerId())
+                    || !candidate.sessionId().equals(client.session.sessionId())) continue;
+            Packet<?> packet = PacketTcpCodec.decode(ByteStreams.newDataInput(candidate.payload()),
+                    PacketDirection.CLIENT).orElseThrow();
+            assertFalse(type.isInstance(packet), "Unexpected " + type.getSimpleName() + " for " + client.name);
+        }
+    }
+
+    private void sendAudio(Client client, long sequence, int distance, byte[] opus) throws Exception {
+        send(client, new PlayerAudioPacket(sequence, encrypt(client, opus),
+                PlasmoPackets.proximityActivationId(), (short) distance, false), client.secret);
+    }
+
+    private void send(Client client, Packet<?> packet, UUID secret) throws Exception {
+        sendRaw(client, PacketUdpCodec.encodeThrowing(packet, secret));
+    }
+
+    private void sendRaw(Client client, byte[] bytes) throws Exception {
+        client.socket.send(new DatagramPacket(bytes, bytes.length, endpoint));
+    }
+
+    private PacketUdp receiveAudio(Client client) throws Exception {
+        var packet = receive(client, value -> value instanceof SourceAudioPacket, WAIT_NANOS);
+        assertNotNull(packet, "No audio for " + client.name + "; logs=" + logs);
+        return packet;
+    }
+
+    private void assertNoAudio(Client client) throws Exception {
+        assertNull(receive(client, packet -> packet instanceof SourceAudioPacket,
+                TimeUnit.MILLISECONDS.toNanos(200)), "Unexpected audio for " + client.name);
+    }
+
+    private PacketUdp receive(Client client, Predicate<Packet<?>> filter, long waitNanos) throws Exception {
+        long deadline = System.nanoTime() + waitNanos;
+        while (System.nanoTime() < deadline) {
+            var datagram = new DatagramPacket(new byte[2048], 2048);
+            try {
+                client.socket.receive(datagram);
+            } catch (SocketTimeoutException ignored) {
+                continue;
+            }
+            assertEquals(endpoint, datagram.getSocketAddress());
+            PacketUdp packet = PacketUdpCodec.decodeThrowing(ByteStreams.newDataInput(
+                    Arrays.copyOf(datagram.getData(), datagram.getLength())), PacketDirection.CLIENT);
+            if (filter.test(packet.getPacketUntyped())) return packet;
+        }
+        return null;
+    }
+
+    private static byte[] encrypt(Client client, byte[] opus) throws Exception {
+        byte[] iv = new byte[16];
+        new SecureRandom().nextBytes(iv);
+        var cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, client.audioKey, new IvParameterSpec(iv));
+        byte[] encrypted = cipher.doFinal(opus);
+        byte[] result = Arrays.copyOf(iv, iv.length + encrypted.length);
+        System.arraycopy(encrypted, 0, result, iv.length, encrypted.length);
+        return result;
+    }
+
+    private static byte[] decrypt(Client client, byte[] data) throws Exception {
+        var cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.DECRYPT_MODE, client.audioKey, new IvParameterSpec(data, 0, 16));
+        return cipher.doFinal(data, 16, data.length - 16);
+    }
+
+    private static LiveVoiceSession at(LiveVoiceSession state, String world, double x, double y, double z) {
+        return new LiveVoiceSession(state.playerId(), state.sessionId(), world, x, y, z,
+                state.canSend(), state.canReceive(), state.muted(), state.deafened());
+    }
+
+    private static LiveVoiceSession flags(LiveVoiceSession state, boolean send, boolean receive,
+                                          boolean muted, boolean deafened) {
+        return new LiveVoiceSession(state.playerId(), state.sessionId(), state.world(), state.x(), state.y(), state.z(),
+                send, receive, muted, deafened);
+    }
+
+    private static void await(BooleanSupplier condition) {
+        long deadline = System.nanoTime() + WAIT_NANOS;
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) LockSupport.parkNanos(1_000_000);
+        assertTrue(condition.getAsBoolean(), "Condition not reached before timeout");
+    }
+
+    private static final class Client {
+        final String name;
+        final KeyPair keys;
+        final DatagramSocket socket;
+        LiveVoiceSession session;
+        UUID secret;
+        ConfigPacket config;
+        SecretKeySpec audioKey;
+
+        Client(String name, LiveVoiceSession session, KeyPair keys) throws Exception {
+            this.name = name;
+            this.session = session;
+            this.keys = keys;
+            socket = new DatagramSocket(new InetSocketAddress("127.0.0.1", 0));
+            socket.setSoTimeout(25);
+        }
+    }
+}

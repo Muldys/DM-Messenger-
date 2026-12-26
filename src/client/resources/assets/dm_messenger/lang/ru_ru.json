@@ -1,5 +1,8 @@
 {
   "key.dmmessenger.messenger": "Открыть DM Messenger",
+  "key.dmmessenger.ptt": "Говорить при удержании",
+  "key.dmmessenger.voice_settings": "Настройки звука DM Messenger",
+  "key.dmmessenger.player_volumes": "Громкость игроков",
   "category.dmmessenger": "DM Messenger",
   "dmmessenger.ui.search_player": "Поиск игрока...",
   "dmmessenger.ui.found_players": "Найденные игроки",

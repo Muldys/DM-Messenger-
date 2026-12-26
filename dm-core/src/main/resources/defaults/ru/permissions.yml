@@ -17,6 +17,8 @@ defaults:  # Значения при UNDEFINED в LuckPerms; явно задан
   dmmessenger.report.create: true  # Создание обращений через /report.
   dmmessenger.report.view.own: true  # Просмотр своих обращений через /myreports.
   dmmessenger.groups.use: true  # Открытие меню групп и разрешённые действия с группами.
+  dmmessenger.voice.send: true  # Передача живого близкого голоса при включённом голосовом компоненте.
+  dmmessenger.voice.receive: true  # Приём живого близкого голоса при включённом голосовом компоненте.
 
   # Вход в любые группы без пароля и лимита, удаление любых групп.
   dmmessenger.group.admin.delete: false  # Вход в любую группу без пароля и лимита числа групп; удаление любых групп.

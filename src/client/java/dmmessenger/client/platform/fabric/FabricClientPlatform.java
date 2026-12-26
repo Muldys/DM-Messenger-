@@ -61,4 +61,7 @@ public final class FabricClientPlatform implements ClientPlatform {
         ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> modifier.apply(message));
     }
     @Override public Path configDirectory() { return FabricLoader.getInstance().getConfigDir(); }
+    @Override public boolean externalVoiceClientInstalled() {
+        return FabricLoader.getInstance().isModLoaded("plasmovoice") || FabricLoader.getInstance().isModLoaded("voicechat");
+    }
 }

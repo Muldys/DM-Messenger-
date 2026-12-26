@@ -19,6 +19,7 @@ dependencies {
     implementation project(':dm-storage-sqlite')
     implementation project(':dm-protocol')
     implementation project(':dm-audio')
+    implementation project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
     implementation 'org.xerial:sqlite-jdbc:3.54.1.0'
     // Keep database logging available in the offline importer as well as Paper.
     runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.17'
@@ -55,6 +56,7 @@ tasks.named('shadowJar') {
     relocate 'com.mysql', 'dmmessenger.internal.mysql'
     // The private API/provider forwards to JUL without binding Paper's SLF4J API.
     relocate 'org.slf4j', 'dmmessenger.internal.slf4j'
+    relocate 'su.plo', 'dmmessenger.internal.plasmo'
     exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'module-info.class'
 }
 tasks.named('assemble') { dependsOn tasks.named('shadowJar') }

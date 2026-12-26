@@ -17,6 +17,8 @@ defaults:  # Fallback values when LuckPerms is UNDEFINED; explicit LuckPerms val
   dmmessenger.report.create: true  # Create reports with /report.
   dmmessenger.report.view.own: true  # View own reports with /myreports.
   dmmessenger.groups.use: true  # Open the group menu and perform permitted group actions.
+  dmmessenger.voice.send: true  # Transmit live proximity voice when the live voice component is enabled.
+  dmmessenger.voice.receive: true  # Receive live proximity voice when the live voice component is enabled.
 
   # Join any group without a password or limit, and delete any group.
   dmmessenger.group.admin.delete: false  # Enter any group without its password or group-count limit; delete any group.

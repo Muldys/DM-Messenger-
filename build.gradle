@@ -13,6 +13,19 @@ tasks.named('remapJar') {
 
 repositories { mavenCentral() }
 
+allprojects {
+    repositories {
+        maven {
+            url = 'https://libraries.minecraft.net/'
+            content { includeGroup 'com.mojang' }
+        }
+        maven {
+            url = 'https://repo.plasmoverse.com/releases/'
+            content { includeGroupByRegex 'su\\.plo\\..*' }
+        }
+    }
+}
+
 loom {
     splitEnvironmentSourceSets()
     mods {
@@ -41,6 +54,7 @@ dependencies {
     implementation include(project(':dm-storage-sqlite'))
     implementation include(project(':dm-protocol'))
     implementation include(project(':dm-audio'))
+    implementation include(project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements'))
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"

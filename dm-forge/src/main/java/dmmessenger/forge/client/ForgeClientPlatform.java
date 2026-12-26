@@ -24,6 +24,10 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 public final class ForgeClientPlatform implements ClientPlatform {
+    @Override public boolean externalVoiceClientInstalled() {
+        return net.minecraftforge.fml.ModList.get().isLoaded("plasmovoice")
+                || net.minecraftforge.fml.ModList.get().isLoaded("voicechat");
+    }
     private final IEventBus modBus;
     private ClientPlayNetworkHandler connection;
 
