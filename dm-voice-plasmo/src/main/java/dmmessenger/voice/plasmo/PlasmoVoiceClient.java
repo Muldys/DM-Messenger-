@@ -2,6 +2,7 @@ package dmmessenger.voice.plasmo;
 
 import com.google.common.io.ByteStreams;
 import su.plo.voice.proto.data.audio.source.PlayerSourceInfo;
+import su.plo.voice.proto.data.player.VoicePlayerInfo;
 import su.plo.voice.proto.packets.Packet;
 import su.plo.voice.proto.packets.PacketDirection;
 import su.plo.voice.proto.packets.tcp.PacketTcpCodec;
@@ -62,6 +63,8 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     private final Thread worker;
     private volatile DatagramSocket socket;
     private volatile boolean closed, ready, microphoneDisabled, deafened;
+    private volatile UUID localPlayer;
+    private volatile boolean serverMuted;
     private KeyPair keyPair;
     private SecretKey audioKey;
     private UUID secret;
@@ -93,6 +96,8 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     }
 
     public boolean ready() { return ready && !closed; }
+    public void setLocalPlayer(UUID id) { localPlayer = id; }
+    public boolean serverMuted() { return serverMuted; }
     public long droppedPackets() { return dropped.get(); }
 
     /** Accepts a single mono 48 kHz/20 ms Opus frame. Returns whether it was queued, not delivered. */
@@ -202,6 +207,10 @@ public final class PlasmoVoiceClient implements AutoCloseable {
                 sendUdp(new PingPacket(address.getHostString(), address.getPort()));
             } else if (packet instanceof ConfigPacket config) {
                 configure(config);
+            } else if (packet instanceof PlayerListPacket list) {
+                for (VoicePlayerInfo player : list.getPlayers()) updateLocalState(player);
+            } else if (packet instanceof PlayerInfoUpdatePacket update) {
+                updateLocalState(update.getPlayerInfo());
             } else if (packet instanceof SourceInfoPacket info) {
                 if (!(info.getSourceInfo() instanceof PlayerSourceInfo player)
                         || player.isStereo() || !PlasmoPackets.proximityLineId().equals(player.getLineId())
@@ -262,6 +271,10 @@ public final class PlasmoVoiceClient implements AutoCloseable {
         distance = (short) activation.get().getDefaultDistance();
         configured = true;
         ready = udpConfirmed;
+    }
+
+    private void updateLocalState(VoicePlayerInfo info) {
+        if (info.getPlayerId().equals(localPlayer)) serverMuted = info.isMuted();
     }
 
     private void processUdp(byte[] payload) throws IOException, GeneralSecurityException {
@@ -357,6 +370,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     }
 
     private void resetTransport() {
+        serverMuted = false;
         ready = false; configured = false; udpConfirmed = false; transmitting = false;
         DatagramSocket old = socket; socket = null;
         if (old != null) old.close();

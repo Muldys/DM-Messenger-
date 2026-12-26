@@ -1,6 +1,8 @@
 package dmmessenger.client.audio;
 
 import dmmessenger.messenger.MicrophoneArbiter;
+import dmmessenger.messenger.MicrophoneGain;
+import dmmessenger.messenger.LiveMicrophoneProcessor;
 import dmmessenger.messenger.PlayerVoiceVolumes;
 import dmmessenger.messenger.StreamingPcmResampler;
 import dmmessenger.messenger.VoicePlaybackPcm;
@@ -27,7 +29,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
@@ -44,7 +45,8 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
 
     private final Consumer<byte[]> sendAudio;
     private final Runnable endAudio;
-    private final AtomicBoolean requested = new AtomicBoolean();
+    private enum CaptureMode { OFF, MONITOR, TRANSMIT }
+    private volatile CaptureMode captureMode = CaptureMode.OFF;
     private final Object state = new Object();
     private final Map<UUID, Speaker> speakers = new LinkedHashMap<>();
     private final LinkedHashMap<UUID, Boolean> retiredSources = new LinkedHashMap<>();
@@ -55,7 +57,10 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
     private volatile Set<UUID> speakingPlayers = Set.of();
     private volatile boolean closed;
     private volatile boolean transmitting;
+    private volatile long lastAudibleInput;
     private volatile boolean captureFailed;
+    private volatile double inputLevelDb = Double.NaN;
+    private volatile long inputLevelUpdated;
     private volatile long generation;
     private volatile String lastError = "";
 
@@ -76,13 +81,34 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
 
     /** Never opens a device, waits for input or runs an encoder on the calling thread. */
     public void setTransmitting(boolean value) {
+        setCaptureMode(value, false);
+    }
+
+    /** Monitoring owns the mic locally and takes precedence over transmission. */
+    public void setCaptureMode(boolean transmit, boolean monitor) {
         if (closed) return;
-        if (value && !captureFailed && requested.compareAndSet(false, true)) lastError = "";
-        else if (!value) { requested.set(false); captureFailed = false; }
+        CaptureMode next = monitor ? CaptureMode.MONITOR : transmit ? CaptureMode.TRANSMIT : CaptureMode.OFF;
+        if (next != captureMode) {
+            captureFailed = false;
+            lastError = "";
+            inputLevelDb = Double.NaN;
+            captureMode = next;
+        }
         LockSupport.unpark(captureWorker);
     }
 
+    public double inputLevelDb() {
+        return captureMode != CaptureMode.OFF && System.nanoTime() - inputLevelUpdated < TimeUnit.MILLISECONDS.toNanos(300)
+                ? inputLevelDb : Double.NaN;
+    }
+
     public boolean transmitting() { return transmitting; }
+    public boolean speaking() {
+        long last = lastAudibleInput;
+        return transmitting && captureMode == CaptureMode.TRANSMIT && last != 0
+                && System.nanoTime() - last < TimeUnit.MILLISECONDS.toNanos(200);
+    }
+
     public String lastError() { return lastError; }
     public Set<UUID> speakingPlayers() { return speakingPlayers; }
 
@@ -143,7 +169,9 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
 
     /** Invalidates pending work without joining workers or touching audio devices on this thread. */
     public void reset() {
-        requested.set(false);
+        captureMode = CaptureMode.OFF;
+        inputLevelDb = Double.NaN;
+        lastAudibleInput = 0;
         captureFailed = false;
         synchronized (state) {
             generation++;
@@ -168,7 +196,8 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
 
     private void captureLoop() {
         while (!closed) {
-            if (!requested.get()) {
+            CaptureMode mode = captureMode;
+            if (mode == CaptureMode.OFF || captureFailed) {
                 LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
                 continue;
             }
@@ -177,30 +206,36 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
             TargetDataLine line = null;
             var lease = MicrophoneArbiter.tryAcquire(MicrophoneArbiter.Owner.LIVE);
             if (lease == null) {
-                lastError = "Микрофон занят записью голосового сообщения.";
-                captureFailed = true;
-                requested.set(false);
+                if (captureMode == mode && generation == session) {
+                    lastError = "Микрофон занят записью голосового сообщения.";
+                    captureFailed = true;
+                }
                 continue;
             }
             try {
                 String device = VoiceAudioEngine.get().selectedInputDevice();
                 int preferredRate = VoiceAudioEngine.get().selectedInputSampleRate();
                 line = (TargetDataLine) VoiceAudioEngine.openLine(true, device, preferredRate, 80);
-                if (closed || !requested.get() || generation != session) continue;
+                if (closed || captureMode != mode || generation != session) continue;
                 int hardwareRate = Math.round(line.getFormat().getSampleRate());
                 var resampler = new StreamingPcmResampler(hardwareRate, RATE);
-                var encoder = new OpusEncoder(RATE, 1, OpusApplication.OPUS_APPLICATION_VOIP);
-                encoder.setBitrate(48_000);
-                encoder.setUseVBR(false);
-                encoder.setComplexity(5);
+                var microphoneGain = new MicrophoneGain(RATE);
+                var microphoneProcessor = new LiveMicrophoneProcessor(RATE);
+                var encoder = mode == CaptureMode.TRANSMIT
+                        ? new OpusEncoder(RATE, 1, OpusApplication.OPUS_APPLICATION_VOIP) : null;
+                if (encoder != null) {
+                    encoder.setBitrate(48_000);
+                    encoder.setUseVBR(false);
+                    encoder.setComplexity(5);
+                }
                 line.start();
-                transmitting = true;
-                started = true;
+                transmitting = mode == CaptureMode.TRANSMIT;
+                started = transmitting;
                 byte[] raw = new byte[hardwareRate / 50 * 2];
                 short[] pcm = new short[SAMPLES];
                 byte[] encoded = new byte[1_275];
                 int position = 0;
-                while (!closed && requested.get() && generation == session
+                while (!closed && captureMode == mode && generation == session
                         && device.equals(VoiceAudioEngine.get().selectedInputDevice())
                         && preferredRate == VoiceAudioEngine.get().selectedInputSampleRate()) {
                     int available = line.available();
@@ -221,19 +256,28 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
                     position = 0;
                     byte[] converted = resampler.process(raw);
                     for (int i = 0; i < SAMPLES; i++) pcm[i] = (short) ((converted[i * 2] & 255) | converted[i * 2 + 1] << 8);
+                    microphoneGain.apply(pcm, VoiceAudioEngine.get().liveMicGainPercent());
+                    inputLevelDb = LiveMicrophoneProcessor.levelDb(pcm);
+                    inputLevelUpdated = System.nanoTime();
+                    // This local-only path never encodes audio or calls either transport callback.
+                    if (mode == CaptureMode.MONITOR) continue;
+                    boolean speaking = microphoneProcessor.process(pcm, VoiceAudioEngine.get().liveMicThresholdDb(),
+                            VoiceAudioEngine.get().liveNoiseSuppression());
+                    lastAudibleInput = speaking ? System.nanoTime() : 0;
                     int length = encoder.encode(pcm, 0, SAMPLES, encoded, 0, encoded.length);
-                    if (!closed && requested.get() && generation == session) sendAudio.accept(Arrays.copyOf(encoded, length));
+                    if (!closed && captureMode == CaptureMode.TRANSMIT && generation == session) sendAudio.accept(Arrays.copyOf(encoded, length));
                 }
             } catch (Exception error) {
-                if (!closed && generation == session) {
+                if (!closed && generation == session && captureMode == mode) {
                     lastError = "Живой голос: не удалось открыть выбранный микрофон или передать звук. Проверьте устройство и частоту в настройках.";
                     captureFailed = true;
-                    requested.set(false);
                 }
             } finally {
                 closeLine(line);
                 lease.close();
                 transmitting = false;
+                inputLevelDb = Double.NaN;
+                lastAudibleInput = 0;
                 if (started && !closed && generation == session) {
                     try { endAudio.run(); }
                     catch (RuntimeException error) { lastError = "Не удалось завершить передачу голоса."; }

@@ -118,6 +118,12 @@ public final class MessengerScreen extends Screen {
     private int transparencyPreview = -1;
     private SliderHit transparencyHit;
     private SliderHit volumeHit;
+    private SliderHit micGainHit;
+    private boolean draggingMicGain;
+    private int micGainPreview = -1;
+    private SliderHit micThresholdHit;
+    private boolean draggingMicThreshold;
+    private Integer micThresholdPreview;
     private boolean draggingVolume;
     private int volumePreview = -1;
     private int sidebarWidth = -1;
@@ -308,6 +314,8 @@ public final class MessengerScreen extends Screen {
         this.voiceHits.clear();
         this.seekHits.clear();
         this.volumeHit = null;
+        this.micGainHit = null;
+        this.micThresholdHit = null;
         ThemePalette t = theme();
         int px = panelX();
         int py = panelY();
@@ -567,11 +575,14 @@ public final class MessengerScreen extends Screen {
     }
 
     private void selectSettingsTab(boolean audio) {
+        saveMicrophoneSettings();
         this.audioSettingsTab = audio;
         this.settingsScroll = 0;
         this.settingsScrollMax = 0;
         this.draggingBackgroundTransparency = false;
     }
+
+    public boolean microphoneMonitorVisible() { return this.showAudioSettings && this.audioSettingsTab; }
 
     private int renderLiveVoiceControls(DrawContext ctx, ThemePalette t, int x, int y, int width,
             int top, int bottom, int mouseX, int mouseY) {
@@ -581,7 +592,7 @@ public final class MessengerScreen extends Screen {
         String localizedStatus = switch (status) {
             case "External voice client" -> tr("Используется установленный голосовой мод", "Using the installed voice mod");
             case "Disconnected" -> tr("Нет подключения", "Disconnected");
-            case "Connected (Plasmo 2.2.2)" -> tr("Подключено (Plasmo 2.2.2)", "Connected (Plasmo 2.2.2)");
+            case "Connected" -> tr("Подключено", "Connected");
             case "Waiting for voice server" -> tr("Ожидание голосового сервера", "Waiting for voice server");
             default -> status;
         };
@@ -590,6 +601,13 @@ public final class MessengerScreen extends Screen {
             y += 10;
         }
         if ("External voice client".equals(status)) return y + 14;
+        if (LiveVoiceClientController.serverMuted()) {
+            for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
+                    "Микрофон ограничен сервером", "Microphone restricted by the server")), width)) {
+                ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+                y += 10;
+            }
+        }
         y += 5;
         boolean stacked = width < 260;
         int buttonWidth = stacked ? width : (width - 4) / 2;
@@ -603,18 +621,103 @@ public final class MessengerScreen extends Screen {
                 stacked ? x : x + buttonWidth + 4, stacked ? y + 24 : y,
                 buttonWidth, top, bottom, mouseX, mouseY);
         y += stacked ? 51 : 27;
-        String talkKey = tr("не назначена", "unbound");
-        if (this.client != null) {
-            for (var key : this.client.options.allKeys) {
-                if ("key.dmmessenger.ptt".equals(key.getTranslationKey())) {
-                    talkKey = key.getBoundKeyLocalizedText().getString();
-                    break;
-                }
-            }
+        boolean toggleMode = VoiceAudioEngine.get().liveVoiceToggleMode();
+        int modeWidth = (width - 4) / 2;
+        renderLiveVoiceAction(ctx, t, tr("Удержание", "Hold to talk"), !toggleMode,
+                () -> { if (VoiceAudioEngine.get().liveVoiceToggleMode()) LiveVoiceClientController.toggleMode(); },
+                x, y, modeWidth, top, bottom, mouseX, mouseY);
+        renderLiveVoiceAction(ctx, t, tr("Переключение", "Toggle mic"), toggleMode,
+                () -> { if (!VoiceAudioEngine.get().liveVoiceToggleMode()) LiveVoiceClientController.toggleMode(); },
+                x + modeWidth + 4, y, modeWidth, top, bottom, mouseX, mouseY);
+        y += 26;
+        String help = toggleMode ? tr("Говорите без удержания. Кнопка голоса включает и выключает микрофон.",
+                "Talk hands-free. The voice key toggles the microphone.")
+                : tr("Говорите, удерживая кнопку голоса.", "Hold the voice key to talk.");
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(help), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
         }
         for (OrderedText line : this.textRenderer.wrapLines(Text.literal(
-                tr("Разговор — удерживать ", "Hold to talk: ") + talkKey
-                        + tr(". Клавиша меняется в управлении Minecraft.", ". Change the key in Minecraft Controls.")), width)) {
+                tr("Посмотреть и изменить кнопку: настройки Minecraft → Управление → DM Messenger.",
+                        "View or change the voice key: Minecraft Options → Controls → DM Messenger.")), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
+        }
+        y += 12;
+        int gain = this.micGainPreview >= 0 ? this.micGainPreview : VoiceAudioEngine.get().liveMicGainPercent();
+        ctx.drawText(this.textRenderer, tr("Усиление микрофона: ", "Microphone gain: ") + gain + "%",
+                x, y + 2, t.text(), t.shadowText());
+        y += 18;
+        this.micGainHit = new SliderHit(x, y, width, 14, top, bottom);
+        boolean hovered = this.draggingMicGain || this.micGainHit.contains(mouseX, mouseY);
+        fillBackground(ctx, x, y + 4, width, 6, t.buttonIdle());
+        ChatUiRenderer.drawRoundedBorder(ctx, x, y + 4, width, 6, hovered ? t.accent() : t.divider());
+        int knobX = x + Math.round((width - 10) * (gain - 50) / 350F);
+        fillBackground(ctx, knobX, y, 10, 14, t.accent());
+        ChatUiRenderer.drawRoundedBorder(ctx, knobX, y, 10, 14, hovered ? t.accent() : t.divider());
+        y += 18;
+        ctx.drawText(this.textRenderer, "50%", x, y, t.muted(), t.shadowText());
+        ctx.drawText(this.textRenderer, "400%", x + width - this.textRenderer.getWidth("400%"), y, t.muted(), t.shadowText());
+        y += 12;
+        y += 10;
+        int threshold = this.micThresholdPreview != null ? this.micThresholdPreview : VoiceAudioEngine.get().liveMicThresholdDb();
+        ctx.drawText(this.textRenderer, tr("Порог микрофона: ", "Microphone threshold: ") + threshold + " dBFS",
+                x, y + 2, t.text(), t.shadowText());
+        y += 18;
+        this.micThresholdHit = new SliderHit(x, y, width, 14, top, bottom);
+        boolean thresholdHovered = this.draggingMicThreshold || this.micThresholdHit.contains(mouseX, mouseY);
+        fillBackground(ctx, x, y + 4, width, 6, t.buttonIdle());
+        ChatUiRenderer.drawRoundedBorder(ctx, x, y + 4, width, 6, thresholdHovered ? t.accent() : t.divider());
+        int thresholdKnob = x + Math.round((width - 10) * (threshold + 60) / 45F);
+        fillBackground(ctx, thresholdKnob, y, 10, 14, t.accent());
+        ChatUiRenderer.drawRoundedBorder(ctx, thresholdKnob, y, 10, 14, thresholdHovered ? t.accent() : t.divider());
+        y += 18;
+        ctx.drawText(this.textRenderer, "-60 dB", x, y, t.muted(), t.shadowText());
+        ctx.drawText(this.textRenderer, "-15 dB", x + width - this.textRenderer.getWidth("-15 dB"), y, t.muted(), t.shadowText());
+        y += 14;
+        double level = LiveVoiceClientController.microphoneLevelDb();
+        boolean available = Double.isFinite(level);
+        String levelText = available ? tr("Сейчас: ", "Current level: ")
+                + (level < -80 ? "< -80" : Long.toString(Math.round(level))) + " dBFS"
+                : this.client != null && !this.client.isWindowFocused() ? tr("Измерение приостановлено", "Meter paused")
+                : LiveVoiceClientController.microphoneMonitorError().isEmpty()
+                ? tr("Запуск микрофона…", "Starting microphone…") : tr("Микрофон недоступен", "Microphone unavailable");
+        int levelColor = available && level >= threshold ? 0xFF55E878 : t.muted();
+        ctx.drawText(this.textRenderer, levelText, x, y, levelColor, t.shadowText());
+        y += 14;
+        fillBackground(ctx, x, y, width, 7, t.buttonIdle());
+        int meterWidth = available ? Math.round((float) Math.max(0, Math.min(1, (level + 60) / 60)) * width) : 0;
+        if (meterWidth > 0) ctx.fill(x, y, x + meterWidth, y + 7, levelColor);
+        ChatUiRenderer.drawRoundedBorder(ctx, x, y, width, 7, t.divider());
+        int marker = x + Math.round((width - 1) * (threshold + 60) / 60F);
+        ctx.fill(marker, y - 2, marker + 1, y + 9, t.accent());
+        y += 11;
+        ctx.drawText(this.textRenderer, "-60", x, y, t.muted(), t.shadowText());
+        ctx.drawText(this.textRenderer, "0 dBFS", x + width - this.textRenderer.getWidth("0 dBFS"), y, t.muted(), t.shadowText());
+        y += 14;
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
+                "Локальная проверка: голос не передаётся. Уровень после усиления, до шумоподавления.",
+                "Local check: no voice is sent. Level after gain, before noise suppression.")), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
+        }
+        y += 4;
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
+                "Выше порог — меньше тихих звуков. Настраивайте после усиления микрофона.",
+                "A higher threshold rejects quieter sounds. Set microphone gain first.")), width)) {
+            ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
+            y += 10;
+        }
+        y += 8;
+        boolean suppression = VoiceAudioEngine.get().liveNoiseSuppression();
+        renderLiveVoiceAction(ctx, t, tr("Шумоподавление: ", "Noise suppression: ")
+                        + (suppression ? tr("вкл.", "on") : tr("выкл.", "off")), suppression,
+                () -> VoiceAudioEngine.get().setLiveNoiseSuppression(!VoiceAudioEngine.get().liveNoiseSuppression()),
+                x, y, width, top, bottom, mouseX, mouseY);
+        y += 26;
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
+                "Уменьшает постоянный фон. В игре включите микрофон и помолчите около секунды для настройки.",
+                "Reduces steady background noise. In game, enable the microphone and stay quiet for about a second.")), width)) {
             ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
@@ -1320,6 +1423,16 @@ public final class MessengerScreen extends Screen {
                     }
                 }
                 if (mouseY < py + 72 || mouseY >= py + ph - 10) return true;
+                if (this.micGainHit != null && this.micGainHit.contains(mouseX, mouseY)) {
+                    this.draggingMicGain = true;
+                    updateMicGainPreview(mouseX);
+                    return true;
+                }
+                if (this.micThresholdHit != null && this.micThresholdHit.contains(mouseX, mouseY)) {
+                    this.draggingMicThreshold = true;
+                    updateMicThresholdPreview(mouseX);
+                    return true;
+                }
                 for (SettingsActionHit hit : this.liveVoiceHits) {
                     if (hit.contains(mouseX, mouseY)) {
                         playClick();
@@ -1513,6 +1626,8 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (button == 0 && this.draggingMicThreshold) { updateMicThresholdPreview(mouseX); return true; }
+        if (button == 0 && this.draggingMicGain) { updateMicGainPreview(mouseX); return true; }
         if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
         if (button == 0 && this.draggingSeek != null) {
             this.seekPreview = this.draggingSeek.fraction(mouseX);
@@ -1540,6 +1655,8 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (button == 0 && this.draggingMicThreshold) { saveMicrophoneSettings(); return true; }
+        if (button == 0 && this.draggingMicGain) { saveMicrophoneSettings(); return true; }
         if (this.textColorPicker.isOpen()) return true;
         if (button == 0 && this.draggingSeek != null) {
             VoiceSeekHit hit = this.draggingSeek;
@@ -1602,6 +1719,7 @@ public final class MessengerScreen extends Screen {
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.showAudioSettings) {
+            saveMicrophoneSettings();
             this.showAudioSettings = false;
             return true;
         }
@@ -1615,6 +1733,7 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public void removed() {
+        saveMicrophoneSettings();
         this.textColorPicker.close();
         if (this.volumePreview >= 0) VoiceAudioEngine.get().setOutputVolume(this.volumePreview);
         this.draggingSeek = null;
@@ -1635,6 +1754,7 @@ public final class MessengerScreen extends Screen {
     }
 
     private void openPeer(String uuid, String name) {
+        saveMicrophoneSettings();
         boolean changedPeer = !uuid.equals(ClientMessengerStore.get().activePeerUuid());
         playClick();
         this.emojiPickerOpen = false;
@@ -1800,6 +1920,29 @@ public final class MessengerScreen extends Screen {
         double position = (mouseX - this.volumeHit.x() - 5) / Math.max(1, this.volumeHit.w() - 10);
         this.volumePreview = Math.max(0, Math.min(100, (int) Math.round(position * 100)));
         VoiceAudioEngine.get().previewOutputVolume(this.volumePreview);
+    }
+
+    private void updateMicGainPreview(double mouseX) {
+        if (this.micGainHit == null) return;
+        double position = (mouseX - this.micGainHit.x() - 5) / Math.max(1, this.micGainHit.w() - 10);
+        this.micGainPreview = Math.max(50, Math.min(400, 50 + (int) Math.round(position * 350)));
+        VoiceAudioEngine.get().previewLiveMicGainPercent(this.micGainPreview);
+    }
+
+    private void saveMicrophoneSettings() {
+        if (this.micThresholdPreview != null) VoiceAudioEngine.get().setLiveMicThresholdDb(this.micThresholdPreview);
+        this.micThresholdPreview = null;
+        this.draggingMicThreshold = false;
+        if (this.micGainPreview >= 0) VoiceAudioEngine.get().setLiveMicGainPercent(this.micGainPreview);
+        this.micGainPreview = -1;
+        this.draggingMicGain = false;
+    }
+
+    private void updateMicThresholdPreview(double mouseX) {
+        if (this.micThresholdHit == null) return;
+        double position = (mouseX - this.micThresholdHit.x() - 5) / Math.max(1, this.micThresholdHit.w() - 10);
+        this.micThresholdPreview = Math.max(-60, Math.min(-15, -60 + (int) Math.round(position * 45)));
+        VoiceAudioEngine.get().previewLiveMicThresholdDb(this.micThresholdPreview);
     }
 
     private void renderVoiceVolume(DrawContext ctx, ThemePalette t, int rx, int y, int rw,

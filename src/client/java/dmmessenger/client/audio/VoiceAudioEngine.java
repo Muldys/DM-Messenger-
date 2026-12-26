@@ -5,6 +5,8 @@ import dmmessenger.messenger.PcmResampler;
 import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.messenger.VoicePlaybackPcm;
 import dmmessenger.messenger.MicrophoneArbiter;
+import dmmessenger.messenger.MicrophoneGain;
+import dmmessenger.messenger.LiveMicrophoneProcessor;
 import dmmessenger.network.VoiceSendPayload;
 import dmmessenger.client.DMMessengerClient;
 
@@ -156,6 +158,10 @@ public final class VoiceAudioEngine {
     private volatile int inputSampleRate = 48_000;
     private volatile int outputSampleRate = 48_000;
     private volatile int outputVolume = 100;
+    private volatile int liveMicGainPercent = MicrophoneGain.DEFAULT_PERCENT;
+    private volatile int liveMicThresholdDb = LiveMicrophoneProcessor.DEFAULT_THRESHOLD_DB;
+    private volatile boolean liveNoiseSuppression;
+    private volatile boolean liveVoiceToggleMode;
     private volatile int actualInputSampleRate;
     private volatile int actualOutputSampleRate;
     private volatile String selectedTheme = "DARK";
@@ -731,6 +737,10 @@ public final class VoiceAudioEngine {
     public int selectedInputSampleRate() { return inputSampleRate; }
     public int selectedOutputSampleRate() { return outputSampleRate; }
     public int outputVolume() { return outputVolume; }
+    public int liveMicGainPercent() { return liveMicGainPercent; }
+    public int liveMicThresholdDb() { return liveMicThresholdDb; }
+    public boolean liveNoiseSuppression() { return liveNoiseSuppression; }
+    public boolean liveVoiceToggleMode() { return liveVoiceToggleMode; }
     public int actualInputSampleRate() { return actualInputSampleRate; }
     public int actualOutputSampleRate() { return actualOutputSampleRate; }
     public String selectedTheme() { return selectedTheme; }
@@ -747,6 +757,20 @@ public final class VoiceAudioEngine {
     }
     public void previewOutputVolume(int percent) {
         outputVolume = VoicePlaybackPcm.clampVolume(percent);
+    }
+    public void setLiveMicGainPercent(int percent) {
+        previewLiveMicGainPercent(percent);
+        saveDevicePrefs();
+    }
+    public void previewLiveMicGainPercent(int percent) { liveMicGainPercent = MicrophoneGain.clampPercent(percent); }
+    public void previewLiveMicThresholdDb(int db) {
+        liveMicThresholdDb = LiveMicrophoneProcessor.clampThreshold(db);
+    }
+    public void setLiveMicThresholdDb(int db) { previewLiveMicThresholdDb(db); saveDevicePrefs(); }
+    public void setLiveNoiseSuppression(boolean enabled) { liveNoiseSuppression = enabled; saveDevicePrefs(); }
+    public void setLiveVoiceToggleMode(boolean toggle) {
+        liveVoiceToggleMode = toggle;
+        saveDevicePrefs();
     }
     public void setMessengerBackgroundTransparency(int percent) {
         messengerBackgroundTransparency = Math.max(0, Math.min(100, percent)); saveDevicePrefs();
@@ -778,6 +802,11 @@ public final class VoiceAudioEngine {
             inputSampleRate = validRate(intPref(props, "inputSampleRate", 48_000));
             outputSampleRate = validRate(intPref(props, "outputSampleRate", 48_000));
             outputVolume = VoicePlaybackPcm.clampVolume(intPref(props, "outputVolume", 100));
+            liveMicGainPercent = MicrophoneGain.clampPercent(intPref(props, "liveMicGainPercent", MicrophoneGain.DEFAULT_PERCENT));
+            liveMicThresholdDb = LiveMicrophoneProcessor.clampThreshold(
+                    intPref(props, "liveMicThresholdDb", LiveMicrophoneProcessor.DEFAULT_THRESHOLD_DB));
+            liveNoiseSuppression = Boolean.parseBoolean(props.getProperty("liveNoiseSuppression", "false"));
+            liveVoiceToggleMode = Boolean.parseBoolean(props.getProperty("liveVoiceToggleMode", "false"));
             String language = props.getProperty("language", "auto");
             selectedLanguage = List.of("auto", "ru", "en").contains(language) ? language : "auto";
             String storedTheme = props.getProperty("theme", "DARK");
@@ -805,6 +834,10 @@ public final class VoiceAudioEngine {
             props.setProperty("inputSampleRate", Integer.toString(inputSampleRate));
             props.setProperty("outputSampleRate", Integer.toString(outputSampleRate));
             props.setProperty("outputVolume", Integer.toString(outputVolume));
+            props.setProperty("liveMicGainPercent", Integer.toString(liveMicGainPercent));
+            props.setProperty("liveMicThresholdDb", Integer.toString(liveMicThresholdDb));
+            props.setProperty("liveNoiseSuppression", Boolean.toString(liveNoiseSuppression));
+            props.setProperty("liveVoiceToggleMode", Boolean.toString(liveVoiceToggleMode));
             props.setProperty("theme", selectedTheme);
             props.setProperty("language", selectedLanguage);
             props.setProperty("themeSchema", "2");

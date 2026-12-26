@@ -23,9 +23,38 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Real UDP checks for the DM transport pair; does not claim microphone or external client testing. */
 @Timeout(20)
 class PlasmoVoiceClientTest {
+    @Test void serverMuteIndicatorTracksOnlyTheLocalPlayersState() {
+        UUID self = UUID.randomUUID(), other = UUID.randomUUID();
+        try (var transport = new PlasmoVoiceClient(packet -> { }, frame -> { }, end -> { }, log -> { })) {
+            transport.setLocalPlayer(self);
+            var muted = new su.plo.voice.proto.data.player.VoicePlayerInfo(self, "Self", true, false, false);
+            transport.acceptTcp(su.plo.voice.proto.packets.tcp.PacketTcpCodec.encode(
+                    new su.plo.voice.proto.packets.tcp.clientbound.PlayerInfoUpdatePacket(muted)), "127.0.0.1");
+            await(transport::serverMuted);
+            var unmuted = new su.plo.voice.proto.data.player.VoicePlayerInfo(self, "Self", false, false, false);
+            var mutedOther = new su.plo.voice.proto.data.player.VoicePlayerInfo(other, "Other", true, false, false);
+            transport.acceptTcp(su.plo.voice.proto.packets.tcp.PacketTcpCodec.encode(
+                    new su.plo.voice.proto.packets.tcp.clientbound.PlayerListPacket(List.of(unmuted, mutedOther))), "127.0.0.1");
+            await(() -> !transport.serverMuted());
+        }
+    }
     private final Map<UUID, Client> clients = new ConcurrentHashMap<>();
     private final List<String> logs = new java.util.concurrent.CopyOnWriteArrayList<>();
     private PlasmoVoiceServer server;
+
+    @Test void serverMuteChangesReachTheConnectedClientWithoutReconnecting() throws Exception {
+        start();
+        Client alice = addClient("Alice", 0);
+        connect();
+        assertFalse(alice.transport.serverMuted());
+        var old = alice.player;
+        var muted = new LiveVoiceSession(old.playerId(), old.sessionId(), old.world(), old.x(), old.y(), old.z(),
+                true, true, true, false);
+        server.publishPlayers(List.of(new PlasmoVoiceServer.Player(muted, alice.name)));
+        await(alice.transport::serverMuted);
+        server.publishPlayers(List.of(new PlasmoVoiceServer.Player(old, alice.name)));
+        await(() -> !alice.transport.serverMuted());
+    }
 
     @AfterEach void close() {
         for (Client client : clients.values()) client.transport.close();
@@ -110,6 +139,7 @@ class PlasmoVoiceClientTest {
         var ends = new LinkedBlockingQueue<PlasmoVoiceClient.StreamEnd>();
         var transport = new PlasmoVoiceClient(payload -> server.receiveTcp(player.playerId(), player.sessionId(), payload),
                 frames::offer, ends::offer, logs::add);
+        transport.setLocalPlayer(player.playerId());
         var client = new Client(player, name, transport, frames, ends);
         clients.put(player.playerId(), client);
         return client;

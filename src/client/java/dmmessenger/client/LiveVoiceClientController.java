@@ -2,6 +2,7 @@ package dmmessenger.client;
 
 import dmmessenger.DMMessenger;
 import dmmessenger.client.audio.LiveVoiceAudioEngine;
+import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.client.network.PlasmoFramePayload;
 import dmmessenger.client.platform.ClientPlatform;
 import dmmessenger.client.ui.MessengerScreen;
@@ -32,6 +33,8 @@ public final class LiveVoiceClientController {
     private LiveVoiceClientController() { }
 
     public static void initialize(ClientPlatform hooks) {
+        // A saved hands-free mode starts muted after launching the game.
+        muted = VoiceAudioEngine.get().liveVoiceToggleMode();
         volumesPath = hooks.configDirectory().resolve("dm-player-volumes.properties");
         try { volumes.load(volumesPath); }
         catch (Exception error) { DMMessenger.LOGGER.warn("Cannot load player voice volumes", error); }
@@ -64,14 +67,22 @@ public final class LiveVoiceClientController {
                 if (client.player != null && client.currentScreen == null) client.setScreen(MessengerScreen.audioSettings());
             }
             Session current = session;
+            boolean gameInput = client.player != null && client.currentScreen == null && client.isWindowFocused();
+            while (pushToTalk.wasPressed()) {
+                if (gameInput && current != null && current.transport.ready()
+                        && VoiceAudioEngine.get().liveVoiceToggleMode()) toggleMuted();
+            }
             if (current == null || current.handler != client.getNetworkHandler()) return;
+            if (client.player != null) current.transport.setLocalPlayer(client.player.getUuid());
             for (int count = 0; count < 64; count++) {
                 byte[] packet = current.outbox.poll();
                 if (packet == null) break;
                 if (hooks.canSend(PlasmoFramePayload.ID)) hooks.send(current.handler, new PlasmoFramePayload(packet));
             }
-            current.audio.setTransmitting(current.transport.ready() && !muted && !deafened
-                    && client.isWindowFocused() && client.currentScreen == null && pushToTalk.isPressed());
+            boolean monitor = client.isWindowFocused() && client.currentScreen instanceof MessengerScreen screen
+                    && screen.microphoneMonitorVisible();
+            current.audio.setCaptureMode(current.transport.ready() && !muted && !deafened && !current.transport.serverMuted()
+                    && gameInput && (VoiceAudioEngine.get().liveVoiceToggleMode() || pushToTalk.isPressed()), monitor);
             Map<UUID, Float> gains = new HashMap<>();
             if (!deafened && client.world != null && client.player != null) {
                 // The exact advertised radius of each source is applied by the audio engine.
@@ -85,6 +96,15 @@ public final class LiveVoiceClientController {
 
     public static boolean muted() { return muted; }
     public static boolean deafened() { return deafened; }
+    public static boolean connected() { return !external && session != null && session.transport.ready(); }
+    public static boolean transmitting() { return session != null && session.audio.transmitting(); }
+    public static boolean speaking() { return session != null && session.audio.speaking(); }
+    public static double microphoneLevelDb() { return session != null ? session.audio.inputLevelDb() : Double.NaN; }
+    public static String microphoneMonitorError() { return session != null ? session.audio.lastError() : ""; }
+    public static boolean serverMuted() { return session != null && session.transport.serverMuted(); }
+    public static void toggleMode() {
+        VoiceAudioEngine.get().setLiveVoiceToggleMode(!VoiceAudioEngine.get().liveVoiceToggleMode());
+    }
     public static void toggleMuted() { muted = !muted; updateState(); }
     public static void toggleDeafened() { deafened = !deafened; updateState(); }
     private static void updateState() {
@@ -100,7 +120,7 @@ public final class LiveVoiceClientController {
         var current = session;
         if (current == null) return "Disconnected";
         String error = current.audio.lastError();
-        return error.isEmpty() ? (current.transport.ready() ? "Connected (Plasmo 2.2.2)" : "Waiting for voice server") : error;
+        return error.isEmpty() ? (current.transport.ready() ? "Connected" : "Waiting for voice server") : error;
     }
 
     public static int playerVolume(UUID id) { return volumes.volume(id); }

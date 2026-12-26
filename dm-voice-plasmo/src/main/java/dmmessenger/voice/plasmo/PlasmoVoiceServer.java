@@ -160,9 +160,16 @@ public final class PlasmoVoiceServer implements AutoCloseable {
     private void refreshPlayers() {
         Map<UUID, Player> latest = players.get();
         if (latest == lastPlayers) return;
+        Map<UUID, Player> previous = lastPlayers;
         lastPlayers = latest;
         for (var connection : List.copyOf(connections.values())) {
-            if (current(connection.playerId, connection.sessionId) == null) remove(connection);
+            Player current = current(connection.playerId, connection.sessionId);
+            if (current == null) { remove(connection); continue; }
+            Player old = previous.get(connection.playerId);
+            if (connection.ready && old != null && (old.session().muted() != current.session().muted()
+                    || old.session().canSend() != current.session().canSend())) {
+                broadcast(new PlayerInfoUpdatePacket(info(connection)));
+            }
         }
         router.updateAll(connections.values().stream().filter(c -> c.ready)
                 .map(this::policy).filter(Objects::nonNull).toList());
