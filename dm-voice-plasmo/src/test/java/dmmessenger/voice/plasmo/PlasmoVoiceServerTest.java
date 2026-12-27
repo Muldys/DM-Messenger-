@@ -3,6 +3,8 @@ package dmmessenger.voice.plasmo;
 import com.google.common.io.ByteStreams;
 import dmmessenger.config.LiveVoiceOptions;
 import dmmessenger.voice.LiveVoiceSession;
+import dmmessenger.voice.LiveVoiceFrame;
+import dmmessenger.voice.LiveVoiceHub;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,7 @@ class PlasmoVoiceServerTest {
     private final List<Client> clients = new ArrayList<>();
     private final List<String> logs = new java.util.concurrent.CopyOnWriteArrayList<>();
     private PlasmoVoiceServer server;
+    private final LiveVoiceHub hub = new LiveVoiceHub(32);
     private InetSocketAddress endpoint;
 
     @BeforeEach void startServer() throws Exception {
@@ -66,7 +69,7 @@ class PlasmoVoiceServerTest {
         var options = new LiveVoiceOptions(true, "127.0.0.1", port, "127.0.0.1", 0,
                 32, 1024, 250, 30);
         endpoint = new InetSocketAddress("127.0.0.1", port);
-        server = new PlasmoVoiceServer(options, serverId, outbound::offer, logs::add);
+        server = new PlasmoVoiceServer(options, serverId, outbound::offer, logs::add, hub);
     }
 
     @AfterEach void closeServer() {
@@ -274,6 +277,42 @@ class PlasmoVoiceServerTest {
         barrier(alice);
         sendAudio(alice, 3, 8, OPUS_TEST_BYTES);
         assertEquals(3, ((SourceAudioPacket) receiveAudio(near).getPacketUntyped()).getSequenceNumber());
+    }
+
+    @Test void foreignTransportSharesAudienceAudioSourceMetadataAndEndWithoutDoublePlayback() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client external = addClient("Simple", "world", 5, 0, 0);
+        handshake(alice);
+        Object externalOwner = new Object();
+        UUID externalSource = UUID.randomUUID();
+        var foreignFrames = new LinkedBlockingQueue<LiveVoiceHub.Delivery>();
+        hub.register(externalOwner, external.session, external.name, externalSource, foreignFrames::offer);
+
+        sendAudio(alice, 1, 32, OPUS_TEST_BYTES);
+        var fromPlasmo = foreignFrames.poll(3, TimeUnit.SECONDS);
+        assertNotNull(fromPlasmo);
+        assertTrue(hub.canDeliver(externalOwner, fromPlasmo));
+        assertArrayEquals(OPUS_TEST_BYTES, fromPlasmo.frame().opus());
+        assertEquals(alice.session.playerId(), fromPlasmo.source().session().playerId());
+        assertNull(foreignFrames.poll(50, TimeUnit.MILLISECONDS));
+
+        hub.send(externalOwner, new LiveVoiceFrame(external.session.playerId(), external.session.sessionId(),
+                7, 32, OPUS_TEST_BYTES));
+        var received = (SourceAudioPacket) receiveAudio(alice).getPacketUntyped();
+        assertEquals(externalSource, received.getSourceId());
+        assertArrayEquals(OPUS_TEST_BYTES, decrypt(alice, received.getData()));
+        assertNoAudio(alice);
+        sendTcp(alice, new SourceInfoRequestPacket(externalSource));
+        var metadata = awaitTcp(alice, SourceInfoPacket.class,
+                source -> source.getSourceInfo().getId().equals(externalSource));
+        assertInstanceOf(PlayerSourceInfo.class, metadata.getSourceInfo());
+
+        hub.send(externalOwner, LiveVoiceFrame.end(external.session.playerId(), external.session.sessionId(), 8, 32));
+        assertEquals(externalSource, awaitTcp(alice, SourceAudioEndPacket.class).getSourceId());
+        hub.update(externalOwner, flags(external.session, false, true, true, false));
+        hub.send(externalOwner, new LiveVoiceFrame(external.session.playerId(), external.session.sessionId(),
+                9, 32, OPUS_TEST_BYTES));
+        assertNoAudio(alice);
     }
 
     private Client addClient(String name, String world, double x, double y, double z) throws Exception {

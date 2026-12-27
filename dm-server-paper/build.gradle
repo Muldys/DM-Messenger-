@@ -20,6 +20,7 @@ dependencies {
     implementation project(':dm-protocol')
     implementation project(':dm-audio')
     implementation project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
+    implementation project(':dm-voice-simple')
     implementation 'org.xerial:sqlite-jdbc:3.54.1.0'
     // Keep database logging available in the offline importer as well as Paper.
     runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.17'

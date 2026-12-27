@@ -29,6 +29,8 @@ public final class LiveVoiceClientController {
     private static final PlayerVoiceVolumes volumes = new PlayerVoiceVolumes();
     private static Path volumesPath;
     private static KeyBinding pushToTalk, settings, playerVolumes;
+    private static boolean voiceKeyHeld;
+    private static String heldBinding = "";
 
     private LiveVoiceClientController() { }
 
@@ -67,6 +69,8 @@ public final class LiveVoiceClientController {
                 if (client.player != null && client.currentScreen == null) client.setScreen(MessengerScreen.audioSettings());
             }
             Session current = session;
+            boolean voiceInput = client.player != null && client.isWindowFocused();
+            if (!voiceInput || !pushToTalk.getBoundKeyTranslationKey().equals(heldBinding)) voiceKeyHeld = false;
             boolean gameInput = client.player != null && client.currentScreen == null && client.isWindowFocused();
             while (pushToTalk.wasPressed()) {
                 if (gameInput && current != null && current.transport.ready()
@@ -82,7 +86,7 @@ public final class LiveVoiceClientController {
             boolean monitor = client.isWindowFocused() && client.currentScreen instanceof MessengerScreen screen
                     && screen.microphoneMonitorVisible();
             current.audio.setCaptureMode(current.transport.ready() && !muted && !deafened && !current.transport.serverMuted()
-                    && gameInput && (VoiceAudioEngine.get().liveVoiceToggleMode() || pushToTalk.isPressed()), monitor);
+                    && voiceInput && (VoiceAudioEngine.get().liveVoiceToggleMode() || voiceKeyHeld), monitor);
             Map<UUID, Float> gains = new HashMap<>();
             if (!deafened && client.world != null && client.player != null) {
                 // The exact advertised radius of each source is applied by the audio engine.
@@ -95,6 +99,17 @@ public final class LiveVoiceClientController {
     }
 
     public static boolean muted() { return muted; }
+    /** Observe physical transitions before GUI widgets consume them; never consume the input itself. */
+    public static void voiceKeyEvent(int key, int scanCode, int action) {
+        if (pushToTalk != null && pushToTalk.matchesKey(key, scanCode)) rememberVoiceKey(action);
+    }
+    public static void voiceMouseEvent(int button, int action) {
+        if (pushToTalk != null && pushToTalk.matchesMouse(button)) rememberVoiceKey(action);
+    }
+    private static void rememberVoiceKey(int action) {
+        heldBinding = pushToTalk.getBoundKeyTranslationKey();
+        voiceKeyHeld = action != GLFW.GLFW_RELEASE;
+    }
     public static boolean deafened() { return deafened; }
     public static boolean connected() { return !external && session != null && session.transport.ready(); }
     public static boolean transmitting() { return session != null && session.audio.transmitting(); }

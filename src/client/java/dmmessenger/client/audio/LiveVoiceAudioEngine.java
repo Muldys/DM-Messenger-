@@ -84,10 +84,10 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
         setCaptureMode(value, false);
     }
 
-    /** Monitoring owns the mic locally and takes precedence over transmission. */
+    /** Active conversation continues in settings; idle/muted input can still be monitored locally. */
     public void setCaptureMode(boolean transmit, boolean monitor) {
         if (closed) return;
-        CaptureMode next = monitor ? CaptureMode.MONITOR : transmit ? CaptureMode.TRANSMIT : CaptureMode.OFF;
+        CaptureMode next = transmit ? CaptureMode.TRANSMIT : monitor ? CaptureMode.MONITOR : CaptureMode.OFF;
         if (next != captureMode) {
             captureFailed = false;
             lastError = "";

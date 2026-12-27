@@ -86,5 +86,77 @@ class LiveVoiceConfigLoaderTest {
         assertEquals(24454, LiveVoiceOptions.DEFAULTS.advertisedPort());
     }
 
+    @Test void simpleTransportUsesDefaultsAndRequiresTheGlobalSwitch() throws Exception {
+        var disabled = LiveVoiceConfigLoader.loadSimple(directory);
+        assertFalse(disabled.enabled());
+        assertFalse(disabled.transport().enabled());
+        assertEquals(24455, disabled.transport().port());
+        assertEquals(24455, disabled.transport().advertisedPort());
+        String oldConfig = "# Old live voice configuration\nenabled: true\n";
+        Files.writeString(file(), oldConfig);
+        var enabled = LiveVoiceConfigLoader.loadSimple(directory);
+        assertTrue(enabled.enabled());
+        assertTrue(enabled.transport().enabled());
+        assertEquals(32, enabled.transport().maxDistance());
+        assertEquals(oldConfig, Files.readString(file()));
+    }
+
+    @Test void simpleTransportInheritsPolicyButHasIndependentPorts() throws Exception {
+        String source = "# Keep both comments and settings\nenabled: true\nbind_host: '127.0.0.1'\n"
+                + "port: 25000\npublic_host: 'voice.example.org'\npublic_port: 25001\n"
+                + "simple_enabled: true\nsimple_port: 25002\nsimple_public_port: 25003\n"
+                + "max_distance: 64\nmtu: 1200\nmax_packets_per_second: 80\nsession_timeout_seconds: 45\n";
+        Files.writeString(file(), source);
+        var simple = LiveVoiceConfigLoader.loadSimple(directory);
+        assertTrue(simple.enabled());
+        assertEquals(new LiveVoiceOptions(true, "127.0.0.1", 25002, "voice.example.org", 25003,
+                64, 1200, 80, 45), simple.transport());
+        assertEquals(25003, simple.transport().advertisedPort());
+        assertEquals(25000, LiveVoiceConfigLoader.load(directory).port());
+        assertEquals(source, Files.readString(file()));
+    }
+
+    @Test void simpleSwitchDoesNotDisablePlasmoAndGlobalSwitchDisablesBoth() throws Exception {
+        Files.writeString(file(), "enabled: true\nsimple_enabled: false\n");
+        assertTrue(LiveVoiceConfigLoader.load(directory).enabled());
+        assertFalse(LiveVoiceConfigLoader.loadSimple(directory).enabled());
+        Files.writeString(file(), "enabled: false\nsimple_enabled: true\n");
+        assertFalse(LiveVoiceConfigLoader.load(directory).enabled());
+        assertFalse(LiveVoiceConfigLoader.loadSimple(directory).enabled());
+    }
+
+    @Test void validatesSimpleValuesThroughBothLoadersEvenWhileDisabled() throws Exception {
+        for (String invalid : new String[]{"simple_enabled: 'true'", "simple_enabled: yes", "simple_enabled: null",
+                "simple_port: '24455'", "simple_port: 0", "simple_port: 65536", "simple_port: -1",
+                "simple_port: 024455", "simple_port: 24.0", "simple_port: 9999999999999999999999",
+                "simple_public_port: -1", "simple_public_port: 65536", "simple_public_port: '0'"}) {
+            String source = "enabled: false\n" + invalid + "\n";
+            Files.writeString(file(), source);
+            assertThrows(ConfigException.class, () -> LiveVoiceConfigLoader.load(directory), invalid);
+            assertThrows(ConfigException.class, () -> LiveVoiceConfigLoader.loadSimple(directory), invalid);
+            assertEquals(source, Files.readString(file()));
+        }
+    }
+
+    @Test void rejectsConflictingLocalPortsOnlyWhenBothTransportsAreActive() throws Exception {
+        String conflict = "enabled: true\nport: 24454\nsimple_port: 24454\n";
+        Files.writeString(file(), conflict);
+        assertThrows(ConfigException.class, () -> LiveVoiceConfigLoader.load(directory));
+        assertThrows(ConfigException.class, () -> LiveVoiceConfigLoader.loadSimple(directory));
+        assertEquals(conflict, Files.readString(file()));
+        Files.writeString(file(), conflict + "simple_enabled: false\n");
+        assertTrue(LiveVoiceConfigLoader.load(directory).enabled());
+        assertFalse(LiveVoiceConfigLoader.loadSimple(directory).enabled());
+        Files.writeString(file(), "enabled: false\nport: 24454\nsimple_port: 24454\n");
+        assertFalse(LiveVoiceConfigLoader.loadSimple(directory).enabled());
+        Files.writeString(file(), "enabled: true\npublic_port: 25565\nsimple_public_port: 25565\n");
+        assertTrue(LiveVoiceConfigLoader.loadSimple(directory).enabled());
+    }
+
+    @Test void directlyConstructedSimpleOptionsKeepAnUnambiguousEnabledState() {
+        assertThrows(NullPointerException.class, () -> new SimpleVoiceOptions(false, null));
+        assertThrows(ConfigException.class, () -> new SimpleVoiceOptions(true, LiveVoiceOptions.DEFAULTS));
+    }
+
     private Path file() { return directory.resolve(LiveVoiceConfigLoader.FILE); }
 }

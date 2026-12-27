@@ -6,6 +6,8 @@
   "client": [
     "ChatHudMixin",
     "InGameHudMixin",
+    "VoiceKeyboardMixin",
+    "VoiceMouseMixin",
     "ChatScreenMixin",
     "TextFieldWidgetAccessor"
   ],

@@ -22,11 +22,22 @@ public final class LiveVoiceConfigLoader {
     public static final String FILE = "live-voice.yml";
     private static final long MAX_BYTES = 1_048_576;
     private static final Set<String> KEYS = Set.of("enabled", "bind_host", "port", "public_host", "public_port",
-            "max_distance", "mtu", "max_packets_per_second", "session_timeout_seconds");
+            "max_distance", "mtu", "max_packets_per_second", "session_timeout_seconds",
+            "simple_enabled", "simple_port", "simple_public_port");
 
     private LiveVoiceConfigLoader() { }
 
     public static LiveVoiceOptions load(Path directory) {
+        return loadAll(directory).live();
+    }
+
+    public static SimpleVoiceOptions loadSimple(Path directory) {
+        return loadAll(directory).simple();
+    }
+
+    private record Loaded(LiveVoiceOptions live, SimpleVoiceOptions simple) { }
+
+    private static Loaded loadAll(Path directory) {
         Path root = directory.toAbsolutePath().normalize();
         Path file = root.resolve(FILE);
         try {
@@ -52,12 +63,24 @@ public final class LiveVoiceConfigLoader {
                 values.put(key.getValue(), value);
             }
             LiveVoiceOptions defaults = LiveVoiceOptions.DEFAULTS;
-            return new LiveVoiceOptions(bool(values, "enabled", defaults.enabled()),
+            var live = new LiveVoiceOptions(bool(values, "enabled", defaults.enabled()),
                     text(values, "bind_host", defaults.bindHost()), number(values, "port", defaults.port()),
                     text(values, "public_host", defaults.publicHost()), number(values, "public_port", defaults.publicPort()),
                     number(values, "max_distance", defaults.maxDistance()), number(values, "mtu", defaults.mtu()),
                     number(values, "max_packets_per_second", defaults.maxPacketsPerSecond()),
                     number(values, "session_timeout_seconds", defaults.sessionTimeoutSeconds()));
+            boolean simpleEnabled = bool(values, "simple_enabled", true);
+            int simplePort = number(values, "simple_port", SimpleVoiceOptions.DEFAULT_PORT);
+            int simplePublicPort = number(values, "simple_public_port", 0);
+            if (simplePort < 1 || simplePort > 65535) throw invalid("simple_port must be 1..65535");
+            if (simplePublicPort < 0 || simplePublicPort > 65535)
+                throw invalid("simple_public_port must be 0..65535");
+            var simpleTransport = new LiveVoiceOptions(live.enabled() && simpleEnabled, live.bindHost(),
+                    simplePort, live.publicHost(), simplePublicPort, live.maxDistance(), live.mtu(),
+                    live.maxPacketsPerSecond(), live.sessionTimeoutSeconds());
+            if (simpleTransport.enabled() && simplePort == live.port())
+                throw invalid("simple_port and port must differ when both transports are enabled");
+            return new Loaded(live, new SimpleVoiceOptions(simpleTransport.enabled(), simpleTransport));
         } catch (ConfigException error) { throw error; }
         catch (IOException | RuntimeException error) { throw new ConfigException("Cannot load " + FILE, error); }
     }

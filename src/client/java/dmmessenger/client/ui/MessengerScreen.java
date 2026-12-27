@@ -695,9 +695,12 @@ public final class MessengerScreen extends Screen {
         ctx.drawText(this.textRenderer, "-60", x, y, t.muted(), t.shadowText());
         ctx.drawText(this.textRenderer, "0 dBFS", x + width - this.textRenderer.getWidth("0 dBFS"), y, t.muted(), t.shadowText());
         y += 14;
-        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(tr(
-                "Локальная проверка: голос не передаётся. Уровень после усиления, до шумоподавления.",
-                "Local check: no voice is sent. Level after gain, before noise suppression.")), width)) {
+        String meterHelp = LiveVoiceClientController.transmitting()
+                ? tr("Голос передаётся. Уровень после усиления, до шумоподавления.",
+                        "Voice is being sent. Level after gain, before noise suppression.")
+                : tr("Проверка локальная, передача выключена. Уровень после усиления, до шумоподавления.",
+                        "Local check, transmission is off. Level after gain, before noise suppression.");
+        for (OrderedText line : this.textRenderer.wrapLines(Text.literal(meterHelp), width)) {
             ctx.drawText(this.textRenderer, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }

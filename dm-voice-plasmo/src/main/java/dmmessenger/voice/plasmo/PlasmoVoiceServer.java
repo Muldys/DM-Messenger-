@@ -3,7 +3,7 @@ package dmmessenger.voice.plasmo;
 import com.google.common.io.ByteStreams;
 import dmmessenger.config.LiveVoiceOptions;
 import dmmessenger.voice.LiveVoiceFrame;
-import dmmessenger.voice.LiveVoiceRouter;
+import dmmessenger.voice.LiveVoiceHub;
 import dmmessenger.voice.LiveVoiceSession;
 import su.plo.voice.proto.data.encryption.EncryptionInfo;
 import su.plo.voice.proto.data.player.VoicePlayerInfo;
@@ -41,7 +41,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
     private final PlasmoEncryption encryption;
     private final DatagramSocket socket;
     private final Thread worker;
-    private final LiveVoiceRouter router;
+    private final LiveVoiceHub hub;
     private final ArrayBlockingQueue<Runnable> commands = new ArrayBlockingQueue<>(256);
     private final AtomicReference<Map<UUID, Player>> players = new AtomicReference<>(Map.of());
     private final Map<UUID, Connection> connections = new HashMap<>();
@@ -54,12 +54,17 @@ public final class PlasmoVoiceServer implements AutoCloseable {
 
     public PlasmoVoiceServer(LiveVoiceOptions options, UUID serverId, Consumer<Outbound> tcp,
                             Consumer<String> log) throws IOException, GeneralSecurityException {
+        this(options, serverId, tcp, log, new LiveVoiceHub(options.maxDistance()));
+    }
+
+    public PlasmoVoiceServer(LiveVoiceOptions options, UUID serverId, Consumer<Outbound> tcp,
+                            Consumer<String> log, LiveVoiceHub hub) throws IOException, GeneralSecurityException {
         this.options = Objects.requireNonNull(options);
         this.serverId = Objects.requireNonNull(serverId);
         this.tcp = Objects.requireNonNull(tcp);
         this.log = Objects.requireNonNull(log);
         encryption = new PlasmoEncryption();
-        router = new LiveVoiceRouter(options.maxDistance());
+        this.hub = Objects.requireNonNull(hub);
         socket = new DatagramSocket(null);
         try {
             socket.bind(new InetSocketAddress(options.bindHost(), options.port()));
@@ -74,6 +79,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
     public void publishPlayers(Collection<Player> values) {
         Map<UUID, Player> next = new HashMap<>();
         for (var player : values) next.put(player.session().playerId(), player);
+        hub.publishPlayers(next.values().stream().map(Player::session).toList());
         players.set(Map.copyOf(next));
     }
 
@@ -112,7 +118,11 @@ public final class PlasmoVoiceServer implements AutoCloseable {
             next.remove(playerId);
             return Map.copyOf(next);
         });
-        router.disconnect(playerId, sessionId);
+        hub.publishPlayers(players.get().values().stream().map(Player::session).toList());
+        submit(() -> {
+            Connection connection = connections.get(playerId);
+            if (connection != null && connection.sessionId.equals(sessionId)) remove(connection);
+        });
     }
 
     private boolean submit(Runnable command) {
@@ -153,7 +163,8 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         } finally {
             closed = true;
             socket.close();
-            commands.clear(); connections.clear(); secrets.clear(); router.clear(); connected.set(0);
+            for (Connection connection : connections.values()) hub.disconnect(connection, connection.playerId, connection.sessionId);
+            commands.clear(); connections.clear(); secrets.clear(); connected.set(0);
         }
     }
 
@@ -171,8 +182,10 @@ public final class PlasmoVoiceServer implements AutoCloseable {
                 broadcast(new PlayerInfoUpdatePacket(info(connection)));
             }
         }
-        router.updateAll(connections.values().stream().filter(c -> c.ready)
-                .map(this::policy).filter(Objects::nonNull).toList());
+        for (Connection connection : connections.values()) {
+            var policy = policy(connection);
+            if (connection.ready && policy != null) hub.update(connection, policy);
+        }
     }
 
     private LiveVoiceSession policy(Connection connection) {
@@ -218,29 +231,17 @@ public final class PlasmoVoiceServer implements AutoCloseable {
                 connection.microphoneDisabled = state.isMicrophoneMuted();
                 connection.voiceDisabled = state.isVoiceDisabled();
                 var policy = policy(connection);
-                if (policy != null) router.update(policy);
+                if (policy != null) hub.update(connection, policy);
                 if (connection.ready) broadcast(new PlayerInfoUpdatePacket(info(connection)));
             } else if (connection.ready && packet instanceof SourceInfoRequestPacket request) {
-                for (var source : connections.values()) {
-                    if (source.ready && source.sourceId.equals(request.getSourceId())) {
-                        // Only reveal sources to a currently permitted proximity audience.
-                        var route = router.route(LiveVoiceFrame.end(source.playerId, source.sessionId, 0, options.maxDistance()));
-                        if (route.recipients().stream().anyMatch(s -> s.playerId().equals(id)))
-                            sendTcp(connection, PlasmoPackets.playerSource(source.sourceId, info(source)));
-                        break;
-                    }
-                }
+                var source = hub.audibleSource(connection, request.getSourceId());
+                if (source != null) sendTcp(connection, PlasmoPackets.playerSource(source.sourceId(), info(source)));
             } else if (connection.ready && packet instanceof PlayerAudioEndPacket end) {
                 if (!PlasmoPackets.proximityActivationId().equals(end.getActivationId())
                         || end.getDistance() < 1 || end.getDistance() > options.maxDistance()
                         || end.getSequenceNumber() <= connection.lastSequence) return;
                 connection.lastSequence = end.getSequenceNumber();
-                var route = router.route(LiveVoiceFrame.end(id, sessionId, end.getSequenceNumber(), end.getDistance()));
-                for (var recipient : route.recipients()) {
-                    var target = connections.get(recipient.playerId());
-                    if (target != null && router.canDeliver(route, recipient))
-                        sendTcp(target, new SourceAudioEndPacket(connection.sourceId, end.getSequenceNumber()));
-                }
+                hub.send(connection, LiveVoiceFrame.end(id, sessionId, end.getSequenceNumber(), end.getDistance()));
             } else if (packet instanceof LanguageRequestPacket language) {
                 sendTcp(connection, new LanguagePacket(language.getLanguage(), Map.of("pv.activation.proximity",
                         language.getLanguage().startsWith("ru") ? "Близкий голос" : "Proximity")));
@@ -264,11 +265,14 @@ public final class PlasmoVoiceServer implements AutoCloseable {
             connection.address = address;
             connection.ready = true;
             connection.lastReceived = System.nanoTime();
-            router.connect(policy(connection));
+            Connection recipient = connection;
+            Player player = current(connection.playerId, connection.sessionId);
+            hub.register(connection, policy(connection), player.name(), connection.sourceId,
+                    delivery -> submit(() -> deliver(recipient, delivery)));
             connected.incrementAndGet();
             sendTcp(connection, PlasmoPackets.proximityConfig(serverId, connection.encryption,
                     options.maxDistance(), options.mtu(), Map.of("pv.activation.proximity", true)));
-            sendTcp(connection, new PlayerListPacket(connections.values().stream().filter(c -> c.ready).map(this::info).toList()));
+            sendTcp(connection, new PlayerListPacket(hub.sources().stream().map(this::info).toList()));
             broadcast(new PlayerInfoUpdatePacket(info(connection)));
             sendUdp(connection, new PingPacket());
             log.accept("Live voice connected: " + connection.playerId);
@@ -285,13 +289,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
             var frame = new LiveVoiceFrame(connection.playerId, connection.sessionId,
                     audio.getSequenceNumber(), audio.getDistance(), opus);
             connection.lastSequence = audio.getSequenceNumber();
-            var route = router.route(frame);
-            for (var recipient : route.recipients()) {
-                Connection target = connections.get(recipient.playerId());
-                if (target == null || !target.ready || !router.canDeliver(route, recipient)) continue;
-                sendUdp(target, new SourceAudioPacket(audio.getSequenceNumber(), (byte) 0,
-                        audio.getData(), connection.sourceId, (short) audio.getDistance()));
-            }
+            hub.send(connection, frame);
         } catch (GeneralSecurityException | IllegalArgumentException error) { dropped.incrementAndGet(); }
     }
 
@@ -300,6 +298,36 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         var policy = policy(connection);
         return new VoicePlayerInfo(connection.playerId, player == null ? "" : player.name(),
                 policy == null || policy.muted() || !policy.canSend(), connection.voiceDisabled, connection.microphoneDisabled);
+    }
+
+    private VoicePlayerInfo info(LiveVoiceHub.Source source) {
+        LiveVoiceSession policy = source.session();
+        return new VoicePlayerInfo(policy.playerId(), source.name(), !policy.transmittingAllowed(),
+                !policy.receivingAllowed(), policy.muted());
+    }
+
+    private void deliver(Connection target, LiveVoiceHub.Delivery delivery) {
+        if (!target.ready || !hub.canDeliver(target, delivery)) return;
+        var source = hub.source(delivery.source().sourceId());
+        if (source == null || !hub.canDeliver(target, delivery)) return;
+        LiveVoiceFrame frame = delivery.frame();
+        if (frame.kind() == LiveVoiceFrame.Kind.END) {
+            sendTcp(target, new SourceAudioEndPacket(source.sourceId(), frame.sequence()));
+            return;
+        }
+        try {
+            if (target.announcedSources.add(source.sourceId())) {
+                sendTcp(target, new PlayerInfoUpdatePacket(info(source)));
+                sendTcp(target, PlasmoPackets.playerSource(source.sourceId(), info(source)));
+                if (target.announcedSources.size() > 128) {
+                    var oldest = target.announcedSources.iterator();
+                    oldest.next(); oldest.remove();
+                }
+            }
+            byte[] encrypted = encryption.encrypt(frame.opus());
+            if (hub.canDeliver(target, delivery)) sendUdp(target, new SourceAudioPacket(frame.sequence(), (byte) 0,
+                    encrypted, source.sourceId(), (short) Math.ceil(frame.distance())));
+        } catch (GeneralSecurityException error) { dropped.incrementAndGet(); }
     }
 
     private void broadcast(Packet<?> packet) {
@@ -339,13 +367,14 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         if (connection.ready) {
             connected.decrementAndGet();
             connection.ready = false;
-            router.disconnect(connection.playerId, connection.sessionId);
+            hub.disconnect(connection, connection.playerId, connection.sessionId);
             broadcast(new PlayerDisconnectPacket(connection.playerId));
         }
         connection.address = null;
         connection.encryption = null;
         connection.secret = null;
         connection.lastSequence = -1;
+        connection.announcedSources.clear();
     }
 
     private void remove(Connection connection) {
@@ -366,6 +395,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
     private static final class Connection {
         final UUID playerId;
         final UUID sessionId;
+        final Set<UUID> announcedSources = new LinkedHashSet<>();
         UUID secret, sourceId;
         InetSocketAddress address;
         EncryptionInfo encryption;
