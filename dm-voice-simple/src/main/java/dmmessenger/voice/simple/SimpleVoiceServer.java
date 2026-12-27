@@ -174,6 +174,7 @@ public final class SimpleVoiceServer implements AutoCloseable {
             SimpleVoicePackets.complete(input); connection.lastReceived = System.nanoTime(); sendUdp(connection, plain); return;
         }
         if (!connection.ready || type != SimpleVoicePackets.MIC) return;
+        if (hub.audioScopeForPlayer(connection.playerId, connection.sessionId) != null) return;
         byte[] opus = SimpleVoicePackets.bytes(input, 1275);
         long sequence = input.readLong(); int whisper = input.readUnsignedByte(); SimpleVoicePackets.complete(input);
         if (whisper > 1 || sequence < 0 || sequence <= connection.lastSequence) return;
@@ -189,6 +190,7 @@ public final class SimpleVoiceServer implements AutoCloseable {
         catch (Exception error) { return false; }
     }
     private void deliver(Connection connection, LiveVoiceHub.Delivery delivery) {
+        if (delivery.route().conversationId() != null) return; // SVC currently negotiates proximity only.
         if (!connection.ready || current(connection.playerId, connection.sessionId) == null || !hub.canDeliver(connection, delivery)) return;
         var frame = delivery.frame();
         sendUdp(connection, SimpleVoicePackets.sound(delivery.source().sourceId(), frame.playerId(), frame.opus(), frame.sequence(),

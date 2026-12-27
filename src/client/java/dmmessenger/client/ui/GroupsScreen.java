@@ -11,6 +11,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 import dmmessenger.client.ClientGroupsStore;
+import dmmessenger.client.ClientCallStore;
 import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
@@ -626,6 +627,18 @@ public final class GroupsScreen extends Screen {
         }
         addBtn(px + 16, py + (isOwner ? 140 : 84), 158, 20, tr("Кикнуть", "Kick"), STYLE_DANGER, true,
                 () -> sendAction("KICK", details.groupId(), member.uuid(), ""));
+        if (ClientCallStore.inGroup(details.groupId())) {
+            var voiceMember = ClientCallStore.snapshot().participants().stream()
+                    .filter(entry -> entry.playerId().toString().equals(member.uuid())).findFirst().orElse(null);
+            if (voiceMember != null) {
+                int voiceY = py + (isOwner ? 168 : 112);
+                addBtn(px + 16, voiceY, 158, 20, voiceMember.muted() ? tr("Разрешить микрофон", "Unmute microphone")
+                                : tr("Выключить микрофон", "Mute microphone"), STYLE_SECONDARY, !ClientCallStore.transitionPending(),
+                        () -> ClientCallStore.setParticipantMuted(voiceMember.playerId(), !voiceMember.muted()));
+                addBtn(px + 16, voiceY + 28, 158, 20, tr("Убрать из голоса", "Remove from voice"), STYLE_DANGER,
+                        !ClientCallStore.transitionPending(), () -> ClientCallStore.kick(voiceMember.playerId()));
+            }
+        }
     }
 
     private static String memberRole(GroupDetailsPayload details, GroupDetailsPayload.MemberEntry member) {
@@ -665,6 +678,8 @@ public final class GroupsScreen extends Screen {
 
     private void renderStatusBanner(DrawContext ctx, int px, int py) {
         String msg = ClientGroupsStore.get().statusMessage();
+        if ((msg == null || msg.isEmpty()) && (view == View.MANAGE || view == View.MEMBER_ACTIONS))
+            msg = ClientCallStore.groupStatus(activeManageGroupId);
         if (msg == null || msg.isEmpty()) return;
         boolean err = ClientGroupsStore.get().statusError();
         int bw = Math.min(PANEL_W - 24, this.textRenderer.getWidth(msg) + 16);

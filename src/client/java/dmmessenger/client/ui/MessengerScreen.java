@@ -16,6 +16,7 @@ import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 import dmmessenger.client.ClientMessengerStore;
+import dmmessenger.client.ClientCallStore;
 import dmmessenger.client.ClientGroupsStore;
 import dmmessenger.client.ClientGroupsStore.VoiceAvailability;
 import dmmessenger.client.ClientVoiceAvailabilityStore;
@@ -39,7 +40,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Horizontal two-pane Telegram-inspired SoT Messenger UI.
+ * Horizontal two-pane messenger UI.
  */
 public final class MessengerScreen extends Screen {
     private static final int VOICE_BUBBLE_HEIGHT = 58;
@@ -118,6 +119,8 @@ public final class MessengerScreen extends Screen {
     private int transparencyPreview = -1;
     private SliderHit transparencyHit;
     private SliderHit volumeHit;
+    private SettingsActionHit voiceLeaveHit;
+    private SettingsActionHit voiceJoinHit;
     private SliderHit micGainHit;
     private boolean draggingMicGain;
     private int micGainPreview = -1;
@@ -316,6 +319,8 @@ public final class MessengerScreen extends Screen {
         this.volumeHit = null;
         this.micGainHit = null;
         this.micThresholdHit = null;
+        this.voiceLeaveHit = null;
+        this.voiceJoinHit = null;
         ThemePalette t = theme();
         int px = panelX();
         int py = panelY();
@@ -335,11 +340,19 @@ public final class MessengerScreen extends Screen {
         ctx.fill(dividerX, py + 1, dividerX + 1, py + ph - 1,
                 dividerHover ? t.accent() : t.divider());
         ctx.fill(px + 1, py + 50, px + lw, py + 51, t.divider());
-        ctx.drawText(this.textRenderer, "DM Messenger", px + 10, py + 10, t.text(), t.shadowText());
+        ctx.drawText(this.textRenderer, clipPlain("DM Messenger", Math.max(20, lw - (ClientCallStore.active() ? 72 : 47))), px + 10, py + 10, t.text(), t.shadowText());
 
         // Settings gear button
         int gearX = px + lw - 22;
         int gearY = py + 7;
+        int leaveX = gearX - 25;
+        boolean leaveHover = ClientCallStore.active() && mouseX >= leaveX && mouseX < leaveX + 21 && mouseY >= gearY && mouseY < gearY + 14;
+        if (ClientCallStore.active()) {
+            fillBackground(ctx, leaveX, gearY, 21, 14, leaveHover ? t.dialogHover() : t.buttonIdle());
+            ChatUiRenderer.drawRoundedBorder(ctx, leaveX, gearY, 21, 14, leaveHover ? t.accent() : t.divider());
+            ctx.drawText(this.textRenderer, "■", leaveX + 7, gearY + 3, t.text(), false);
+            if (!ClientCallStore.transitionPending()) this.voiceLeaveHit = new SettingsActionHit(ClientCallStore::endOrLeave, leaveX, gearY, 21, 14);
+        }
         boolean gearHover = mouseX >= gearX && mouseX <= gearX + 16 && mouseY >= gearY && mouseY <= gearY + 14;
         fillBackground(ctx, gearX, gearY, 16, 14,
                 gearHover ? t.dialogHover() : t.buttonIdle());
@@ -389,6 +402,70 @@ public final class MessengerScreen extends Screen {
             this.emojiPickerOpen = false;
         }
         this.textColorPicker.render(ctx, this.textRenderer, this.width, this.height, mouseX, mouseY, delta);
+        if (!this.ctxMenuOpen && this.confirmDialogId.isEmpty() && leaveHover)
+            ctx.drawTooltip(this.textRenderer, Text.literal(tr("Выйти из голоса", "Leave voice")), mouseX, mouseY);
+        renderDialogOverlays(ctx, t, mouseX, mouseY);
+    }
+
+    private record PopupBox(int x, int y, int width, int height) { }
+
+    private int contextMenuCount() {
+        return this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2)
+                : this.ctxMessageOutgoing && !dmmessenger.messenger.DialogOrder.isChannelDialog(
+                        ClientMessengerStore.get().activePeerUuid()) ? 2 : 1;
+    }
+
+    private String contextMenuItem(boolean second) {
+        if (second) return this.ctxMenuIsDialog ? tr("Удалить диалог из списка", "Remove dialog from list")
+                : tr("Удалить у всех", "Delete for everyone");
+        return this.ctxMenuIsDialog ? tr("Очистить историю у себя", "Clear history for me")
+                : tr("Удалить у себя", "Delete for me");
+    }
+
+    private PopupBox contextMenuBox() {
+        int contentWidth = this.textRenderer.getWidth(contextMenuItem(false));
+        if (contextMenuCount() == 2) contentWidth = Math.max(contentWidth, this.textRenderer.getWidth(contextMenuItem(true)));
+        int w = Math.min(this.width - 8, Math.max(152, contentWidth + 16));
+        int h = contextMenuCount() * 18 + 6;
+        return new PopupBox(Math.max(4, Math.min(this.ctxMenuX, this.width - w - 4)),
+                Math.max(4, Math.min(this.ctxMenuY, this.height - h - 4)), w, h);
+    }
+
+    private void renderDialogOverlays(DrawContext ctx, ThemePalette t, int mouseX, int mouseY) {
+        if (!this.ctxMenuOpen && this.confirmDialogId.isEmpty()) return;
+        ctx.getMatrices().push();
+        ctx.getMatrices().translate(0, 0, 400);
+        if (!this.confirmDialogId.isEmpty()) {
+            int mw = 230, mh = 80;
+            int mx = (this.width - mw) / 2, my = (this.height - mh) / 2;
+            ctx.fill(0, 0, this.width, this.height, 0x80000000);
+            ctx.fill(mx, my, mx + mw, my + mh, t.bubbleIn() | 0xFF000000);
+            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, t.divider());
+            String title = "DELETE_DIALOG".equals(this.confirmDialogAction)
+                    ? tr("Удалить диалог «", "Delete dialog «") + this.confirmDialogName + "»?"
+                    : tr("Очистить историю «", "Clear history «") + this.confirmDialogName + "»?";
+            ctx.drawCenteredTextWithShadow(this.textRenderer, clipPlain(title, mw - 16), mx + mw / 2, my + 14, t.text());
+            for (int i = 0; i < 2; i++) {
+                int bx = mx + (i == 0 ? 20 : mw - 106);
+                boolean hover = mouseX >= bx && mouseX < bx + 86 && mouseY >= my + 46 && mouseY < my + 66;
+                ctx.fill(bx, my + 46, bx + 86, my + 66, (hover ? t.dialogHover() : t.buttonIdle()) | 0xFF000000);
+                ChatUiRenderer.drawRoundedBorder(ctx, bx, my + 46, 86, 20, hover ? t.accent() : t.divider());
+                ctx.drawCenteredTextWithShadow(this.textRenderer, i == 0 ? tr("Подтвердить", "Confirm") : tr("Отмена", "Cancel"),
+                        bx + 43, my + 52, t.text());
+            }
+        } else {
+            PopupBox box = contextMenuBox();
+            ctx.fill(box.x(), box.y(), box.x() + box.width(), box.y() + box.height(), t.bubbleIn() | 0xFF000000);
+            ChatUiRenderer.drawRoundedBorder(ctx, box.x(), box.y(), box.width(), box.height(), t.divider());
+            for (int i = 0; i < contextMenuCount(); i++) {
+                int y = box.y() + 3 + i * 18;
+                boolean hover = mouseX >= box.x() + 2 && mouseX < box.x() + box.width() - 2 && mouseY >= y && mouseY < y + 18;
+                if (hover) ctx.fill(box.x() + 2, y, box.x() + box.width() - 2, y + 18, t.dialogHover() | 0xFF000000);
+                ctx.drawText(this.textRenderer, clipPlain(contextMenuItem(i == 1), box.width() - 16),
+                        box.x() + 8, y + 5, i == 1 ? 0xFFE05252 : t.text(), t.shadowText());
+            }
+        }
+        ctx.getMatrices().pop();
     }
 
     static int background(int color, int transparency) {
@@ -531,47 +608,6 @@ public final class MessengerScreen extends Screen {
             ctx.fill(rx + rw - 5, thumbY, rx + rw - 3, thumbY + thumbHeight, t.accent());
         }
 
-        if (this.ctxMenuOpen) {
-            boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
-            int mw = 152;
-            int itemH = 18;
-            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
-            int mh = count * itemH + 6;
-            int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
-            int my = Math.min(this.ctxMenuY, this.height - mh - 4);
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, t.divider());
-            String item1 = this.ctxMenuIsDialog ? tr("Очистить историю у себя", "Clear history for me") : tr("Удалить у себя", "Delete for me");
-            boolean h1 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 && mouseY < my + 3 + itemH;
-            if (h1) ctx.fill(mx + 2, my + 3, mx + mw - 2, my + 3 + itemH, background(t.dialogHover()));
-            ctx.drawText(this.textRenderer, item1, mx + 8, my + 8, t.text(), t.shadowText());
-            if (count == 2) {
-                String item2 = this.ctxMenuIsDialog ? tr("Удалить диалог из списка", "Remove dialog from list") : tr("Удалить у всех", "Delete for everyone");
-                boolean h2 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 + itemH && mouseY < my + 3 + itemH * 2;
-                if (h2) ctx.fill(mx + 2, my + 3 + itemH, mx + mw - 2, my + 3 + itemH * 2, background(t.dialogHover()));
-                ctx.drawText(this.textRenderer, item2, mx + 8, my + 8 + itemH, 0xFFE05252, t.shadowText());
-            }
-        }
-
-        if (!this.confirmDialogId.isEmpty()) {
-            int mw = 230;
-            int mh = 80;
-            int mx = (this.width - mw) / 2;
-            int my = (this.height - mh) / 2;
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, 0xFFE05252);
-            String title = "DELETE_DIALOG".equals(this.confirmDialogAction)
-                    ? tr("Удалить диалог «", "Delete dialog «") + this.confirmDialogName + "»?"
-                    : tr("Очистить историю «", "Clear history «") + this.confirmDialogName + "»?";
-            ctx.drawCenteredTextWithShadow(this.textRenderer, title, mx + mw / 2, my + 14, t.text());
-            boolean confirmHovered = mouseX >= mx + 20 && mouseX < mx + 106 && mouseY >= my + 46 && mouseY < my + 66;
-            fillBackground(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.buttonIdle());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.divider());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Подтвердить", "Confirm"), mx + 63, my + 52, confirmHovered ? 0xFFFFFFFF : t.text());
-            fillBackground(ctx, mx + mw - 106, my + 46, 86, 20, t.buttonIdle());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Отмена", "Cancel"), mx + mw - 63, my + 52, t.text());
-        }
     }
 
     private void selectSettingsTab(boolean audio) {
@@ -915,47 +951,6 @@ public final class MessengerScreen extends Screen {
         }
         ctx.disableScissor();
 
-        if (this.ctxMenuOpen) {
-            boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
-            int mw = 152;
-            int itemH = 18;
-            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
-            int mh = count * itemH + 6;
-            int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
-            int my = Math.min(this.ctxMenuY, this.height - mh - 4);
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, t.divider());
-            String item1 = this.ctxMenuIsDialog ? tr("Очистить историю у себя", "Clear history for me") : tr("Удалить у себя", "Delete for me");
-            boolean h1 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 && mouseY < my + 3 + itemH;
-            if (h1) ctx.fill(mx + 2, my + 3, mx + mw - 2, my + 3 + itemH, background(t.dialogHover()));
-            ctx.drawText(this.textRenderer, item1, mx + 8, my + 8, t.text(), t.shadowText());
-            if (count == 2) {
-                String item2 = this.ctxMenuIsDialog ? tr("Удалить диалог из списка", "Remove dialog from list") : tr("Удалить у всех", "Delete for everyone");
-                boolean h2 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 + itemH && mouseY < my + 3 + itemH * 2;
-                if (h2) ctx.fill(mx + 2, my + 3 + itemH, mx + mw - 2, my + 3 + itemH * 2, background(t.dialogHover()));
-                ctx.drawText(this.textRenderer, item2, mx + 8, my + 8 + itemH, 0xFFE05252, t.shadowText());
-            }
-        }
-
-        if (!this.confirmDialogId.isEmpty()) {
-            int mw = 230;
-            int mh = 80;
-            int mx = (this.width - mw) / 2;
-            int my = (this.height - mh) / 2;
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, 0xFFE05252);
-            String title = "DELETE_DIALOG".equals(this.confirmDialogAction)
-                    ? tr("Удалить диалог «", "Delete dialog «") + this.confirmDialogName + "»?"
-                    : tr("Очистить историю «", "Clear history «") + this.confirmDialogName + "»?";
-            ctx.drawCenteredTextWithShadow(this.textRenderer, title, mx + mw / 2, my + 14, t.text());
-            boolean confirmHovered = mouseX >= mx + 20 && mouseX < mx + 106 && mouseY >= my + 46 && mouseY < my + 66;
-            fillBackground(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.buttonIdle());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.divider());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Подтвердить", "Confirm"), mx + 63, my + 52, confirmHovered ? 0xFFFFFFFF : t.text());
-            fillBackground(ctx, mx + mw - 106, my + 46, 86, 20, t.buttonIdle());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Отмена", "Cancel"), mx + mw - 63, my + 52, t.text());
-        }
     }
 
     private void renderRightChat(
@@ -968,7 +963,12 @@ public final class MessengerScreen extends Screen {
 
         renderCloseButton(ctx, t, rx + rw - 27, py + 9, mouseX, mouseY);
 
-        renderVoiceVolume(ctx, t, rx, py + 37, rw, mouseX, mouseY);
+        int channelControlsHeight = "general".equals(peerUuid) ? 22 : 0;
+        if (channelControlsHeight != 0) {
+            ctx.fill(rx, py + 37, rx + rw - 1, py + 59, background(t.panelBar()));
+            ctx.fill(rx, py + 58, rx + rw - 1, py + 59, t.divider());
+        }
+        renderVoiceVolume(ctx, t, rx, py + 37 + channelControlsHeight, rw, mouseX, mouseY);
 
         if (peerUuid.isEmpty()) {
             String hint = tr("Выберите диалог или найдите игрока слева", "Select a dialog or search on the left");
@@ -984,17 +984,41 @@ public final class MessengerScreen extends Screen {
         drawAvatarWithStatus(ctx, t, peerUuid, store.activePeerName(), store.activePeerOnline(), rx + 10, py + 7, 22);
         Text headerName = prefixAndName(store.activePeerPrefix(), ModText.dialogText(peerUuid, store.activePeerName()));
         int toggleWidth = generalToggleWidth(rw);
-        int headerWidth = "general".equals(peerUuid) ? rw - 80 - toggleWidth * 2 : rw - 72;
+        int voiceButtonWidth = rw >= 250 ? 100 : 68;
+        int headerWidth = rw - (rw >= 170 ? voiceButtonWidth + 80 : 72);
         if (headerWidth >= 20) {
             ctx.drawText(this.textRenderer, clipText(headerName, headerWidth), rx + 38, py + 8, t.text(), t.shadowText());
-            ctx.drawText(this.textRenderer, clipPlain(store.activePeerOnline() ? tr("в сети", "online") : tr("не в сети", "offline"), headerWidth),
+            String subtitle = store.activePeerOnline() ? tr("в сети", "online") : tr("не в сети", "offline");
+            String voiceStatus = ClientCallStore.dialogStatus(peerUuid);
+            if (!voiceStatus.isEmpty()) subtitle = voiceStatus;
+            ctx.drawText(this.textRenderer, clipPlain(subtitle, headerWidth),
                     rx + 38, py + 20, store.activePeerOnline() ? t.read() : t.muted(), false);
         }
         if ("general".equals(peerUuid)) {
-            int voiceX = rx + rw - 34 - toggleWidth;
-            int textX = voiceX - toggleWidth - 4;
-            renderGeneralToggle(ctx, t, textX, py + 10, toggleWidth, generalTextGlobal, false, mouseX, mouseY);
-            renderGeneralToggle(ctx, t, voiceX, py + 10, toggleWidth, generalVoiceGlobal, true, mouseX, mouseY);
+            int textX = rx + 14;
+            int voiceX = textX + toggleWidth + 4;
+            renderGeneralToggle(ctx, t, textX, py + 39, toggleWidth, generalTextGlobal, false, mouseX, mouseY);
+            renderGeneralToggle(ctx, t, voiceX, py + 39, toggleWidth, generalVoiceGlobal, true, mouseX, mouseY);
+        }
+        if (rw >= 170) {
+            int buttonX = rx + rw - voiceButtonWidth - 36;
+            boolean inVoice = ClientCallStore.inDialog(peerUuid);
+            boolean channelDialog = dmmessenger.messenger.DialogOrder.isChannelDialog(peerUuid);
+            boolean groupEnabled = !peerUuid.startsWith("group:") || ClientGroupsStore.get().voiceAvailability(peerUuid) == VoiceAvailability.ALLOWED;
+            boolean enabled = ClientCallStore.supported() && !ClientCallStore.transitionPending()
+                    && (inVoice || !ClientCallStore.active() && groupEnabled && (channelDialog || store.activePeerOnline()));
+            boolean hover = mouseX >= buttonX && mouseX < buttonX + voiceButtonWidth && mouseY >= py + 10 && mouseY < py + 28;
+            fillBackground(ctx, buttonX, py + 10, voiceButtonWidth, 18, enabled && hover ? t.dialogHover() : t.buttonIdle());
+            ChatUiRenderer.drawRoundedBorder(ctx, buttonX, py + 10, voiceButtonWidth, 18, enabled && hover ? t.accent() : t.divider());
+            String fullLabel = inVoice ? tr("Выйти из голоса", "Leave voice") : tr("Войти в голос", "Join voice");
+            String label = voiceButtonWidth == 100 ? fullLabel : inVoice ? tr("Выйти", "Leave") : tr("Войти", "Join");
+            ctx.drawText(this.textRenderer, label, buttonX + (voiceButtonWidth - this.textRenderer.getWidth(label)) / 2,
+                    py + 15, enabled ? t.text() : t.muted(), t.shadowText());
+            if (enabled) this.voiceJoinHit = new SettingsActionHit(() -> ClientCallStore.toggleDialog(peerUuid),
+                    buttonX, py + 10, voiceButtonWidth, 18);
+            if (hover) ctx.drawTooltip(this.textRenderer, Text.literal(!enabled && ClientCallStore.active() && !inVoice
+                    ? tr("Сначала выйдите из текущего голоса", "Leave the current voice channel first")
+                    : !groupEnabled && !inVoice ? tr("Голос группы недоступен", "Group voice is unavailable") : fullLabel), mouseX, mouseY);
         }
 
         int barTop = py + ph - 32;
@@ -1078,7 +1102,7 @@ public final class MessengerScreen extends Screen {
                     canSend ? t.text() : t.muted(), false);
         }
 
-        int chatTop = py + 60;
+        int chatTop = py + 60 + channelControlsHeight;
         Text inputPreview = !audio.isRecording() && !audio.isEncoding() && !audio.hasPreview() && this.messageField != null
                 ? InputPreview.formatted(this.messageField.getText()) : null;
         int previewHeight = InputPreview.height(this.textRenderer, inputPreview, rw - 16);
@@ -1212,47 +1236,6 @@ public final class MessengerScreen extends Screen {
         }
         ctx.disableScissor();
 
-        if (this.ctxMenuOpen) {
-            boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                    && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
-            int mw = 152;
-            int itemH = 18;
-            int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
-            int mh = count * itemH + 6;
-            int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
-            int my = Math.min(this.ctxMenuY, this.height - mh - 4);
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, t.divider());
-            String item1 = this.ctxMenuIsDialog ? tr("Очистить историю у себя", "Clear history for me") : tr("Удалить у себя", "Delete for me");
-            boolean h1 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 && mouseY < my + 3 + itemH;
-            if (h1) ctx.fill(mx + 2, my + 3, mx + mw - 2, my + 3 + itemH, background(t.dialogHover()));
-            ctx.drawText(this.textRenderer, item1, mx + 8, my + 8, t.text(), t.shadowText());
-            if (count == 2) {
-                String item2 = this.ctxMenuIsDialog ? tr("Удалить диалог из списка", "Remove dialog from list") : tr("Удалить у всех", "Delete for everyone");
-                boolean h2 = mouseX >= mx + 2 && mouseX <= mx + mw - 2 && mouseY >= my + 3 + itemH && mouseY < my + 3 + itemH * 2;
-                if (h2) ctx.fill(mx + 2, my + 3 + itemH, mx + mw - 2, my + 3 + itemH * 2, background(t.dialogHover()));
-                ctx.drawText(this.textRenderer, item2, mx + 8, my + 8 + itemH, 0xFFE05252, t.shadowText());
-            }
-        }
-
-        if (!this.confirmDialogId.isEmpty()) {
-            int mw = 230;
-            int mh = 80;
-            int mx = (this.width - mw) / 2;
-            int my = (this.height - mh) / 2;
-            fillBackground(ctx, mx, my, mw, mh, t.bubbleIn());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx, my, mw, mh, 0xFFE05252);
-            String title = "DELETE_DIALOG".equals(this.confirmDialogAction)
-                    ? tr("Удалить диалог «", "Delete dialog «") + this.confirmDialogName + "»?"
-                    : tr("Очистить историю «", "Clear history «") + this.confirmDialogName + "»?";
-            ctx.drawCenteredTextWithShadow(this.textRenderer, title, mx + mw / 2, my + 14, t.text());
-            boolean confirmHovered = mouseX >= mx + 20 && mouseX < mx + 106 && mouseY >= my + 46 && mouseY < my + 66;
-            fillBackground(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.buttonIdle());
-            ChatUiRenderer.drawRoundedBorder(ctx, mx + 20, my + 46, 86, 20, confirmHovered ? 0xFFE05252 : t.divider());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Подтвердить", "Confirm"), mx + 63, my + 52, confirmHovered ? 0xFFFFFFFF : t.text());
-            fillBackground(ctx, mx + mw - 106, my + 46, 86, 20, t.buttonIdle());
-            ctx.drawCenteredTextWithShadow(this.textRenderer, tr("Отмена", "Cancel"), mx + mw - 63, my + 52, t.text());
-        }
     }
 
     private record RenderedBubble(
@@ -1281,7 +1264,8 @@ public final class MessengerScreen extends Screen {
             this.emojiPickerOpen = false;
             return true;
         }
-        if (!this.confirmDialogId.isEmpty() && button == 0) {
+        if (!this.confirmDialogId.isEmpty()) {
+            if (button != 0) return true;
             int mw = 230;
             int mh = 80;
             int mx = (this.width - mw) / 2;
@@ -1291,7 +1275,7 @@ public final class MessengerScreen extends Screen {
                 sendAction(this.confirmDialogAction, this.confirmDialogId, 0L, "");
                 if ("DELETE_DIALOG".equals(this.confirmDialogAction)) {
                     ClientMessengerStore.get().removeDialogLocally(this.confirmDialogId);
-                } else {
+                } else if (this.confirmDialogId.equals(ClientMessengerStore.get().activePeerUuid())) {
                     ClientMessengerStore.get().clearActiveMessagesLocally();
                 }
                 this.confirmDialogId = "";
@@ -1311,14 +1295,9 @@ public final class MessengerScreen extends Screen {
 
         if (this.ctxMenuOpen) {
             if (button == 0) {
-                boolean showDeleteAll = !this.ctxMenuIsDialog && this.ctxMessageOutgoing
-                        && !dmmessenger.messenger.DialogOrder.isChannelDialog(ClientMessengerStore.get().activePeerUuid());
-                int mw = 152;
-                int itemH = 18;
-                int count = this.ctxMenuIsDialog ? (dmmessenger.messenger.DialogOrder.pinned(this.ctxDialogId) ? 1 : 2) : (showDeleteAll ? 2 : 1);
-                int mh = count * itemH + 6;
-                int mx = Math.min(this.ctxMenuX, this.width - mw - 4);
-                int my = Math.min(this.ctxMenuY, this.height - mh - 4);
+                PopupBox box = contextMenuBox();
+                int mw = box.width(), mh = box.height(), mx = box.x(), my = box.y();
+                int itemH = 18, count = contextMenuCount();
                 if (mouseX >= mx && mouseX <= mx + mw && mouseY >= my && mouseY <= my + mh) {
                     playClick();
                     if (mouseY < my + 3 + itemH) {
@@ -1347,6 +1326,7 @@ public final class MessengerScreen extends Screen {
                 }
             }
             this.ctxMenuOpen = false;
+            return true;
         }
 
         if (button == 1) {
@@ -1382,6 +1362,13 @@ public final class MessengerScreen extends Screen {
             int lw = leftW(pw);
             int rx = px + lw + 1;
             int rw = pw - lw - 1;
+
+            if (this.voiceLeaveHit != null && this.voiceLeaveHit.contains(mouseX, mouseY)) {
+                playClick(); this.voiceLeaveHit.action().run(); return true;
+            }
+            if (this.voiceJoinHit != null && this.voiceJoinHit.contains(mouseX, mouseY)) {
+                playClick(); this.voiceJoinHit.action().run(); return true;
+            }
 
             if (Math.abs(mouseX - (px + lw)) <= 4 && mouseY >= py + 36 && mouseY <= py + ph - 2) {
                 this.draggingDivider = true;
@@ -1488,10 +1475,10 @@ public final class MessengerScreen extends Screen {
             // Voice & text input bar controls
             if (!this.showAudioSettings && !ClientMessengerStore.get().activePeerUuid().isEmpty()) {
                 if ("general".equals(ClientMessengerStore.get().activePeerUuid())
-                        && mouseY >= py + 10 && mouseY < py + 28) {
+                        && mouseY >= py + 39 && mouseY < py + 57) {
                     int toggleWidth = generalToggleWidth(rw);
-                    int voiceX = rx + rw - 34 - toggleWidth;
-                    int textX = voiceX - toggleWidth - 4;
+                    int textX = rx + 14;
+                    int voiceX = textX + toggleWidth + 4;
                     if (mouseX >= textX && mouseX < textX + toggleWidth) {
                         playClick();
                         this.generalTextGlobal = !this.generalTextGlobal;
@@ -1629,6 +1616,7 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) return true;
         if (button == 0 && this.draggingMicThreshold) { updateMicThresholdPreview(mouseX); return true; }
         if (button == 0 && this.draggingMicGain) { updateMicGainPreview(mouseX); return true; }
         if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
@@ -1692,7 +1680,8 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-        if (this.textColorPicker.isOpen() || this.emojiPickerOpen || this.draggingSeek != null || this.draggingVolume) return true;
+        if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty() || this.textColorPicker.isOpen()
+                || this.emojiPickerOpen || this.draggingSeek != null || this.draggingVolume) return true;
         if (verticalAmount != 0) {
             int px = panelX();
             int lw = leftW(panelW());
@@ -1716,6 +1705,15 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                this.ctxMenuOpen = false;
+                this.confirmDialogId = "";
+                this.confirmDialogAction = "";
+                this.confirmDialogName = "";
+            }
+            return true;
+        }
         if (this.textColorPicker.isOpen()) return this.textColorPicker.keyPressed(keyCode, scanCode, modifiers);
         if (keyCode == GLFW.GLFW_KEY_ESCAPE && this.emojiPickerOpen) {
             this.emojiPickerOpen = false;
@@ -1747,6 +1745,7 @@ public final class MessengerScreen extends Screen {
 
     @Override
     public boolean charTyped(char chr, int modifiers) {
+        if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) return true;
         if (this.textColorPicker.isOpen()) return this.textColorPicker.charTyped(chr, modifiers);
         return super.charTyped(chr, modifiers);
     }
@@ -1831,7 +1830,7 @@ public final class MessengerScreen extends Screen {
     }
 
     private static int generalToggleWidth(int rightWidth) {
-        return Math.min(88, Math.max(50, (rightWidth - 40) / 3));
+        return Math.min(88, Math.max(40, (rightWidth - 32) / 2));
     }
 
     private void renderGeneralToggle(DrawContext ctx, ThemePalette t, int x, int y, int width,
@@ -1839,10 +1838,12 @@ public final class MessengerScreen extends Screen {
         boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 18;
         fillBackground(ctx, x, y, width, 18, hovered ? t.dialogHover() : t.buttonIdle());
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, width, 18, hovered ? t.accent() : t.divider());
-        String kind = width < 82 ? (voice ? tr("Г", "V") : tr("Т", "T"))
-                : (voice ? tr("Голос", "Voice") : tr("Текст", "Text"));
+        String kind = width < 82 ? (voice ? tr("ГС", "VM") : tr("Т", "T"))
+                : (voice ? tr("ГС", "Msg") : tr("Текст", "Text"));
         String channel = global ? tr("глоб.", "global") : tr("лок.", "local");
-        ctx.drawCenteredTextWithShadow(this.textRenderer, kind + ": " + channel, x + width / 2, y + 5, t.text());
+        ctx.drawCenteredTextWithShadow(this.textRenderer, clipPlain(kind + ": " + channel, width - 8), x + width / 2, y + 5, t.text());
+        if (hovered) ctx.drawTooltip(this.textRenderer, Text.literal((voice ? tr("Голосовые сообщения", "Voice messages")
+                : tr("Текстовые сообщения", "Text messages")) + ": " + (global ? tr("глобальные", "global") : tr("локальные", "local"))), mouseX, mouseY);
     }
 
     private void sendCurrentMessage() {

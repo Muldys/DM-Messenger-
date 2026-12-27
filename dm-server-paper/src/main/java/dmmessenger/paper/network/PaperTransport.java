@@ -1,6 +1,7 @@
 package dmmessenger.paper.network;
 
 import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.CallMessages;
 import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.protocol.WireDecodeException;
@@ -44,6 +45,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     private final V5Frames.Quota quota = new V5Frames.Quota(8 * 1024 * 1024);
     private final V5Frames.Reader handshakes = new V5Frames.Reader(CLIENT_TO_SERVER, quota);
     private final BukkitTask expiry;
+    private java.util.function.BooleanSupplier callSupport = () -> false;
 
     public PaperTransport(JavaPlugin plugin, Consumer<Player> onReady,
                           BiConsumer<Player, V5Protocol.Message<?>> onMessage,
@@ -75,11 +77,21 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
         return player != null && hasClient(player);
     }
 
+    public boolean hasCapability(Player player, int capability) {
+        Session session = sessions.get(player);
+        return session != null && listens(player) && (session.capabilities & capability) != 0;
+    }
+
+    public void configureCallSupport(java.util.function.BooleanSupplier supported) {
+        callSupport = java.util.Objects.requireNonNull(supported);
+    }
+
     public <T> boolean send(Player player, V5Protocol.Type<T> type, T value) {
         Session session = sessions.get(player);
         if (session == null || type.handshake() || !listens(player)) return false;
         if (type == V5Protocol.VOICE_AVAILABILITY
                 && (session.capabilities & V5Protocol.CAP_VOICE_AVAILABILITY) == 0) return false;
+        if (type == V5Protocol.CALL_SNAPSHOT && (session.capabilities & V5Protocol.CAP_CALLS) == 0) return false;
         return sendFrame(player, session, type, value);
     }
 
@@ -95,6 +107,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
             case Messages.MessengerEvent value -> send(player, V5Protocol.MESSENGER_EVENT, value);
             case Messages.VoiceAvailability value -> send(player, V5Protocol.VOICE_AVAILABILITY, value);
             case Messages.VoiceData value -> send(player, V5Protocol.VOICE_DATA, value);
+            case CallMessages.CallSnapshot value -> send(player, V5Protocol.CALL_SNAPSHOT, value);
             default -> throw new IllegalArgumentException("Invalid server message " + message.getClass().getName());
         };
     }
@@ -126,10 +139,13 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
         if (session == null) {
             if (message.value() instanceof Messages.Hello hello && allowHandshake.test(player)) {
                 V5Protocol.negotiate(hello).ifPresent(welcome -> {
-                    var ready = new Session(welcome.capabilities(), new V5Frames.Reader(CLIENT_TO_SERVER, quota,
+                    int capabilities = welcome.capabilities();
+                    if (!callSupport.getAsBoolean()) capabilities &= ~V5Protocol.CAP_CALLS;
+                    var negotiated = new Messages.Welcome(welcome.protocol(), capabilities);
+                    var ready = new Session(capabilities, new V5Frames.Reader(CLIENT_TO_SERVER, quota,
                             bytes -> allowUploadBytes.test(player, bytes),
                             () -> security.get().transport().assemblyTimeoutSeconds() * 1_000_000_000L));
-                    if (sendFrame(player, ready, V5Protocol.WELCOME, welcome)) {
+                    if (sendFrame(player, ready, V5Protocol.WELCOME, negotiated)) {
                         sessions.put(player, ready);
                         onReady.accept(player);
                     }
@@ -137,6 +153,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
             }
             return;
         }
+        if (message.type() == V5Protocol.CALL_ACTION && (session.capabilities & V5Protocol.CAP_CALLS) == 0) return;
         onMessage.accept(player, message);
     }
 

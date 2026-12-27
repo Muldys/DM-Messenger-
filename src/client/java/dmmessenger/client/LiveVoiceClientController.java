@@ -19,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 
@@ -31,6 +32,8 @@ public final class LiveVoiceClientController {
     private static KeyBinding pushToTalk, settings, playerVolumes;
     private static boolean voiceKeyHeld;
     private static String heldBinding = "";
+    private static UUID conversationScope;
+    private static Set<UUID> conversationSpeakers = Set.of();
 
     private LiveVoiceClientController() { }
 
@@ -85,7 +88,8 @@ public final class LiveVoiceClientController {
             }
             boolean monitor = client.isWindowFocused() && client.currentScreen instanceof MessengerScreen screen
                     && screen.microphoneMonitorVisible();
-            current.audio.setCaptureMode(current.transport.ready() && !muted && !deafened && !current.transport.serverMuted()
+            current.audio.setCaptureMode(current.transport.ready() && !muted && !deafened && !serverMuted()
+                    && !ClientCallStore.transitionPending()
                     && voiceInput && (VoiceAudioEngine.get().liveVoiceToggleMode() || voiceKeyHeld), monitor);
             Map<UUID, Float> gains = new HashMap<>();
             if (!deafened && client.world != null && client.player != null) {
@@ -114,15 +118,31 @@ public final class LiveVoiceClientController {
     public static boolean connected() { return !external && session != null && session.transport.ready(); }
     public static boolean transmitting() { return session != null && session.audio.transmitting(); }
     public static boolean speaking() { return session != null && session.audio.speaking(); }
+    /** Immutable snapshot of audible remote speech, with a short audio-level hangover. */
+    public static Set<UUID> speakingPlayers() {
+        var current = session;
+        return current == null || deafened ? Set.of() : current.audio.speakingPlayers();
+    }
     public static double microphoneLevelDb() { return session != null ? session.audio.inputLevelDb() : Double.NaN; }
     public static String microphoneMonitorError() { return session != null ? session.audio.lastError() : ""; }
-    public static boolean serverMuted() { return session != null && session.transport.serverMuted(); }
+    public static boolean serverMuted() { return session != null && session.transport.serverMuted() || ClientCallStore.serverMuted(); }
+    public static void setConversationScope(UUID scope, Set<UUID> speakers) {
+        Set<UUID> stable = scope == null ? Set.of() : Set.copyOf(speakers);
+        if (java.util.Objects.equals(conversationScope, scope) && stable.equals(conversationSpeakers)) return;
+        conversationScope = scope; conversationSpeakers = stable;
+        var current = session;
+        if (current != null) {
+            current.audio.setConversationScope(scope, stable);
+            current.transport.setConversationScope(scope, stable);
+        }
+    }
     public static void toggleMode() {
         VoiceAudioEngine.get().setLiveVoiceToggleMode(!VoiceAudioEngine.get().liveVoiceToggleMode());
     }
     public static void toggleMuted() { muted = !muted; updateState(); }
     public static void toggleDeafened() { deafened = !deafened; updateState(); }
     private static void updateState() {
+        ClientCallStore.syncSelfState(muted, deafened);
         var current = session;
         if (current == null) return;
         current.transport.setState(muted, deafened);
@@ -159,6 +179,7 @@ public final class LiveVoiceClientController {
     private static void reset() {
         var previous = session;
         session = null;
+        conversationScope = null; conversationSpeakers = Set.of();
         if (previous != null) { previous.audio.close(); previous.transport.close(); previous.outbox.clear(); }
     }
 
@@ -177,6 +198,8 @@ public final class LiveVoiceClientController {
                     frame -> { if (!deafened) audio.receive(frame); }, audio::end,
                     message -> DMMessenger.LOGGER.info("DM live voice: {}", message));
             transport.setState(muted, deafened);
+            audio.setConversationScope(conversationScope, conversationSpeakers);
+            transport.setConversationScope(conversationScope, conversationSpeakers);
             volumes.snapshot().forEach(audio::setPlayerVolume);
         }
         private void sendAudio(byte[] opus) { transport.sendAudio(opus); }

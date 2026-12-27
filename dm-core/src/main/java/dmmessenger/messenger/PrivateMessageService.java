@@ -168,6 +168,7 @@ public final class PrivateMessageService {
         onServer(change, (added, error) -> {
             if (state.pending == change) state.pending = null;
             clearIgnoreState(pair, state);
+            if (error == null && added != null) platform.ignoreChanged(uuid, target.uuid());
             if (!sameSession(session) || !platform.allowed(uuid, IGNORE)) return;
             Notice notice = error != null || added == null ? Notice.IGNORE_FAILED
                     : added ? Notice.IGNORE_ADDED : Notice.IGNORE_REMOVED;

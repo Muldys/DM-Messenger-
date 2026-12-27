@@ -5,6 +5,7 @@ import dmmessenger.config.LiveVoiceOptions;
 import dmmessenger.voice.LiveVoiceSession;
 import dmmessenger.voice.LiveVoiceFrame;
 import dmmessenger.voice.LiveVoiceHub;
+import dmmessenger.voice.call.VoiceConversation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,7 @@ class PlasmoVoiceServerTest {
     private final List<Client> clients = new ArrayList<>();
     private final List<String> logs = new java.util.concurrent.CopyOnWriteArrayList<>();
     private PlasmoVoiceServer server;
-    private final LiveVoiceHub hub = new LiveVoiceHub(32);
+    private final LiveVoiceHub hub = new LiveVoiceHub(32, true);
     private InetSocketAddress endpoint;
 
     @BeforeEach void startServer() throws Exception {
@@ -313,6 +314,89 @@ class PlasmoVoiceServerTest {
         hub.send(externalOwner, new LiveVoiceFrame(external.session.playerId(), external.session.sessionId(),
                 9, 32, OPUS_TEST_BYTES));
         assertNoAudio(alice);
+    }
+
+    @Test void privateCallRequiresItsActivationAndNeverLeaksDelayedPrivateInputToProximity() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "nether", 1000, 0, 0);
+        Client outsider = addClient("Outsider", "world", 1, 0, 0);
+        for (Client client : List.of(alice, bob, outsider)) handshake(client);
+        byte[] opus = {(byte) 0xf8, (byte) 0xff, (byte) 0xfe}; // valid mono 48 kHz / 20 ms silence
+
+        sendAudio(alice, 1, 32, opus);
+        receiveAudio(outsider); assertNoAudio(bob);
+        UUID call = UUID.randomUUID();
+        hub.publishConversations(List.of(conversation(call, VoiceConversation.Kind.PRIVATE, 0, alice, bob)));
+        UUID epoch = hub.audioScope(call); assertNotNull(epoch);
+        assertEquals(epoch, hub.audioScopeForPlayer(alice.session.playerId(), alice.session.sessionId()));
+        sendAudio(alice, 2, 32, opus); // captured before acceptance: still tagged proximity
+        assertNoAudio(bob); assertNoAudio(outsider);
+
+        sendScopedAudio(alice, 3, epoch, opus);
+        SourceAudioPacket privateAudio = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        assertArrayEquals(opus, decrypt(bob, privateAudio.getData()));
+        PlayerSourceInfo source = (PlayerSourceInfo) awaitTcp(bob, SourceInfoPacket.class,
+                value -> value.getSourceInfo().getId().equals(privateAudio.getSourceId())).getSourceInfo();
+        assertEquals(epoch, source.getLineId()); assertNoAudio(outsider);
+        sendTcp(bob, new SourceInfoRequestPacket(privateAudio.getSourceId()));
+        assertEquals(epoch, ((PlayerSourceInfo) awaitTcp(bob, SourceInfoPacket.class).getSourceInfo()).getLineId());
+
+        sendScopedAudio(bob, 1, epoch, opus);
+        assertArrayEquals(opus, decrypt(alice, ((SourceAudioPacket) receiveAudio(alice).getPacketUntyped()).getData()));
+        sendTcp(alice, new PlayerAudioEndPacket(4, epoch, (short) 32));
+        assertEquals(privateAudio.getSourceId(), awaitTcp(bob, SourceAudioEndPacket.class).getSourceId());
+
+        hub.publishConversations(List.of());
+        publish(bob, at(bob.session, "world", 5, 0, 0));
+        sendScopedAudio(alice, 5, epoch, opus); // delayed private capture must NOT be reclassified public
+        assertNoAudio(bob); assertNoAudio(outsider);
+        sendTcp(alice, new PlayerAudioEndPacket(6, epoch, (short) 32));
+        barrier(alice); assertNoPendingTcp(bob, SourceAudioEndPacket.class); assertNoPendingTcp(outsider, SourceAudioEndPacket.class);
+        sendTcp(bob, new SourceInfoRequestPacket(privateAudio.getSourceId()));
+        barrier(bob); assertNoPendingTcp(bob, SourceInfoPacket.class);
+        sendAudio(alice, 7, 32, opus);
+        assertEquals(7, ((SourceAudioPacket) receiveAudio(bob).getPacketUntyped()).getSequenceNumber());
+        assertEquals(7, ((SourceAudioPacket) receiveAudio(outsider).getPacketUntyped()).getSequenceNumber());
+    }
+
+    @Test void groupMembershipChangeRotatesWireEpochAndRejectsOldActivationAndSourceMetadata() throws Exception {
+        Client alice = addClient("Alice", "world", 0, 0, 0);
+        Client bob = addClient("Bob", "world", 1000, 0, 0);
+        Client outsider = addClient("Outsider", "world", 1, 0, 0);
+        for (Client client : List.of(alice, bob, outsider)) handshake(client);
+        UUID room = UUID.randomUUID();
+        hub.publishConversations(List.of(conversation(room, VoiceConversation.Kind.GROUP, 17, alice, bob)));
+        UUID originalEpoch = hub.audioScope(room);
+        byte[] opus = {(byte) 0xf8, (byte) 0xff, (byte) 0xfe};
+        sendScopedAudio(alice, 1, originalEpoch, opus);
+        SourceAudioPacket original = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        awaitTcp(bob, SourceInfoPacket.class, value -> value.getSourceInfo().getId().equals(original.getSourceId()));
+        hub.publishConversations(List.of(conversation(room, VoiceConversation.Kind.GROUP, 17, alice)));
+        UUID aloneEpoch = hub.audioScope(room);
+        hub.publishConversations(List.of(conversation(room, VoiceConversation.Kind.GROUP, 17, alice, bob)));
+        UUID currentEpoch = hub.audioScope(room);
+        assertNotEquals(originalEpoch, aloneEpoch); assertNotEquals(originalEpoch, currentEpoch);
+        sendScopedAudio(alice, 2, originalEpoch, opus);
+        assertNoAudio(bob); assertNoAudio(outsider);
+        sendScopedAudio(alice, 3, currentEpoch, opus);
+        SourceAudioPacket fresh = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        assertNotEquals(original.getSourceId(), fresh.getSourceId());
+        assertEquals(currentEpoch, ((PlayerSourceInfo) awaitTcp(bob, SourceInfoPacket.class,
+                value -> value.getSourceInfo().getId().equals(fresh.getSourceId())).getSourceInfo()).getLineId());
+        sendTcp(bob, new SourceInfoRequestPacket(original.getSourceId()));
+        barrier(bob); assertNoPendingTcp(bob, SourceInfoPacket.class);
+        assertNoAudio(outsider);
+    }
+
+    private static VoiceConversation conversation(UUID id, VoiceConversation.Kind kind, long group, Client... clients) {
+        Map<UUID, VoiceConversation.Participant> members = new LinkedHashMap<>();
+        for (Client client : clients) members.put(client.session.playerId(), new VoiceConversation.Participant(
+                client.session.playerId(), client.session.sessionId(), true, true));
+        return new VoiceConversation(id, kind, group, members);
+    }
+
+    private void sendScopedAudio(Client client, long sequence, UUID activation, byte[] opus) throws Exception {
+        send(client, new PlayerAudioPacket(sequence, encrypt(client, opus), activation, (short) 32, false), client.secret);
     }
 
     private Client addClient(String name, String world, double x, double y, double z) throws Exception {

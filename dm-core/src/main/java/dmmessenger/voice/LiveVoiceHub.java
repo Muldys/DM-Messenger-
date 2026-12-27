@@ -1,5 +1,6 @@
 package dmmessenger.voice;
 
+import dmmessenger.voice.call.VoiceConversation;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -64,8 +65,20 @@ public final class LiveVoiceHub {
     private final Map<UUID, Endpoint> endpoints = new HashMap<>();
     private Map<UUID, LiveVoiceSession> gamePlayers;
 
-    public LiveVoiceHub(double maxDistance) { router = new LiveVoiceRouter(maxDistance); }
+    public LiveVoiceHub(double maxDistance) { this(maxDistance, false); }
+    public LiveVoiceHub(double maxDistance, boolean callsAcrossWorlds) {
+        router = new LiveVoiceRouter(maxDistance, callsAcrossWorlds);
+    }
     public double maxDistance() { return router.maxDistance(); }
+
+    /** Called with an accepted, authoritative call snapshot; unused until calls are negotiated. */
+    public synchronized void publishConversations(Collection<VoiceConversation> conversations) {
+        router.publishConversations(conversations);
+    }
+    public synchronized UUID audioScope(UUID conversationId) { return router.audioScope(conversationId); }
+    public synchronized UUID audioScopeForPlayer(UUID playerId, UUID sessionId) {
+        return router.audioScopeForPlayer(playerId, sessionId);
+    }
 
     /** Publish the full platform snapshot before either transport worker processes more input/output. */
     public synchronized void publishPlayers(Collection<LiveVoiceSession> players) {

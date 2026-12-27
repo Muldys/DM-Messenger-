@@ -64,8 +64,11 @@ public final class PlasmoPackets {
     }
 
     public static SourceInfoPacket playerSource(UUID sourceId, VoicePlayerInfo info) {
+        return playerSource(sourceId, info, proximityLineId());
+    }
+    public static SourceInfoPacket playerSource(UUID sourceId, VoicePlayerInfo info, UUID lineId) {
         return new SourceInfoPacket(new PlayerSourceInfo("dm_messenger",
-                Objects.requireNonNull(sourceId, "sourceId"), proximityLineId(), null,
+                Objects.requireNonNull(sourceId, "sourceId"), Objects.requireNonNull(lineId, "lineId"), null,
                 (byte) 0, new CodecInfo("opus", Map.of()), false, true, 0, Objects.requireNonNull(info, "info")));
     }
 }

@@ -2,6 +2,8 @@ package dmmessenger.client.network;
 
 import dmmessenger.DMMessenger;
 import dmmessenger.client.platform.ClientPlatform;
+import dmmessenger.client.ClientCallStore;
+import dmmessenger.protocol.CallMessages;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
@@ -104,6 +106,20 @@ public final class ClientTransport {
         return current != null && current.ready && current.supportsVoiceAvailability();
     }
 
+    public static boolean supportsCalls() {
+        Session current = session;
+        return current != null && current.ready && current.transport == Transport.PAPER
+                && current.handler == MinecraftClient.getInstance().getNetworkHandler()
+                && (current.capabilities & V5Protocol.CAP_CALLS) != 0
+                && !platform.externalVoiceClientInstalled();
+    }
+
+    public static boolean sendCall(CallMessages.CallAction action) {
+        if (!supportsCalls() || !platform.canSend(PaperFramePayload.ID)) return false;
+        session.send(V5Protocol.CALL_ACTION, action);
+        return true;
+    }
+
     public static void send(CustomPayload payload) {
         if (!canSend(payload.getId())) return;
         Session current = session;
@@ -134,7 +150,9 @@ public final class ClientTransport {
         }
         if (paper) {
             current.transport = Transport.PAPER;
-            current.send(V5Protocol.HELLO, new Messages.Hello(V5Protocol.VERSION, V5Protocol.CAPABILITIES));
+            int capabilities = V5Protocol.CAPABILITIES;
+            if (platform.externalVoiceClientInstalled()) capabilities &= ~V5Protocol.CAP_CALLS;
+            current.send(V5Protocol.HELLO, new Messages.Hello(V5Protocol.VERSION, capabilities));
         } else if (fabric) {
             current.transport = Transport.FABRIC;
             platform.send(current.handler, new HelloPayload(HelloPayload.PROTOCOL, HelloPayload.SUPPORTED_CAPABILITIES));
@@ -184,6 +202,11 @@ public final class ClientTransport {
             case Messages.MessengerEvent value -> MessengerEventPayload.fromProtocol(value);
             case Messages.VoiceAvailability value -> current.supportsVoiceAvailability() ? new VoiceAvailabilityPayload(value) : null;
             case Messages.VoiceData value -> VoiceDataPayload.fromProtocol(value);
+            case CallMessages.CallSnapshot value -> {
+                if ((current.capabilities & V5Protocol.CAP_CALLS) != 0 && !platform.externalVoiceClientInstalled())
+                    ClientCallStore.handle(value);
+                yield null;
+            }
             default -> null;
         };
     }

@@ -35,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -42,11 +43,23 @@ import java.util.function.Consumer;
 
 /** Platform-independent DM client for the supported Plasmo live transport, not audio capture or playback. */
 public final class PlasmoVoiceClient implements AutoCloseable {
-    public record AudioFrame(UUID sourcePlayerId, UUID sourceSessionId, long sequence, short distance, byte[] opus) {
+    public record AudioFrame(UUID sourcePlayerId, UUID sourceSessionId, long sequence, short distance, byte[] opus,
+                             UUID conversationScopeId) {
+        public AudioFrame(UUID sourcePlayerId, UUID sourceSessionId, long sequence, short distance, byte[] opus) {
+            this(sourcePlayerId, sourceSessionId, sequence, distance, opus, null);
+        }
         public AudioFrame { opus = opus.clone(); }
         @Override public byte[] opus() { return opus.clone(); }
     }
-    public record StreamEnd(UUID sourcePlayerId, UUID sourceSessionId, long sequence) { }
+    public record StreamEnd(UUID sourcePlayerId, UUID sourceSessionId, long sequence, UUID conversationScopeId) {
+        public StreamEnd(UUID sourcePlayerId, UUID sourceSessionId, long sequence) { this(sourcePlayerId, sourceSessionId, sequence, null); }
+    }
+    private record VoiceScope(UUID id, Set<UUID> speakers) {
+        VoiceScope { speakers = Set.copyOf(speakers); }
+        boolean allows(UUID sourceScope, UUID player) {
+            return Objects.equals(id, sourceScope) && (id == null || speakers.contains(player));
+        }
+    }
 
     private static final int MAX_SOURCES = 256;
     private static final long SECOND = 1_000_000_000L;
@@ -65,6 +78,8 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     private volatile boolean closed, ready, microphoneDisabled, deafened;
     private volatile UUID localPlayer;
     private volatile boolean serverMuted;
+    private volatile VoiceScope voiceScope = new VoiceScope(null, Set.of());
+    private UUID lastActivation = PlasmoPackets.proximityActivationId();
     private KeyPair keyPair;
     private SecretKey audioKey;
     private UUID secret;
@@ -99,17 +114,30 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     public void setLocalPlayer(UUID id) { localPlayer = id; }
     public boolean serverMuted() { return serverMuted; }
     public long droppedPackets() { return dropped.get(); }
+    public void setConversationScope(UUID scopeId, Set<UUID> speakers) {
+        var next = new VoiceScope(scopeId, scopeId == null ? Set.of() : speakers);
+        if (next.equals(voiceScope)) return;
+        voiceScope = next;
+        submit(() -> {
+            finishTransmission();
+            sources.values().removeIf(source -> !voiceScope.allows(source.scope, source.player));
+            requests.clear();
+        });
+    }
 
     /** Accepts a single mono 48 kHz/20 ms Opus frame. Returns whether it was queued, not delivered. */
     public boolean sendAudio(byte[] opus) {
         if (!ready() || microphoneDisabled || deafened || opus == null || opus.length < 1 || opus.length > 4096)
             return false;
         byte[] copy = opus.clone();
+        VoiceScope capturedScope = voiceScope;
         return submit(() -> {
-            if (!ready || microphoneDisabled || deafened) return;
+            if (!ready || microphoneDisabled || deafened || !capturedScope.equals(voiceScope)) return;
             try {
+                UUID activation = capturedScope.id() == null ? PlasmoPackets.proximityActivationId() : capturedScope.id();
                 sendUdp(new PlayerAudioPacket(++sequence, encrypt(copy),
-                        PlasmoPackets.proximityActivationId(), distance, false));
+                        activation, distance, false));
+                lastActivation = activation;
                 transmitting = true;
             } catch (IOException | GeneralSecurityException error) { dropped.incrementAndGet(); }
         });
@@ -213,18 +241,20 @@ public final class PlasmoVoiceClient implements AutoCloseable {
                 updateLocalState(update.getPlayerInfo());
             } else if (packet instanceof SourceInfoPacket info) {
                 if (!(info.getSourceInfo() instanceof PlayerSourceInfo player)
-                        || player.isStereo() || !PlasmoPackets.proximityLineId().equals(player.getLineId())
+                        || player.isStereo()
                         || player.getDecoderInfo() == null || !"opus".equals(player.getDecoderInfo().getName())) return;
                 UUID sourceId = player.getId();
                 UUID playerId = player.getPlayerInfo().getPlayerId();
+                UUID scope = PlasmoPackets.proximityLineId().equals(player.getLineId()) ? null : player.getLineId();
+                if (!voiceScope.allows(scope, playerId)) return;
                 Source existing = sources.get(sourceId);
-                if (existing == null || !existing.player.equals(playerId)) {
+                if (existing == null || !existing.player.equals(playerId) || !Objects.equals(existing.scope, scope)) {
                     if (sources.size() >= MAX_SOURCES) {
                         Iterator<Source> oldest = sources.values().iterator();
                         Source removed = oldest.next(); oldest.remove();
                         notifyEnd(removed, removed.sequence);
                     }
-                    sources.put(sourceId, new Source(playerId, sourceId));
+                    sources.put(sourceId, new Source(playerId, sourceId, scope));
                 }
                 requests.remove(sourceId);
             } else if (packet instanceof SourceAudioEndPacket audioEnd) {
@@ -303,10 +333,12 @@ public final class PlasmoVoiceClient implements AutoCloseable {
             return;
         }
         if (frame.getSequenceNumber() <= source.sequence) return;
+        if (!voiceScope.allows(source.scope, source.player)) return;
         byte[] opus = decrypt(frame.getData());
         if (opus.length < 1 || opus.length > 4096) return;
         source.sequence = frame.getSequenceNumber();
-        if (!closed && !deafened) audio.accept(new AudioFrame(source.player, source.id, source.sequence, frame.getDistance(), opus));
+        if (!closed && !deafened && voiceScope.allows(source.scope, source.player))
+            audio.accept(new AudioFrame(source.player, source.id, source.sequence, frame.getDistance(), opus, source.scope));
     }
 
     private void tick() {
@@ -359,12 +391,12 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     private void finishTransmission() {
         if (!transmitting) return;
         transmitting = false;
-        if (ready && !closed) sendTcp(new PlayerAudioEndPacket(++sequence, PlasmoPackets.proximityActivationId(), distance));
+        if (ready && !closed) sendTcp(new PlayerAudioEndPacket(++sequence, lastActivation, distance));
     }
 
     private void notifyEnd(Source source, long lastSequence) {
         if (!closed) {
-            try { end.accept(new StreamEnd(source.player, source.id, lastSequence)); }
+            try { end.accept(new StreamEnd(source.player, source.id, lastSequence, source.scope)); }
             catch (RuntimeException error) { dropped.incrementAndGet(); }
         }
     }
@@ -377,6 +409,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
         for (Source source : sources.values()) notifyEnd(source, source.sequence);
         sources.clear(); requests.clear();
         audioKey = null; secret = null; sequence = 0; mtu = PlasmoPackets.MTU_SIZE;
+        lastActivation = PlasmoPackets.proximityActivationId();
     }
 
     @Override public void close() {
@@ -388,7 +421,9 @@ public final class PlasmoVoiceClient implements AutoCloseable {
 
     private static final class Source {
         final UUID player, id;
+        final UUID scope;
         long sequence = -1;
-        Source(UUID player, UUID id) { this.player = player; this.id = id; }
+        Source(UUID player, UUID id) { this(player, id, null); }
+        Source(UUID player, UUID id, UUID scope) { this.player = player; this.id = id; this.scope = scope; }
     }
 }

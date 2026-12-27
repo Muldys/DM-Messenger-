@@ -26,6 +26,7 @@ class GroupAndReportActionsTest {
         new GroupActions(f).handle(f.player, new Messages.GroupAction("ADMIN_JOIN", 7, "", ""));
         assertTrue(f.calls.isEmpty());
         assertEquals(List.of("denied"), f.notices);
+        assertTrue(f.changedGroups.isEmpty());
     }
 
     @Test void groupCompletionStillSynchronizesAffectedMembersAfterActorDisconnects() {
@@ -38,7 +39,23 @@ class GroupAndReportActionsTest {
         f.mutation.complete(GroupRepository.ActionResult.success("left", null, List.of(f.uuid, remaining)));
         f.drain();
         assertEquals(List.of(f.uuid, remaining), f.synced);
+        assertEquals(List.of(7L), f.changedGroups);
         assertTrue(f.notices.isEmpty());
+    }
+
+    @Test void rejectedOrFailedGroupMutationCannotInvalidateSomeoneElsesVoiceRoom() {
+        for (boolean failure : List.of(false, true)) {
+            Fixture f = new Fixture();
+            f.permissions.add("dmmessenger.groups.use");
+            new GroupActions(f).handle(f.player, new Messages.GroupAction("LEAVE", 7, "", ""));
+            assertTrue(f.changedGroups.isEmpty(), "No untrusted pre-mutation invalidation");
+            f.online = false;
+            if (failure) f.mutation.completeExceptionally(new IllegalStateException("database unavailable"));
+            else f.mutation.complete(GroupRepository.ActionResult.fail("not a member"));
+            f.drain();
+            assertTrue(f.changedGroups.isEmpty());
+            assertTrue(f.synced.isEmpty());
+        }
     }
 
     @Test void detailsAreNeverSentToNonMembers() {
@@ -165,6 +182,7 @@ class GroupAndReportActionsTest {
         final List<String> calls = new ArrayList<>(), notices = new ArrayList<>();
         final List<Object> sent = new ArrayList<>();
         final List<UUID> synced = new ArrayList<>();
+        final List<Long> changedGroups = new ArrayList<>();
         final List<Runnable> callbacks = new ArrayList<>();
         final CompletableFuture<GroupRepository.ActionResult> mutation = new CompletableFuture<>();
         final CompletableFuture<GroupRepository.GroupDetails> group = new CompletableFuture<>();
@@ -203,7 +221,11 @@ class GroupAndReportActionsTest {
         @Override public void execute(Runnable task) { callbacks.add(task); }
         @Override public boolean current(Player candidate) { return online && candidate == player; }
         @Override public void notice(Player player, String text) { notices.add(text); }
-        @Override public void syncTabs(UUID player) { synced.add(player); }
+        @Override public void groupChanged(long group, GroupRepository.GroupDetails details) { changedGroups.add(group); }
+        @Override public void syncTabs(UUID player) {
+            assertFalse(changedGroups.isEmpty(), "Voice authority must be revoked before asynchronous tab/group reload");
+            synced.add(player);
+        }
         @Override public void send(UUID player, Object message) { sent.add(message); }
         @Override public boolean hasClient(UUID player) { return true; }
         @Override public void groupChat(Player player, long groupId, String message) { throw new UnsupportedOperationException(); }

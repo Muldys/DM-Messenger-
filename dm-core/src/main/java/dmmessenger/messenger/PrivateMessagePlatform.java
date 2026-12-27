@@ -25,6 +25,8 @@ public interface PrivateMessagePlatform {
     boolean allowed(UUID uuid, String permission);
     ActiveMute activeMute(UUID uuid);
     void execute(Runnable action);
+    /** A persisted ignore change; delivered even if the initiating player has since reconnected. */
+    default void ignoreChanged(UUID player, UUID target) { }
     void notice(UUID recipient, Notice notice, String targetName, Throwable error);
     void muted(UUID recipient, ActiveMute mute);
     /** The receiver is null when the message should be handled as an offline delivery. */

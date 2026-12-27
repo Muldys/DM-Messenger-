@@ -7,6 +7,26 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LiveVoiceAudioEngineTest {
+    @Test void remoteSpeechIndicatorIgnoresSilenceAndNoiseWithoutModifyingPcm() {
+        short[] silence = new short[960];
+        assertFalse(LiveVoiceAudioEngine.audibleSpeech(silence, 1F));
+        short[] noise = new short[960];
+        for (int i = 0; i < noise.length; i++) noise[i] = (short) (i % 2 == 0 ? 16 : -16);
+        assertFalse(LiveVoiceAudioEngine.audibleSpeech(noise, 1F));
+        short[] dcOffset = new short[960];
+        java.util.Arrays.fill(dcOffset, (short) 2_000);
+        assertFalse(LiveVoiceAudioEngine.audibleSpeech(dcOffset, 1F), "DC offset is not speech");
+        short[] speech = new short[960];
+        for (int i = 0; i < speech.length; i++) {
+            speech[i] = (short) Math.round(2_000 * Math.sin(2 * Math.PI * 440 * i / 48_000));
+        }
+        short[] original = speech.clone();
+        assertTrue(LiveVoiceAudioEngine.audibleSpeech(speech, .5F));
+        assertFalse(LiveVoiceAudioEngine.audibleSpeech(speech, .01F));
+        assertFalse(LiveVoiceAudioEngine.audibleSpeech(speech, 0F));
+        assertArrayEquals(original, speech, "HUD detection must not gate or modify playback PCM");
+    }
+
     @Test void playbackClockDoesNotAccumulateThreadWakeupDelay() {
         long deadline = 0;
         for (int tick = 0; tick < 100; tick++) {

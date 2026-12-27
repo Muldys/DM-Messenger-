@@ -22,6 +22,7 @@ import dmmessenger.moderation.MuteDurationParser;
 import dmmessenger.paper.network.PaperTransport;
 import dmmessenger.permissions.PermissionPolicy;
 import dmmessenger.protocol.Messages;
+import dmmessenger.protocol.CallMessages;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.security.InputRules;
 import dmmessenger.security.RequestGuard;
@@ -113,6 +114,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                     (player, bytes) -> bytes <= config().security().limits().maxVoiceBytes()
                             && guard.allow(player.getUniqueId(), RequestGuard.Action.UPLOAD_BYTES, bytes),
                     new PacketIngressGuard(guard, () -> config().security()), () -> config().security());
+            transport.configureCallSupport(() -> liveVoice != null && liveVoice.callsAvailable());
         } catch (Throwable error) {
             files.shutdownNow();
             try { database.close(); } catch (Throwable close) { error.addSuppressed(close); }
@@ -204,9 +206,28 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         return current(player) && transport.hasClient(player);
     }
 
+    boolean callCapability(UUID id) {
+        Player player = Bukkit.getPlayer(id);
+        return current(player) && transport.hasCapability(player, V5Protocol.CAP_CALLS);
+    }
+
+    <T> CompletableFuture<T> fileTask(Supplier<T> operation) {
+        try { return CompletableFuture.supplyAsync(operation, files); }
+        catch (java.util.concurrent.RejectedExecutionException busy) { return CompletableFuture.failedFuture(busy); }
+    }
+
+    @Override public void groupChanged(long groupId, GroupRepository.GroupDetails details) {
+        if (liveVoice != null) liveVoice.groupChanged(groupId, details);
+    }
+
+    void toggleIgnore(Player player, String target) {
+        privateMessages.toggleIgnore(player.getUniqueId(), target);
+    }
+
     private void ready(Player player) {
         if (!current(player)) return;
         syncTabs(player.getUniqueId());
+        if (liveVoice != null) liveVoice.callReady(player);
         plugin.getLogger().info("DM Paper client ready: " + player.getName());
     }
 
@@ -218,6 +239,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             case Messages.TabChatSend action -> chat.handleTabChat(player.getUniqueId(), action.tabId(), action.message());
             case Messages.VoiceSend action -> voice.upload(player, action);
             case Messages.VoiceRequest action -> voice.download(player, action.voiceId());
+            case CallMessages.CallAction action -> {
+                if (liveVoice != null && callCapability(player.getUniqueId())) liveVoice.callAction(player, action);
+            }
             default -> { }
         }
     }
@@ -453,6 +477,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         public boolean allowed(UUID id, String node) { Player player = Bukkit.getPlayer(id); return current(player) && PaperRuntime.this.allowed(player, node); }
         public ModerationRepository.ActiveMute activeMute(UUID id) { return PaperRuntime.this.activeMute(id); }
         public void execute(Runnable action) { PaperRuntime.this.execute(action); }
+        public void ignoreChanged(UUID id, UUID target) {
+            if (liveVoice != null) liveVoice.ignoreChanged(id, target);
+        }
         public void notice(UUID id, Notice notice, String target, Throwable error) {
             String text = switch (notice) {
                 case NO_PERMISSION -> config().message("command.no_permission");

@@ -42,6 +42,7 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
     private static final int MAX_RETIRED = 128;
     private static final long FRAME_NS = TimeUnit.MILLISECONDS.toNanos(20);
     private static final long IDLE_NS = TimeUnit.SECONDS.toNanos(5);
+    private static final long SPEECH_HANGOVER_NS = TimeUnit.MILLISECONDS.toNanos(220);
 
     private final Consumer<byte[]> sendAudio;
     private final Runnable endAudio;
@@ -62,15 +63,24 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
     private volatile double inputLevelDb = Double.NaN;
     private volatile long inputLevelUpdated;
     private volatile long generation;
+    private record VoiceScope(UUID id, Set<UUID> speakers) {
+        VoiceScope { speakers = Set.copyOf(speakers); }
+        boolean allows(UUID scope, UUID player) {
+            return Objects.equals(id, scope) && (id == null || speakers.contains(player));
+        }
+    }
+    private volatile VoiceScope voiceScope = new VoiceScope(null, Set.of());
     private volatile String lastError = "";
 
     public LiveVoiceAudioEngine(Consumer<byte[]> sendAudio, Runnable endAudio) {
+        this(sendAudio, endAudio, true);
+    }
+    LiveVoiceAudioEngine(Consumer<byte[]> sendAudio, Runnable endAudio, boolean startWorkers) {
         this.sendAudio = Objects.requireNonNull(sendAudio, "sendAudio");
         this.endAudio = Objects.requireNonNull(endAudio, "endAudio");
         captureWorker = worker(this::captureLoop, "dm-live-capture");
         playbackWorker = worker(this::playbackLoop, "dm-live-playback");
-        captureWorker.start();
-        playbackWorker.start();
+        if (startWorkers) { captureWorker.start(); playbackWorker.start(); }
     }
 
     private static Thread worker(Runnable action, String name) {
@@ -111,6 +121,16 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
 
     public String lastError() { return lastError; }
     public Set<UUID> speakingPlayers() { return speakingPlayers; }
+    public void setConversationScope(UUID id, Set<UUID> speakers) {
+        var next = new VoiceScope(id, id == null ? Set.of() : speakers);
+        if (next.equals(voiceScope)) return;
+        synchronized (state) {
+            voiceScope = next;
+            generation++;
+            this.speakers.clear(); retiredSources.clear(); speakingPlayers = Set.of();
+        }
+        LockSupport.unpark(captureWorker); LockSupport.unpark(playbackWorker);
+    }
 
     /** Distances in blocks from a game-thread world snapshot; unknown players are silent. */
     public void setSpatialDistances(Map<UUID, Float> distances) {
@@ -133,12 +153,13 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
         }
     }
 
-    public void receive(AudioFrame frame) {
-        if (closed || frame == null || frame.sourcePlayerId() == null || frame.sourceSessionId() == null) return;
+    public boolean receive(AudioFrame frame) {
+        if (closed || frame == null || frame.sourcePlayerId() == null || frame.sourceSessionId() == null) return false;
         byte[] opus = frame.opus();
-        if (opus == null || opus.length == 0 || opus.length > 1_275 || frame.sequence() < 0) return;
+        if (opus == null || opus.length == 0 || opus.length > 1_275 || frame.sequence() < 0) return false;
         synchronized (state) {
-            if (closed || retiredSources.containsKey(frame.sourceSessionId())) return;
+            if (closed || retiredSources.containsKey(frame.sourceSessionId())
+                    || !voiceScope.allows(frame.conversationScopeId(), frame.sourcePlayerId())) return false;
             Speaker speaker = speakers.get(frame.sourceSessionId());
             if (speaker == null) {
                 Iterator<Speaker> iterator = speakers.values().iterator();
@@ -149,19 +170,21 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
                         iterator.remove();
                     }
                 }
-                if (speakers.size() >= MAX_SPEAKERS) return;
-                speaker = new Speaker(frame.sourcePlayerId(), frame.sourceSessionId());
+                if (speakers.size() >= MAX_SPEAKERS) return false;
+                speaker = new Speaker(frame.sourcePlayerId(), frame.sourceSessionId(), frame.conversationScopeId());
                 speakers.put(frame.sourceSessionId(), speaker);
-            } else if (!speaker.playerId.equals(frame.sourcePlayerId())) return;
+            } else if (!speaker.playerId.equals(frame.sourcePlayerId())) return false;
             long now = System.nanoTime();
             if (speaker.buffer.offer(frame.sequence(), opus, now, frame.distance())) speaker.lastReceived = now;
         }
         LockSupport.unpark(playbackWorker);
+        return true;
     }
 
     public void end(StreamEnd end) {
         if (end == null) return;
         synchronized (state) {
+            if (!voiceScope.allows(end.conversationScopeId(), end.sourcePlayerId())) return;
             Speaker speaker = speakers.get(end.sourceSessionId());
             if (speaker != null && speaker.playerId.equals(end.sourcePlayerId())) speaker.buffer.end(end.sequence());
         }
@@ -331,6 +354,7 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
             List<DecodeWork> work = takeFrames(now);
             float[] mixed = new float[SAMPLES];
             Set<UUID> active = new HashSet<>();
+            Set<UUID> talking = new HashSet<>();
             Map<UUID, Float> distances = spatialDistances;
             for (DecodeWork item : work) {
                 Speaker speaker = item.speaker;
@@ -344,18 +368,33 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
                     synchronized (state) {
                         if (speakers.get(speaker.sourceId) != speaker) continue;
                     }
-                    float gain = spatialGain(distances.get(speaker.playerId), item.frame.distance) * item.volume / 100F;
+                    if (!voiceScope.allows(speaker.scopeId, speaker.playerId)) continue;
+                    float gain = playbackGain(speaker.scopeId, distances.get(speaker.playerId), item.frame.distance)
+                            * item.volume / 100F;
+                    speaker.lastRadius = item.frame.distance;
                     if (gain <= 0) continue;
                     active.add(speaker.playerId);
+                    // This gate only drives the HUD. Silent Opus frames still reach the mixer.
+                    if (audibleSpeech(pcm, gain)) speaker.lastSpeech = now;
                     for (int i = 0; i < SAMPLES; i++) mixed[i] += pcm[i] * gain;
                 } catch (Exception ignored) {
                     // A malformed frame affects this source only, never the mixer worker.
                     speaker.decoder = null;
                 }
             }
-            if (generation != session || closed) continue;
-            speakingPlayers = Set.copyOf(active);
             int globalVolume = VoiceAudioEngine.get().outputVolume();
+            synchronized (state) {
+                if (generation != session || closed) continue;
+                if (globalVolume > 0) for (Speaker speaker : speakers.values()) {
+                    if (speaker.lastSpeech != 0 && now - speaker.lastSpeech < SPEECH_HANGOVER_NS
+                            && voiceScope.allows(speaker.scopeId, speaker.playerId)
+                            && volumes.getOrDefault(speaker.playerId, 100) > 0
+                            && playbackGain(speaker.scopeId, distances.get(speaker.playerId), speaker.lastRadius) > 0) {
+                        talking.add(speaker.playerId);
+                    }
+                }
+                speakingPlayers = Set.copyOf(talking);
+            }
             if (active.isEmpty() || globalVolume == 0) {
                 if (output != null && now - lastAudio > TimeUnit.MILLISECONDS.toNanos(500)) {
                     closeLine(output);
@@ -379,6 +418,7 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
                 }
                 byte[] pcm = resampler.process(mixPcm(mixed, globalVolume));
                 // This worker is the only writer; capacity was reserved before decoding.
+                if (generation != session || closed) { closeLine(output); output = null; continue; }
                 output.write(pcm, 0, pcm.length);
                 if (!active.isEmpty() && globalVolume != 0) lastAudio = now;
             } catch (Exception error) {
@@ -427,6 +467,14 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
         return distance == null || !Float.isFinite(distance) || distance < 0 || radius <= 0
                 ? 0F : Math.max(0F, 1F - distance / radius);
     }
+    static float playbackGain(UUID authorizedScope, Float distance, short radius) {
+        return authorizedScope == null ? spatialGain(distance, radius) : 1F;
+    }
+
+    static boolean audibleSpeech(short[] pcm, float gain) {
+        // About -48 dBFS after distance/player attenuation; reject codec silence and noise floor.
+        return gain > 0 && LiveMicrophoneProcessor.levelDb(pcm) + 20 * Math.log10(gain) >= -48;
+    }
 
     private static void closeLine(DataLine line) {
         if (line == null) return;
@@ -438,11 +486,14 @@ public final class LiveVoiceAudioEngine implements AutoCloseable {
     private static final class Speaker {
         final UUID playerId;
         final UUID sourceId;
+        final UUID scopeId;
         final FrameBuffer buffer = new FrameBuffer();
         long lastReceived;
+        long lastSpeech;
+        short lastRadius;
         // Decoder is created/accessed exclusively by the one playback worker.
         OpusDecoder decoder;
-        Speaker(UUID playerId, UUID sourceId) { this.playerId = playerId; this.sourceId = sourceId; }
+        Speaker(UUID playerId, UUID sourceId, UUID scopeId) { this.playerId = playerId; this.sourceId = sourceId; this.scopeId = scopeId; }
     }
 
     record EncodedFrame(long sequence, byte[] opus, long receivedAt, short distance) { }

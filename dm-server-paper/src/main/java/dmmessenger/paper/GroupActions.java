@@ -32,6 +32,7 @@ public final class GroupActions {
         void send(UUID player, Object message);
         boolean hasClient(UUID player);
         void groupChat(Player player, long groupId, String message);
+        default void groupChanged(long groupId, GroupRepository.GroupDetails details) { }
     }
 
     private final Context context;
@@ -91,6 +92,8 @@ public final class GroupActions {
     private void finish(Player actor, Messages.GroupAction request, GroupRepository.ActionResult result,
             Throwable error, boolean command) {
         if (error == null && result != null && result.ok()) {
+            long groupId = result.details() != null ? result.details().id() : request.groupId();
+            if (groupId > 0) context.groupChanged(groupId, result.details());
             for (UUID id : result.affectedPlayers()) {
                 context.syncTabs(id);
                 if (GroupActionService.sendsDetails(request.action()) && result.details() != null && member(result.details(), id))

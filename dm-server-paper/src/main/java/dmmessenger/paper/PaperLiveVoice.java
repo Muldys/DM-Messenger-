@@ -41,6 +41,7 @@ final class PaperLiveVoice implements Listener, PluginMessageListener, AutoClose
     private final AtomicLong dropped = new AtomicLong();
     private PlasmoVoiceServer server;
     private SimpleVoiceServer simple;
+    private PaperCalls calls;
     private BukkitTask tickTask;
     private String state = "disabled";
     private int tick;
@@ -58,13 +59,14 @@ final class PaperLiveVoice implements Listener, PluginMessageListener, AutoClose
                 throw new IllegalStateException("A separate Simple Voice Chat server is already installed");
             // Stable and independent of the database selected by the administrator.
             UUID serverId = UUID.nameUUIDFromBytes(("dm-live-voice:" + runtime.directory).getBytes(StandardCharsets.UTF_8));
-            var hub = new LiveVoiceHub(options.maxDistance());
+            var hub = new LiveVoiceHub(options.maxDistance(), true);
             server = new PlasmoVoiceServer(options, serverId,
                     packet -> enqueue(new Outbound(packet.playerId(), packet.sessionId(), PlasmoPackets.CHANNEL, packet.payload())),
                     runtime.plugin.getLogger()::info, hub);
             if (simpleOptions.enabled()) simple = new SimpleVoiceServer(simpleOptions.transport(), hub,
                     packet -> enqueue(new Outbound(packet.playerId(), packet.sessionId(), packet.channel(), packet.payload())),
                     runtime.plugin.getLogger()::info);
+            calls = new PaperCalls(runtime, hub, (player, session) -> server != null && server.connectedSession(player, session));
             var messenger = runtime.plugin.getServer().getMessenger();
             messenger.registerIncomingPluginChannel(runtime.plugin, PlasmoPackets.CHANNEL, this);
             messenger.registerIncomingPluginChannel(runtime.plugin, PlasmoPackets.FLAG_CHANNEL, this);
@@ -94,6 +96,12 @@ final class PaperLiveVoice implements Listener, PluginMessageListener, AutoClose
 
     private void enqueue(Outbound packet) { if (!outbox.offer(packet)) dropped.incrementAndGet(); }
 
+    boolean callsAvailable() { return calls != null && server != null; }
+    void callAction(Player player, dmmessenger.protocol.CallMessages.CallAction action) { if (calls != null) calls.handle(player, action); }
+    void callReady(Player player) { if (calls != null) calls.ready(player); }
+    void groupChanged(long group, dmmessenger.groups.GroupRepository.GroupDetails details) { if (calls != null) calls.groupChanged(group, details); }
+    void ignoreChanged(UUID player, UUID target) { if (calls != null) calls.ignoreChanged(player, target); }
+
     private void tick() {
         if (server == null) return;
         tick++;
@@ -116,6 +124,7 @@ final class PaperLiveVoice implements Listener, PluginMessageListener, AutoClose
         server.publishPlayers(snapshots);
         if (simple != null) simple.publishPlayers(snapshots.stream()
                 .map(player -> new SimpleVoiceServer.Player(player.session(), player.name())).toList());
+        if (calls != null) calls.tick(snapshots);
         if (simple != null) handshakes.drain(tick, (id, connection) -> connection instanceof Player player
                         && runtime.current(player) && sessions.containsKey(id)
                         && player.getListeningPluginChannels().contains(SimpleVoicePackets.SECRET),
@@ -184,6 +193,7 @@ final class PaperLiveVoice implements Listener, PluginMessageListener, AutoClose
 
     @Override public void close() {
         if (tickTask != null) { tickTask.cancel(); tickTask = null; }
+        if (calls != null) { calls.close(); calls = null; }
         HandlerList.unregisterAll(this);
         var messenger = runtime.plugin.getServer().getMessenger();
         messenger.unregisterIncomingPluginChannel(runtime.plugin, PlasmoPackets.CHANNEL, this);

@@ -16,8 +16,10 @@ public final class V5Protocol {
     public static final int CAP_FRAGMENTS = 1;
     public static final int CAP_COMPONENT_JSON = 1 << 1;
     public static final int CAP_VOICE_AVAILABILITY = 1 << 2;
+    /** Optional private calls and group voice rooms; negotiated independently of proximity voice. */
+    public static final int CAP_CALLS = 1 << 3;
     public static final int REQUIRED_CAPABILITIES = CAP_FRAGMENTS | CAP_COMPONENT_JSON;
-    public static final int CAPABILITIES = REQUIRED_CAPABILITIES | CAP_VOICE_AVAILABILITY;
+    public static final int CAPABILITIES = REQUIRED_CAPABILITIES | CAP_VOICE_AVAILABILITY | CAP_CALLS;
     public static final int MAX_BODY_BYTES = WireLimits.MAX_VOICE_BYTES + 1024;
     private static final int MAX_ACTION_BYTES = 8192;
     private static final int MAX_COMPONENT_BODY_BYTES = 6 * WireLimits.MAX_STRING + 10;
@@ -57,11 +59,16 @@ public final class V5Protocol {
             new Type<>(17, SERVER_TO_CLIENT, MAX_BODY_BYTES, V4Codecs.VOICE_DATA);
     public static final Type<Messages.VoiceAvailability> VOICE_AVAILABILITY =
             new Type<>(18, SERVER_TO_CLIENT, 4, V4Codecs.VOICE_AVAILABILITY);
+    public static final Type<CallMessages.CallAction> CALL_ACTION =
+            new Type<>(19, CLIENT_TO_SERVER, 128, CallCodecs.ACTION);
+    public static final Type<CallMessages.CallSnapshot> CALL_SNAPSHOT =
+            new Type<>(20, SERVER_TO_CLIENT, 32700, CallCodecs.SNAPSHOT);
 
     private static final Map<Integer, Type<?>> TYPES = List.of(
             HELLO, WELCOME, TAB_CHAT_SEND, GROUP_ACTION, MESSENGER_ACTION, VOICE_SEND, VOICE_REQUEST,
             TABS_SYNC, TAB_MESSAGE, OPEN_GROUPS_GUI, GROUPS_SNAPSHOT, GROUP_DETAILS, OPEN_MESSENGER,
-            MESSENGER_DIALOGS, MESSENGER_HISTORY, MESSENGER_EVENT, VOICE_DATA, VOICE_AVAILABILITY
+            MESSENGER_DIALOGS, MESSENGER_HISTORY, MESSENGER_EVENT, VOICE_DATA, VOICE_AVAILABILITY,
+            CALL_ACTION, CALL_SNAPSHOT
     ).stream().collect(Collectors.toUnmodifiableMap(Type::id, Function.identity()));
 
     private V5Protocol() { }

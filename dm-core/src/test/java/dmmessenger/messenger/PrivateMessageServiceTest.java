@@ -197,6 +197,62 @@ class PrivateMessageServiceTest {
         assertTrue(f.saved.isEmpty());
     }
 
+    @Test void rejectedIgnoreCommandsDoNotInvalidateCallAuthorization() {
+        for (String reason : List.of("invalid", "self", "offline", "permission", "throttled")) {
+            Fixture f = new Fixture();
+            String target = "Steve";
+            switch (reason) {
+                case "invalid" -> target = "bad\nname";
+                case "self" -> target = "Alex";
+                case "offline" -> target = "Nobody";
+                case "permission" -> f.denied.add("dmmessenger.ignore.use");
+                case "throttled" -> {
+                    for (int i = 0; i < 4; i++) assertTrue(f.guard.allow(SENDER, RequestGuard.Action.GROUP_WRITE));
+                }
+                default -> throw new AssertionError(reason);
+            }
+            assertEquals(0, f.service.toggleIgnore(SENDER, target), reason);
+            assertEquals(0, f.ignoreWrites, reason);
+            assertTrue(f.ignoreChanges.isEmpty(), reason);
+        }
+    }
+
+    @Test void ignoreChangeTargetsOnlyTheConfirmedPairInEitherDirection() {
+        UUID third = UUID.randomUUID();
+        for (UUID actor : List.of(SENDER, RECEIVER)) {
+            Fixture f = new Fixture();
+            f.players.put(third, new Session(third, "Other", 3));
+            assertEquals(1, f.service.toggleIgnore(actor, "Other"));
+            assertEquals(List.of(List.of(actor, third)), f.ignoreChanges);
+        }
+    }
+
+    @Test void pendingOrFailedIgnoreWriteDoesNotInvalidateCalls() {
+        for (boolean failure : List.of(false, true)) {
+            Fixture f = new Fixture();
+            f.nextIgnore = new CompletableFuture<>();
+            assertEquals(1, f.service.toggleIgnore(SENDER, "Steve"));
+            assertTrue(f.ignoreChanges.isEmpty());
+            if (failure) f.nextIgnore.completeExceptionally(new IllegalStateException("test write failed"));
+            else f.nextIgnore.complete(null);
+            assertTrue(f.ignoreChanges.isEmpty());
+            assertEquals(List.of(Notice.IGNORE_FAILED), f.notices);
+        }
+    }
+
+    @Test void committedIgnoreRevokesCallsEvenAfterReconnectOrPermissionChange() {
+        for (String change : List.of("reconnect", "permission")) {
+            Fixture f = new Fixture();
+            f.nextIgnore = new CompletableFuture<>();
+            assertEquals(1, f.service.toggleIgnore(SENDER, "Steve"));
+            if (change.equals("reconnect")) f.players.put(SENDER, new Session(SENDER, "Alex", 3));
+            else f.denied.add("dmmessenger.ignore.use");
+            f.nextIgnore.complete(true);
+            assertEquals(List.of(List.of(SENDER, RECEIVER)), f.ignoreChanges, change);
+            assertTrue(f.notices.isEmpty(), change);
+        }
+    }
+
     @Test
     void pendingDisableBlocksDeliveryAndFailedWriteRestoresSetting() {
         Fixture f = new Fixture();
@@ -300,6 +356,7 @@ class PrivateMessageServiceTest {
         final List<SavedMessage> saved = new ArrayList<>();
         final List<Long> discarded = new ArrayList<>();
         final List<Delivery> deliveries = new ArrayList<>();
+        final List<List<UUID>> ignoreChanges = new ArrayList<>();
         final ConfigSnapshot config = new ConfigSnapshot(null, Map.of(), List.of(), Map.of(), Map.of(), Map.of());
         final RequestGuard guard = new RequestGuard(config.security(), () -> 0);
         final PrivateMessageService service = new PrivateMessageService(() -> config,
@@ -308,12 +365,14 @@ class PrivateMessageServiceTest {
         int lookups;
         int nameLookups;
         int muteNotices;
+        int ignoreWrites;
         boolean ignored;
         boolean voiceAllowed = true;
         ActiveMute mute;
         KnownPlayer known;
         CompletableFuture<KnownPlayer> nextNameLookup;
         CompletableFuture<Boolean> nextLookup;
+        CompletableFuture<Boolean> nextIgnore;
         CompletableFuture<SavedMessage> nextSave;
         CompletableFuture<Void> nextSetting;
 
@@ -363,7 +422,10 @@ class PrivateMessageServiceTest {
                     nextLookup = null;
                     yield future == null ? CompletableFuture.completedFuture(ignored) : future;
                 }
-                case "toggleIgnore" -> CompletableFuture.completedFuture(ignored = !ignored);
+                case "toggleIgnore" -> {
+                    ignoreWrites++;
+                    yield nextIgnore == null ? CompletableFuture.completedFuture(ignored = !ignored) : nextIgnore;
+                }
                 default -> throw new AssertionError(method);
             };
         }
@@ -378,6 +440,7 @@ class PrivateMessageServiceTest {
         }
         @Override public ActiveMute activeMute(UUID uuid) { return mute; }
         @Override public void execute(Runnable action) { action.run(); }
+        @Override public void ignoreChanged(UUID player, UUID target) { ignoreChanges.add(List.of(player, target)); }
         @Override public void notice(UUID recipient, Notice notice, String targetName, Throwable error) { notices.add(notice); }
         @Override public void muted(UUID recipient, ActiveMute mute) { muteNotices++; }
         @Override public void delivered(Session sender, Session receiver, SavedMessage message, boolean fromGui) {

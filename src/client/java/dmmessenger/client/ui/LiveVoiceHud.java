@@ -1,23 +1,38 @@
 package dmmessenger.client.ui;
 
 import dmmessenger.client.LiveVoiceClientController;
+import dmmessenger.client.ClientCallStore;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.PlayerSkinDrawer;
+import net.minecraft.client.util.DefaultSkinHelper;
+import net.minecraft.text.Text;
 
-/** Original rounded glyphs, centered above the hotbar without a surrounding panel. */
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.UUID;
+
+/** Compact speaker heads and the original microphone/headphone indicators above the hotbar. */
 public final class LiveVoiceHud {
     private static final int WIDTH = 24, HEIGHT = 32;
     private static final int WHITE = 0xFFFFFFFF, GREEN = 0xFF55E878, RED = 0xFFFF6262;
     private static final int[] MICROPHONE = rasterize(false, false);
     private static final int[] MUTED_MICROPHONE = rasterize(false, true);
     private static final int[] DEAFENED = rasterize(true, true);
+    private static final VoiceHudRoster ROSTER = new VoiceHudRoster();
+    private static final int HEAD_SIZE = 20, HEAD_GAP = 4;
 
     private LiveVoiceHud() { }
 
     public static void render(DrawContext context) {
         var client = MinecraftClient.getInstance();
-        if (client.player == null || client.options.hudHidden || client.currentScreen != null
-                || !LiveVoiceClientController.connected()) return;
+        if (client.player == null || !LiveVoiceClientController.connected()) {
+            ROSTER.clear();
+            return;
+        }
+        if (client.options.hudHidden) return;
+        renderSpeakers(context, client);
+        if (client.currentScreen != null) return;
         boolean deafened = LiveVoiceClientController.deafened();
         int width = deafened ? 23 : 10;
         int x = (context.getScaledWindowWidth() - width) / 2;
@@ -28,6 +43,57 @@ public final class LiveVoiceHud {
         int color = muted ? RED : LiveVoiceClientController.speaking() ? GREEN : WHITE;
         icon(context, x, y, muted ? MUTED_MICROPHONE : MICROPHONE, color);
         if (deafened) icon(context, x + 13, y, DEAFENED, RED);
+    }
+
+    private static void renderSpeakers(DrawContext context, MinecraftClient client) {
+        var handler = client.getNetworkHandler();
+        if (handler == null) { ROSTER.clear(); return; }
+        var talking = new HashSet<>(LiveVoiceClientController.speakingPlayers());
+        UUID self = client.player.getUuid();
+        if (LiveVoiceClientController.speaking()) talking.add(self);
+        var members = new ArrayList<VoiceHudRoster.Member>();
+        UUID scope = null;
+        if (ClientCallStore.active()) {
+            var snapshot = ClientCallStore.snapshot();
+            scope = snapshot.conversationId();
+            for (var member : snapshot.participants()) members.add(new VoiceHudRoster.Member(
+                    member.playerId(), member.name(), member.muted(), member.deafened()));
+        } else {
+            // Proximity HUD contains only audible recent speakers, never the full player list.
+            talking.stream().sorted().forEach(id -> {
+                var player = handler.getPlayerListEntry(id);
+                String name = player != null ? player.getProfile().getName()
+                        : id.equals(self) ? client.player.getGameProfile().getName() : "";
+                members.add(new VoiceHudRoster.Member(id, name, false, false));
+            });
+        }
+        var entries = ROSTER.update(handler, scope, members, talking, System.nanoTime());
+        int x = 7, y = 7;
+        var theme = MessengerScreen.theme();
+        int mouseX = (int) (client.mouse.getX() * context.getScaledWindowWidth() / client.getWindow().getWidth());
+        int mouseY = (int) (client.mouse.getY() * context.getScaledWindowHeight() / client.getWindow().getHeight());
+        VoiceHudRoster.Member hovered = null;
+        for (var entry : entries) {
+            var member = entry.member();
+            var player = handler.getPlayerListEntry(member.id());
+            if (entry.speaking()) {
+                context.fill(x - 2, y - 2, x + HEAD_SIZE + 2, y + HEAD_SIZE + 2, 0xA0000000);
+                context.drawBorder(x - 1, y - 1, HEAD_SIZE + 2, HEAD_SIZE + 2, theme.accent());
+            }
+            PlayerSkinDrawer.draw(context, player == null ? DefaultSkinHelper.getSkinTextures(member.id())
+                    : player.getSkinTextures(), x, y, HEAD_SIZE);
+            if (member.muted() || member.deafened()) {
+                context.fill(x + HEAD_SIZE - 4, y + HEAD_SIZE - 4, x + HEAD_SIZE, y + HEAD_SIZE, RED);
+            }
+            if (client.currentScreen != null && mouseX >= x && mouseX < x + HEAD_SIZE
+                    && mouseY >= y && mouseY < y + HEAD_SIZE) hovered = member;
+            y += HEAD_SIZE + HEAD_GAP;
+        }
+        if (hovered != null && !hovered.name().isBlank()) {
+            String state = hovered.deafened() ? ModText.tr(" (звук выключен)", " (deafened)")
+                    : hovered.muted() ? ModText.tr(" (микрофон выключен)", " (muted)") : "";
+            context.drawTooltip(client.textRenderer, Text.literal(hovered.name() + state), mouseX, mouseY);
+        }
     }
 
     private static void icon(DrawContext context, int x, int y, int[] glyph, int color) {

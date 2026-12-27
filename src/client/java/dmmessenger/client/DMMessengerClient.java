@@ -43,6 +43,7 @@ public final class DMMessengerClient {
         ));
 
         hooks.onTick(client -> {
+            ClientCallStore.tick(client);
             while (messengerKey.wasPressed()) {
                 if (client.player != null && client.currentScreen == null
                         && ClientTransport.canSend(MessengerActionPayload.ID)) {
@@ -79,6 +80,7 @@ public final class DMMessengerClient {
     }
 
     private static void reset() {
+        ClientCallStore.reset();
         ClientTabStore.get().reset();
         ClientGroupsStore.get().reset();
         ClientMessengerStore.get().reset();
