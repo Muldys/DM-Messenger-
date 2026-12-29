@@ -27,6 +27,8 @@ RUNTIME_PATTERNS = (
     "*.db", "*.db-wal", "*.db-shm", "*.sqlite", "*.sqlite3", "*.sqlite-wal",
     "*.sqlite-shm", "*.hprof", "hs_err_pid*", "replay_pid*", "*.log", "*.pyc",
 )
+PUBLIC_DOCUMENTS = {"readme.md", "changelog.md", "license", "license.md", "license.txt", "notice", "notice.txt"}
+PRIVATE_DOCUMENT_SUFFIXES = {".md", ".txt", ".pdf", ".doc", ".docx", ".odt", ".rtf"}
 
 
 def forbidden(path):
@@ -43,6 +45,11 @@ def forbidden(path):
         return True
     if name == ".env" or (name.startswith(".env.") and name not in {".env.example", ".env.sample"}):
         return True
+    if PurePosixPath(name).suffix in PRIVATE_DOCUMENT_SUFFIXES:
+        public_document = len(parts) == 1 and name in PUBLIC_DOCUMENTS
+        library_notice = "/src/main/resources/meta-inf/licenses/" in "/" + path
+        if not public_document and not library_notice:
+            return True
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in RUNTIME_PATTERNS)
 
 

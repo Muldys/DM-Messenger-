@@ -20,6 +20,8 @@ class DistributionPathsTest(unittest.TestCase):
             ".github/copilot-instructions.md", "docs/DECISIONS.md", "reports/audit.txt",
             "build/tmp/profile/world/level.dat", "config/messenger.yml", "mods/mod.jar",
             "secret/.env", "secret/.env.production", "database.sqlite", "java.hprof",
+            "plan.md", "todo.txt", "notes/arbitrary-name.md", "notes/sprint.txt",
+            "development.pdf", "meeting.docx", "nested/README.md",
         ]
         for path in paths:
             with self.subTest(path=path):
@@ -28,12 +30,13 @@ class DistributionPathsTest(unittest.TestCase):
     def test_sources_and_licenses_are_kept(self):
         paths = [
             "README.md", "CHANGELOG.md", "src/main/java/example/Main.java",
-            "vendor/mainframe.md", "vendor/maintenance.md", "vendor/mainstream.txt",
+            "LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE.txt",
             "src/main/java/dmmessenger/config/ConfigLoader.java",
             "dm-core/src/main/resources/defaults/messenger.yml",
             "dm-core/src/main/resources/defaults/ru/messenger.yml",
             "gradle/wrapper/gradle-wrapper.jar", ".env.example", ".env.sample",
             "module/src/main/resources/META-INF/licenses/NOTICE.txt",
+            "module/src/main/resources/META-INF/licenses/upstream-index.md",
             "module/src/main/resources/META-INF/licenses/sources/library-sources.jar",
         ]
         for path in paths:

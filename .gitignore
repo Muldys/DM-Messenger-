@@ -61,3 +61,19 @@ compact-*.txt
 /.github/copilot-instructions.md
 /tools/chat_load_probe.py
 /dist/
+
+# Public documentation is explicit; working notes remain local.
+*.md
+*.txt
+*.pdf
+*.doc
+*.docx
+*.odt
+*.rtf
+!/README.md
+!/CHANGELOG.md
+!/LICENSE.md
+!/LICENSE.txt
+!/NOTICE.txt
+!**/src/main/resources/META-INF/licenses/**/*.md
+!**/src/main/resources/META-INF/licenses/**/*.txt
