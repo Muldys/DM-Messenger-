@@ -55,7 +55,7 @@ public final class ChatUiRenderer {
     public static final int TAB_PADDING_X = 10;
     public static final int TAB_BASE_X = 4;
     private static final Identifier MESSENGER_ICON =
-            Identifier.of(DMMessenger.MOD_ID, "textures/gui/messenger_icon.png");
+            Identifier.of(DMMessenger.MOD_ID, "icon.png");
 
     public static final int MENU_WIDTH = 144;
     public static final int MENU_HEADER_HEIGHT = 20;

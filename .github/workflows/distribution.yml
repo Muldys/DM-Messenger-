@@ -1,0 +1,26 @@
+name: Distribution contents
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check distribution guard
+        run: python -m unittest discover -s tools -p test_check_distribution.py
+      - name: Check published paths and history
+        run: python tools/check_distribution.py --history --ref HEAD
+      - name: Check source archive
+        run: python tools/check_distribution.py --archive --ref HEAD
