@@ -1,18 +1,3 @@
-* text=auto
-*.java text eol=lf
-*.gradle text eol=lf
-*.properties text eol=lf
-*.json text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-*.toml text eol=lf
-*.sql text eol=lf
-*.md text eol=lf
-*.txt text eol=lf
-*.py text eol=lf
-*.sh text eol=lf
-gradlew text eol=lf
-*.bat text eol=crlf
 *.png binary
 *.jar binary
 *.zip binary
