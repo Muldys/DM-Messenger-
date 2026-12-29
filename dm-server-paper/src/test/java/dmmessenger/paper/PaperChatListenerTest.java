@@ -91,25 +91,28 @@ class PaperChatListenerTest {
         assertTrue(fixture.deliveries.isEmpty());
     }
 
-    @Test void laterHighestEditorBlocksChatUntilStartupRegistrationMovesUsAfterIt() {
+    @Test void laterHighestEditorIsRecoveredByNormalTickWithoutAnotherStartupEvent() {
         var fixture = new Fixture();
         Player sender = fixture.connect();
         var handlers = AsyncChatEvent.getHandlerList();
         var own = registration(fixture.listener, "DMMessenger");
         var editor = registration(new Listener() { }, "Moderation");
         handlers.register(own);
-        handlers.register(editor);
         try {
+            fixture.listener.finishStartupRegistration();
+            // Simulate an authentication plugin registering after its database initialization.
+            handlers.register(editor);
             var conflicted = event(sender, sender);
             fixture.listener.chat(conflicted);
             assertTrue(conflicted.isCancelled());
             assertTrue(conflicted.viewers().isEmpty());
             fixture.drain();
             fixture.drain();
-            assertEquals(1, fixture.warnings.size());
-            assertTrue(fixture.warnings.getFirst().contains("Moderation"));
-
-            fixture.listener.finishStartupRegistration();
+            assertTrue(fixture.warnings.isEmpty());
+            var registered = handlers.getRegisteredListeners();
+            assertSame(own, registered[registered.length - 1]);
+            fixture.drain();
+            assertSame(registered, handlers.getRegisteredListeners(), "stable ticks must not rebuild handler lists");
             var event = event(sender, sender);
             fixture.listener.chat(event);
             finish(event);
@@ -118,6 +121,120 @@ class PaperChatListenerTest {
         } finally {
             handlers.unregister(own);
             handlers.unregister(editor);
+        }
+    }
+
+    @Test void queuedMessageFromBeforeLateRegistrationDoesNotBypassTheNewHandler() {
+        var fixture = new Fixture();
+        Player sender = fixture.connect();
+        var handlers = AsyncChatEvent.getHandlerList();
+        var own = registration(fixture.listener, "DMMessenger");
+        var auth = registration(new Listener() { }, "RokiAuth");
+        handlers.register(own);
+        try {
+            var pending = event(sender, sender);
+            fixture.listener.chat(pending);
+            finish(pending);
+            handlers.register(auth);
+            fixture.drain();
+            assertTrue(fixture.deliveries.isEmpty(), "old work did not pass the new handler chain");
+            var accepted = event(sender, sender);
+            fixture.listener.chat(accepted);
+            finish(accepted);
+            fixture.drain();
+            assertEquals(1, fixture.deliveries.size());
+        } finally {
+            handlers.unregister(own);
+            handlers.unregister(auth);
+        }
+    }
+
+    @Test void inFlightGroupMessageCrossingRegistrationRepairIsDroppedWithoutPublicFallback() {
+        var f = new SubmissionFixture();
+        f.legacy = true;
+        Player sender = f.connect();
+        var handlers = AsyncChatEvent.getHandlerList();
+        var own = registration(f.listener, "DMMessenger");
+        var auth = registration(new Listener() { }, "RokiAuth");
+        handlers.register(own);
+        try {
+            f.before = event -> {
+                handlers.register(auth);
+                f.listener.drain();
+            };
+            f.listener.submit(sender, "group:7", "private body during registration");
+            f.listener.drain();
+            assertTrue(f.deliveries.isEmpty());
+            f.before = event -> { };
+            f.listener.submit(sender, "group:7", "next private body");
+            f.listener.drain();
+            assertEquals(1, f.deliveries.size());
+            assertEquals("group:7", f.deliveries.getFirst().tab());
+        } finally {
+            handlers.unregister(own);
+            handlers.unregister(auth);
+        }
+    }
+
+    @Test void lateSynchronousHighestAuthStillCancelsPasswordsAndRestrictsRecipients() {
+        var f = new SubmissionFixture();
+        f.legacy = true;
+        f.synchronous = true;
+        Player sender = f.connect();
+        Player denied = f.connect();
+        var handlers = ChatEvent.getHandlerList();
+        var own = registration(f.listener, "DMMessenger");
+        var auth = registration(new Listener() { }, "RokiAuth");
+        handlers.register(own);
+        try {
+            f.listener.finishStartupRegistration();
+            handlers.register(auth);
+            f.listener.drain();
+            f.beforeSync = event -> event.setCancelled(true);
+            f.listener.submit(sender, "general", "test password");
+            f.listener.drain();
+            assertTrue(f.deliveries.isEmpty());
+            f.beforeSync = event -> {
+                event.message(Component.text("edited by auth"));
+                event.viewers().remove(denied);
+            };
+            f.listener.submit(sender, "group:7", "accepted group body");
+            f.listener.drain();
+            assertEquals(1, f.deliveries.size());
+            assertEquals("edited by auth", f.deliveries.getFirst().text());
+            assertEquals("group:7", f.deliveries.getFirst().tab());
+            assertFalse(f.deliveries.getFirst().viewers().contains(f.ids.get(denied)));
+        } finally {
+            handlers.unregister(own);
+            handlers.unregister(auth);
+        }
+    }
+
+    @Test void lateAsyncAuthPasswordGrantCannotPublishPasswordAfterRecovery() {
+        var f = new SubmissionFixture();
+        f.legacy = true;
+        Player sender = f.connect();
+        f.authorized.remove(sender);
+        var handlers = AsyncChatEvent.getHandlerList();
+        var own = registration(f.listener, "DMMessenger");
+        var auth = registration(new Listener() { }, "RokiAuth");
+        handlers.register(own);
+        try {
+            f.listener.finishStartupRegistration();
+            handlers.register(auth);
+            f.listener.drain();
+            f.before = event -> f.authorized.add(sender);
+            f.listener.submit(sender, "general", "test password");
+            f.listener.drain();
+            assertTrue(f.deliveries.isEmpty(), "initial admission must survive grant-without-cancel");
+            f.before = event -> event.message(Component.text("accepted after login"));
+            f.listener.submit(sender, "general", "hello");
+            f.listener.drain();
+            assertEquals(1, f.deliveries.size());
+            assertEquals("accepted after login", f.deliveries.getFirst().text());
+        } finally {
+            handlers.unregister(own);
+            handlers.unregister(auth);
         }
     }
 
@@ -522,7 +639,7 @@ class PaperChatListenerTest {
         }
     }
 
-    @Test void synchronousSamePriorityEditorIsOrderedBeforeTakeoverAtStartup() {
+    @Test void synchronousSamePriorityEditorIsRecoveredByNormalTick() {
         var f = new Fixture();
         Player sender = f.connect();
         var own = registration(f.listener, "DMMessenger");
@@ -538,8 +655,7 @@ class PaperChatListenerTest {
             f.listener.chat(conflicted);
             assertTrue(conflicted.isCancelled());
             f.drain();
-            assertEquals(1, f.warnings.size());
-            f.listener.finishStartupRegistration();
+            assertTrue(f.warnings.isEmpty());
             var accepted = synchronous(event(sender, sender));
             f.listener.chat(accepted);
             finish(accepted);

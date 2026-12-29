@@ -44,9 +44,9 @@ final class PaperChatListener implements Listener {
     }
 
     private record Viewer(Player player, long session) { }
-    private record LegacyStart(Player player, long session, Submission submission) { }
-    private record Start(long session, Submission submission) { }
-    private record Pending(Player sender, long session, String tab, String text, List<Viewer> viewers) { }
+    private record LegacyStart(Player player, long session, Submission submission, long registration) { }
+    private record Start(long session, Submission submission, long registration) { }
+    private record Pending(Player sender, long session, String tab, String text, List<Viewer> viewers, long registration) { }
     private record EventKey(SignedMessage message) {
         @Override public boolean equals(Object other) { return other instanceof EventKey key && key.message == message; }
         @Override public int hashCode() { return System.identityHashCode(message); }
@@ -81,6 +81,8 @@ final class PaperChatListener implements Listener {
     private final java.util.LinkedHashMap<EventKey, Start> starts = new java.util.LinkedHashMap<>();
     private boolean closed;
     private String warnedConflict;
+    // Odd while handler lists are being reordered; events spanning a repair fail closed.
+    private volatile long registrationEpoch;
 
     PaperChatListener(Predicate<Player> current, Delivery delivery, Consumer<String> warning) {
         this(current, delivery, warning, () -> NativeChat.DEFAULTS);
@@ -154,10 +156,41 @@ final class PaperChatListener implements Listener {
     }
 
     void finishStartupRegistration() {
-        moveCaptureFirst(AsyncPlayerChatEvent.getHandlerList());
-        moveCaptureFirst(AsyncChatEvent.getHandlerList());
-        moveLast(AsyncChatEvent.getHandlerList());
-        moveLast(ChatEvent.getHandlerList());
+        refreshRegistration();
+    }
+
+    private synchronized void refreshRegistration() {
+        if (closed || !(captureNeedsMove(AsyncPlayerChatEvent.getHandlerList())
+                || captureNeedsMove(AsyncChatEvent.getHandlerList())
+                || deliveryNeedsMove(AsyncChatEvent.getHandlerList())
+                || deliveryNeedsMove(ChatEvent.getHandlerList()))) return;
+        registrationEpoch++;
+        try {
+            moveCaptureFirst(AsyncPlayerChatEvent.getHandlerList());
+            moveCaptureFirst(AsyncChatEvent.getHandlerList());
+            moveLast(AsyncChatEvent.getHandlerList());
+            moveLast(ChatEvent.getHandlerList());
+        } finally { registrationEpoch++; }
+    }
+
+    private boolean captureNeedsMove(HandlerList handlers) {
+        boolean earlier = false;
+        for (var registration : handlers.getRegisteredListeners()) {
+            if (registration.getPriority() != EventPriority.LOWEST) continue;
+            if (registration.getListener() == this) return earlier;
+            earlier = true;
+        }
+        return false;
+    }
+
+    private boolean deliveryNeedsMove(HandlerList handlers) {
+        boolean afterUs = false;
+        for (var registration : handlers.getRegisteredListeners()) {
+            if (registration.getPriority() != EventPriority.HIGHEST) continue;
+            if (registration.getListener() == this) afterUs = true;
+            else if (afterUs) return true;
+        }
+        return false;
     }
 
     private void moveCaptureFirst(HandlerList handlers) {
@@ -174,11 +207,15 @@ final class PaperChatListener implements Listener {
 
     private void moveLast(HandlerList handlers) {
         synchronized (handlers) {
+            org.bukkit.plugin.RegisteredListener own = null, last = null;
             for (var registration : handlers.getRegisteredListeners()) {
-                if (registration.getListener() != this || registration.getPriority() != EventPriority.HIGHEST) continue;
-                handlers.unregister(registration);
-                handlers.register(registration);
-                break;
+                if (registration.getPriority() != EventPriority.HIGHEST) continue;
+                last = registration;
+                if (registration.getListener() == this) own = registration;
+            }
+            if (own != null && own != last) {
+                handlers.unregister(own);
+                handlers.register(own);
             }
         }
     }
@@ -189,7 +226,8 @@ final class PaperChatListener implements Listener {
         legacyStart.remove();
         long value = start != null && start.player() == event.getPlayer() ? start.session()
                 : requireCapture ? 0L : session.applyAsLong(event.getPlayer());
-        remember(event, new Start(value, start == null ? null : start.submission()));
+        remember(event, new Start(value, start == null ? null : start.submission(),
+                start == null ? registrationEpoch : start.registration()));
     }
 
     @SuppressWarnings("deprecation")
@@ -199,7 +237,7 @@ final class PaperChatListener implements Listener {
         if (selected != null && selected.sender == event.getPlayer() && !selected.legacyClaimed
                 && selected.text.equals(event.getMessage())) selected.legacyClaimed = true;
         else selected = null;
-        legacyStart.set(new LegacyStart(event.getPlayer(), session.applyAsLong(event.getPlayer()), selected));
+        legacyStart.set(new LegacyStart(event.getPlayer(), session.applyAsLong(event.getPlayer()), selected, registrationEpoch));
     }
 
     @SuppressWarnings("deprecation")
@@ -298,10 +336,13 @@ final class PaperChatListener implements Listener {
     }
 
     void drain() {
+        // Plugins may install authentication handlers after asynchronous initialization.
+        // Repair on the server thread before accepting the next event chain.
+        refreshRegistration();
         String conflict = editingConflict();
         if (conflict != null && !conflict.equals(warnedConflict)) {
             warning.accept("Native chat is blocked because of " + conflict
-                    + ". Configure one chat plugin to own delivery.");
+                    + ". Waiting for handler registration to stabilize.");
         }
         warnedConflict = conflict;
 
@@ -309,7 +350,8 @@ final class PaperChatListener implements Listener {
         for (int i = 0; i < messagesPerTick; i++) {
             Pending message = poll();
             if (message == null) return;
-            if (conflict != null || !current.test(message.sender())
+            if (conflict != null || message.registration() != registrationEpoch
+                    || (registrationEpoch & 1L) != 0 || !current.test(message.sender())
                     || session.applyAsLong(message.sender()) != message.session()) continue;
             var viewers = new java.util.HashMap<UUID, Viewer>();
             for (Viewer viewer : message.viewers()) {
@@ -356,6 +398,7 @@ final class PaperChatListener implements Listener {
         private final Player sender;
         private final String tab;
         private final long initialSession;
+        private final long initialRegistration;
         private final List<Viewer> viewers;
         private Component body;
         private boolean delivered;
@@ -365,6 +408,8 @@ final class PaperChatListener implements Listener {
             this.sender = sender;
             this.tab = selected == null ? null : selected.tab;
             this.initialSession = selected == null ? initialSession(event) : selected.session;
+            Start start = started(event);
+            this.initialRegistration = start == null ? registrationEpoch : start.registration();
             this.viewers = viewers;
         }
 
@@ -379,10 +424,12 @@ final class PaperChatListener implements Listener {
             Set<Audience> nativeViewers = event.viewers();
             forget(event);
             if (delivered || message == null || initialSession <= 0 || event.isCancelled()
+                    || initialRegistration != registrationEpoch || (initialRegistration & 1L) != 0
                     || nativeViewers.size() != 1 || !nativeViewers.contains(this)) return;
             delivered = true;
             String text = PlainTextComponentSerializer.plainText().serialize(message);
-            if (InputRules.text(text, InputRules.MAX_TEXT, false)) offer(new Pending(sender, initialSession, tab, text, viewers));
+            if (InputRules.text(text, InputRules.MAX_TEXT, false))
+                offer(new Pending(sender, initialSession, tab, text, viewers, initialRegistration));
         }
     }
 }
