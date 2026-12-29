@@ -1,6 +1,5 @@
 package dmmessenger.client;
 
-import net.minecraft.client.MinecraftClient;
 import dmmessenger.client.ui.GroupsScreen;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
@@ -8,6 +7,7 @@ import dmmessenger.network.GroupsSnapshotPayload;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import net.minecraft.client.Minecraft;
 
 /**
  * Client-side cache for groups lists, active group details, and UI notifications.
@@ -53,8 +53,8 @@ public final class ClientGroupsStore {
         this.statusError = payload.isError();
         this.canAdminDelete = payload.canAdminDelete();
         groupVoice.keySet().retainAll(myGroups.stream().map(GroupsSnapshotPayload.GroupEntry::id).toList());
-        var client = MinecraftClient.getInstance();
-        if (client != null && client.currentScreen instanceof GroupsScreen screen) {
+        var client = Minecraft.getInstance();
+        if (client != null && client.gui.screen() instanceof GroupsScreen screen) {
             screen.onServerUpdated();
         }
     }
@@ -67,8 +67,8 @@ public final class ClientGroupsStore {
                 && (currentDetails == null || currentDetails.groupId() != payload.groupId())) return;
         requestedDetailsId = -1;
         this.currentDetails = payload;
-        var client = MinecraftClient.getInstance();
-        if (client != null && client.currentScreen instanceof GroupsScreen screen) {
+        var client = Minecraft.getInstance();
+        if (client != null && client.gui.screen() instanceof GroupsScreen screen) {
             screen.onDetailsUpdated(payload);
         }
     }

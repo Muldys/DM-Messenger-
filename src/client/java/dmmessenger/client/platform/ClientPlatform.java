@@ -1,29 +1,30 @@
 package dmmessenger.client.platform;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.text.Text;
-
 import java.nio.file.Path;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 /** Loader hooks used by the shared client controller and transport. */
 public interface ClientPlatform {
-    <T extends CustomPayload> void registerPayload(CustomPayload.Id<T> id, PacketCodec<RegistryByteBuf, T> codec);
-    <T extends CustomPayload> void registerReceiver(CustomPayload.Id<T> id, BiConsumer<T, ClientPlayNetworkHandler> receiver);
-    void onJoin(Consumer<ClientPlayNetworkHandler> callback);
-    void onDisconnect(Consumer<ClientPlayNetworkHandler> callback);
-    void onTick(Consumer<MinecraftClient> callback);
-    boolean canSend(CustomPayload.Id<?> id);
-    void send(ClientPlayNetworkHandler connection, CustomPayload payload);
-    KeyBinding registerKeyBinding(KeyBinding key);
-    void modifyGameMessage(UnaryOperator<Text> modifier);
+    <T extends CustomPacketPayload> void registerPayload(CustomPacketPayload.Type<T> id, StreamCodec<RegistryFriendlyByteBuf, T> codec);
+    <T extends CustomPacketPayload> void registerReceiver(CustomPacketPayload.Type<T> id, BiConsumer<T, ClientPacketListener> receiver);
+    void onJoin(Consumer<ClientPacketListener> callback);
+    void onDisconnect(Consumer<ClientPacketListener> callback);
+    void onTick(Consumer<Minecraft> callback);
+    boolean canSend(CustomPacketPayload.Type<?> id);
+    void send(ClientPacketListener connection, CustomPacketPayload payload);
+    /** Native voice clients may probe their small control channel before a server advertises it. */
+    default void sendVoiceControl(ClientPacketListener connection, CustomPacketPayload payload) { send(connection, payload); }
+    KeyMapping registerKeyBinding(KeyMapping key);
+    void modifyGameMessage(UnaryOperator<Component> modifier);
     Path configDirectory();
     default boolean externalVoiceClientInstalled() { return false; }
 }

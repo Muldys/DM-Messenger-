@@ -1,14 +1,15 @@
 package dmmessenger.client;
 
-import net.minecraft.client.MinecraftClient;
 import dmmessenger.messenger.DialogOrder;
 import dmmessenger.client.ui.MessengerScreen;
 import dmmessenger.network.MessengerDialogsPayload;
+import dmmessenger.network.MessengerDialogsPayload.DialogEntry;
 import dmmessenger.network.MessengerEventPayload;
 import dmmessenger.network.MessengerHistoryPayload;
-
+import dmmessenger.network.MessengerHistoryPayload.MessageEntry;
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.client.Minecraft;
 
 /**
  * Client-side state for SoT Messenger dialogs, active conversation history, and live updates.
@@ -64,6 +65,16 @@ public final class ClientMessengerStore {
         }
         this.dialogs = ordered(incoming);
         this.searchResults = payload.searchResults();
+    }
+
+    public synchronized void replaceLocalHistory(String peer, String name, List<MessengerHistoryPayload.MessageEntry> entries) {
+        activePeerUuid = peer;
+        activePeerName = name;
+        activePeerPrefix = "";
+        activePeerOnline = true;
+        hasMoreHistory = false;
+        messages.clear();
+        messages.addAll(entries);
     }
 
     public synchronized void onHistory(MessengerHistoryPayload payload) {
@@ -181,9 +192,9 @@ public final class ClientMessengerStore {
                 right.peerUuid(), right.lastMessageAt())).toList();
     }
 
-    private static net.minecraft.client.gui.screen.Screen openScreen() {
-        MinecraftClient client = MinecraftClient.getInstance();
-        return client == null ? null : client.currentScreen;
+    private static net.minecraft.client.gui.screens.Screen openScreen() {
+        Minecraft client = Minecraft.getInstance();
+        return client == null ? null : client.gui.screen();
     }
     public synchronized List<MessengerDialogsPayload.PlayerSearchEntry> searchResults() { return searchResults; }
     public synchronized String activePeerUuid() { return activePeerUuid; }

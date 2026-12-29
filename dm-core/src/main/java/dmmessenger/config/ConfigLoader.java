@@ -284,7 +284,7 @@ public final class ConfigLoader {
         int maxMb = integer(voice, "max_storage_mb", 16, 10240);
         return new MessengerOptions(enabled, maxMsgLen, pageSize, notice,
                 voiceEnabled, localChatVoice, globalChatVoice, adminChatVoice, groupsChatsVoice,
-                maxVoiceSec, cooldownSec, storageDir, maxMb);
+                maxVoiceSec, cooldownSec, storageDir, maxMb, raw.get("locator_heads") != null && bool(raw, "locator_heads"));
     }
 
     /** Persist only the requested voice switches; all other values and comments stay intact. */

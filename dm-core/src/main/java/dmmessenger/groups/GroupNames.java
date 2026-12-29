@@ -7,7 +7,7 @@ import java.util.Locale;
 public final class GroupNames {
     public static final int DEFAULT_COLOR = 0x55FFFF;
     public static final int MAX_RAW_NAME_LENGTH = 512;
-    public static final int MAX_NAME_LENGTH = 16;
+    public static final int MAX_NAME_LENGTH = 24;
 
     private GroupNames() {
     }

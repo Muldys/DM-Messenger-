@@ -1,6 +1,6 @@
 plugins {
     id 'java-library'
-    id 'com.gradleup.shadow' version '8.3.6'
+    id 'com.gradleup.shadow' version '9.6.1'
 }
 
 group = rootProject.group
@@ -13,6 +13,7 @@ repositories {
     }
 }
 configurations {
+    shadowRuntimeElements { canBeConsumed = false }
     bundledLibraries {
         canBeConsumed = false
         canBeResolved = true
@@ -69,6 +70,9 @@ tasks.named('shadowJar') {
     configurations = [project.configurations.bundledLibraries]
     relocate 'su.plo', 'dmmessenger.internal.voice.plasmo'
     relocate 'kotlin', 'dmmessenger.internal.voice.kotlin'
+    filesMatching(['META-INF/services/**', 'META-INF/*.kotlin_module']) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
     mergeServiceFiles()
     exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', '**/module-info.class'
     from(project.configurations.librarySources) {

@@ -60,6 +60,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
         this.security = security;
         var server = plugin.getServer();
         server.getMessenger().registerOutgoingPluginChannel(plugin, CHANNEL);
+        server.getMessenger().registerOutgoingPluginChannel(plugin, dmmessenger.protocol.HudPolicy.CHANNEL);
         server.getMessenger().registerIncomingPluginChannel(plugin, CHANNEL, this);
         server.getPluginManager().registerEvents(this, plugin);
         expiry = server.getScheduler().runTaskTimer(plugin, () -> {
@@ -70,6 +71,11 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
 
     public boolean hasClient(Player player) {
         return sessions.containsKey(player) && listens(player);
+    }
+
+    public void sendHudPolicy(Player player, boolean heads) {
+        if (hasClient(player) && player.getListeningPluginChannels().contains(dmmessenger.protocol.HudPolicy.CHANNEL))
+            player.sendPluginMessage(plugin, dmmessenger.protocol.HudPolicy.CHANNEL, dmmessenger.protocol.HudPolicy.encode(heads));
     }
 
     public boolean hasClient(UUID playerId) {
@@ -174,6 +180,7 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
         var messenger = plugin.getServer().getMessenger();
         messenger.unregisterIncomingPluginChannel(plugin, CHANNEL, this);
         messenger.unregisterOutgoingPluginChannel(plugin, CHANNEL);
+        messenger.unregisterOutgoingPluginChannel(plugin, dmmessenger.protocol.HudPolicy.CHANNEL);
         sessions.values().forEach(session -> session.receiver.close());
         sessions.clear();
     }

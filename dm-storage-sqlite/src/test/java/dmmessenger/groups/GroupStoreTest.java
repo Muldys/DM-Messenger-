@@ -30,12 +30,50 @@ class GroupStoreTest {
         return store;
     }
 
+    @Test void nativeGroupSettingsChangeNameAndPasswordTogetherAndPersistOneIdentity() {
+        UUID owner = UUID.randomUUID(), first = UUID.randomUUID(), second = UUID.randomUUID();
+        long id;
+        try (var db = open(); var groups = new GroupStore(db)) {
+            id = groups.createGroup(owner, "PVPlayer", "x".repeat(24), "first password").join().details().id();
+            assertTrue(groups.joinGroup(id, first, "DMPlayer", "first password").join().ok());
+            var result = groups.updateSettings(id, owner, "Shared voice", "second password").join();
+            assertTrue(result.ok());
+            assertEquals("Shared voice", result.details().name());
+            assertTrue(result.details().hasPassword());
+            assertFalse(groups.joinGroup(id, second, "SVCPlayer", "first password").join().ok());
+            assertTrue(groups.joinGroup(id, second, "SVCPlayer", "second password").join().ok());
+            assertEquals(id, groups.listPlayerGroups(first).join().getFirst().id());
+        }
+        try (var db = open(); var groups = new GroupStore(db)) {
+            assertEquals("Shared voice", groups.getGroupDetails(id).join().name());
+            assertEquals(3, groups.getGroupDetails(id).join().members().size());
+            assertTrue(groups.updateSettings(id, owner, null, "").join().ok());
+            assertFalse(groups.getGroupDetails(id).join().hasPassword());
+            assertTrue(groups.joinGroup(id, UUID.randomUUID(), "NewPlayer", "").join().ok());
+        }
+    }
+
+    @Test void invalidOrUnauthorizedCombinedSettingsCannotPartiallyRenameTheGroup() {
+        UUID owner = UUID.randomUUID(), moderator = UUID.randomUUID();
+        try (var db = open(); var groups = new GroupStore(db)) {
+            long id = groups.createGroup(owner, "Owner", "Original", "original password").join().details().id();
+            assertTrue(groups.joinGroup(id, moderator, "Moderator", "original password").join().ok());
+            assertTrue(groups.setModerator(id, owner, moderator, true).join().ok());
+            assertFalse(groups.updateSettings(id, owner, "InvalidPartial", "x".repeat(129)).join().ok());
+            assertFalse(groups.updateSettings(id, moderator, "ForbiddenPartial", "new password").join().ok());
+            assertEquals("Original", groups.getGroupDetails(id).join().name());
+            assertTrue(groups.joinGroup(id, UUID.randomUUID(), "Outsider", "original password").join().ok());
+            assertTrue(groups.updateSettings(id, moderator, "Renamed", null).join().ok());
+            assertTrue(groups.getGroupDetails(id).join().hasPassword());
+        }
+    }
+
     @Test
     void enforcesNameLengthUniquenessAndFiveGroupLimit() {
         UUID owner = UUID.randomUUID();
         try (var db = open(); var groups = new GroupStore(db)) {
             assertFalse(groups.createGroup(owner, "Owner", "", "").join().ok());
-            assertFalse(groups.createGroup(owner, "Owner", "ОченьДлинноеНазвание", "").join().ok());
+            assertFalse(groups.createGroup(owner, "Owner", "x".repeat(25), "").join().ok());
 
             assertTrue(groups.createGroup(owner, "Owner", "TeamAlpha", "").join().ok());
             assertFalse(groups.createGroup(owner, "Owner", "teamalpha", "").join().ok());
@@ -263,7 +301,7 @@ class GroupStoreTest {
             assertEquals(1, groups.searchGroups(owner, "дисон", 10).join().size());
             assertFalse(groups.createGroup(owner, "Owner", "ДИСОНЬКА", "").join().ok());
             assertFalse(groups.createGroup(owner, "Owner", "<red></red>", "").join().ok());
-            assertFalse(groups.createGroup(owner, "Owner", "<bold>" + "x".repeat(17) + "</bold>", "").join().ok());
+            assertFalse(groups.createGroup(owner, "Owner", "<bold>" + "x".repeat(25) + "</bold>", "").join().ok());
             assertFalse(groups.createGroup(owner, "Owner", "<red>".repeat(110) + "x", "").join().ok());
             assertTrue(groups.renameGroup(created.details().id(), owner, "<bold>" + "я".repeat(16) + "</bold>").join().ok());
         }

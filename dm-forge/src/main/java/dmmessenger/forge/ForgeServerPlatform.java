@@ -1,42 +1,42 @@
 package dmmessenger.forge;
 
 import dmmessenger.platform.ServerPlatform;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ForgeServerPlatform implements ServerPlatform {
-    private final Map<UUID, ServerPlayerEntity> permissionPlayers = new ConcurrentHashMap<>();
+    private final Map<UUID, ServerPlayer> permissionPlayers = new ConcurrentHashMap<>();
 
     @Override
-    public boolean permissionsReady(ServerPlayerEntity player) {
-        return permissionPlayers.get(player.getUuid()) == player;
+    public boolean permissionsReady(ServerPlayer player) {
+        return permissionPlayers.get(player.getUUID()) == player;
     }
 
-    void permissionsReadyAfterLogin(ServerPlayerEntity player) {
-        permissionPlayers.put(player.getUuid(), player);
+    void permissionsReadyAfterLogin(ServerPlayer player) {
+        permissionPlayers.put(player.getUUID(), player);
     }
 
-    void permissionsCloned(ServerPlayerEntity original, ServerPlayerEntity replacement) {
-        permissionPlayers.replace(original.getUuid(), original, replacement);
+    void permissionsCloned(ServerPlayer original, ServerPlayer replacement) {
+        permissionPlayers.replace(original.getUUID(), original, replacement);
     }
 
-    void permissionsDisconnected(ServerPlayerEntity player) {
-        permissionPlayers.remove(player.getUuid(), player);
+    void permissionsDisconnected(ServerPlayer player) {
+        permissionPlayers.remove(player.getUUID(), player);
     }
 
     void clearPermissions() { permissionPlayers.clear(); }
 
     @Override
-    public boolean canSend(ServerPlayerEntity player, CustomPayload.Id<?> payload) {
-        return ForgeNetwork.canSend(player.networkHandler.getConnection(), payload);
+    public boolean canSend(ServerPlayer player, CustomPacketPayload.Type<?> payload) {
+        return ForgeNetwork.canSend(player.connection.getConnection(), payload);
     }
 
     @Override
-    public void send(ServerPlayerEntity player, CustomPayload payload) {
+    public void send(ServerPlayer player, CustomPacketPayload payload) {
         ForgeNetwork.sendToPlayer(player, payload);
     }
 }

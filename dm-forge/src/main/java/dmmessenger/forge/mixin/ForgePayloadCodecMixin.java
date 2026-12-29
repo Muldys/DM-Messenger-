@@ -6,10 +6,10 @@ import dmmessenger.network.VoiceDataPayload;
 import dmmessenger.network.VoiceSendPayload;
 import dmmessenger.protocol.WireLimits;
 import io.netty.handler.codec.DecoderException;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.network.ForgePayload;
 import org.spongepowered.asm.mixin.Mixin;
@@ -23,12 +23,12 @@ public abstract class ForgePayloadCodecMixin {
     private static final int VOICE_WIRE_LIMIT = WireLimits.MAX_VOICE_BYTES + 1024;
 
     @Inject(method = "getCustomPayloadCodec", at = @At("HEAD"), cancellable = true, remap = false)
-    private static <B extends PacketByteBuf> void dmmessenger$boundedCodec(Identifier id, int maximum,
-            CallbackInfoReturnable<PacketCodec<B, ? extends CustomPayload>> callback) {
+    private static <B extends FriendlyByteBuf> void dmmessenger$boundedCodec(Identifier id, int maximum,
+            CallbackInfoReturnable<StreamCodec<B, ? extends CustomPacketPayload>> callback) {
         if (!ForgeNetwork.isRegistered(id)) return;
         int limit = id.equals(VoiceSendPayload.ID.id()) || id.equals(VoiceDataPayload.ID.id())
                 ? VOICE_WIRE_LIMIT : maximum;
-        callback.setReturnValue(PacketCodec.<B, ForgePayload>ofStatic(
+        callback.setReturnValue(StreamCodec.<B, ForgePayload>of(
                 (buffer, payload) -> payload.encoder().accept(buffer),
                 buffer -> {
                     // A dedicated server must attribute the budget to the authenticated PLAY session.

@@ -287,6 +287,52 @@ public final class GroupStore implements GroupRepository {
         }).thenCompose(Function.identity());
     }
 
+    @Override public CompletableFuture<ActionResult> updateSettings(long groupId, UUID actorUuid, String rawName, String rawPassword) {
+        String normalized = rawName == null ? null : normalizeName(rawName);
+        if (rawName != null && normalized == null)
+            return CompletableFuture.completedFuture(ActionResult.fail("Недопустимое название группы."));
+        PasswordPolicy policy = passwords.policy();
+        if (rawPassword != null && !validPassword(rawPassword, policy)) return invalidPassword(policy);
+        return store.submit(c -> {
+            GroupAccess before = loadAccess(c, groupId);
+            ActionResult rejected = checkSettings(c, groupId, actorUuid, normalized, rawPassword != null);
+            if (rejected != null) return CompletableFuture.completedFuture(rejected);
+            if (rawPassword == null || isBlank(rawPassword))
+                return CompletableFuture.completedFuture(applySettings(c, groupId, actorUuid, normalized, rawPassword != null,
+                        null, before));
+            return runPasswordOperation(() -> PasswordHasher.hash(rawPassword, policy.iterations()), hash -> store.submit(write ->
+                    applySettings(write, groupId, actorUuid, normalized, true, hash, before)));
+        }).thenCompose(Function.identity());
+    }
+
+    private ActionResult checkSettings(Connection c, long id, UUID actor, String name, boolean passwordChanges) throws SQLException {
+        GroupDetails details = loadDetails(c, id);
+        if (details == null) return ActionResult.fail("Группа не найдена.");
+        if (name != null && !details.canManage(actor)) return ActionResult.fail("Только владелец или модератор может переименовать группу.");
+        if (passwordChanges && !details.ownerUuid().equals(actor)) return ActionResult.fail("Только владелец может менять пароль.");
+        if (name == null && !passwordChanges && !details.canManage(actor)) return ActionResult.fail("Недостаточно прав.");
+        if (name != null && nameExists(c, GroupNames.plainName(name).toLowerCase(Locale.ROOT), id))
+            return ActionResult.fail("Группа с таким названием уже существует.");
+        return null;
+    }
+
+    private ActionResult applySettings(Connection c, long id, UUID actor, String name, boolean passwordChanges,
+                                       String newHash, GroupAccess expected) throws SQLException {
+        ActionResult rejected = checkSettings(c, id, actor, name, passwordChanges);
+        if (rejected != null) return rejected;
+        GroupAccess current = loadAccess(c, id);
+        if (passwordChanges && !Objects.equals(expected.passwordHash(), current.passwordHash())) return passwordChanged();
+        GroupDetails details = loadDetails(c, id);
+        String decorated = name == null ? details.name() : name;
+        String plain = GroupNames.plainName(decorated);
+        try (var update = c.prepareStatement("UPDATE chat_groups SET name = ?, name_lower = ?, display_name = ?, password_hash = ? WHERE id = ?")) {
+            update.setString(1, plain); update.setString(2, plain.toLowerCase(Locale.ROOT));
+            update.setString(3, decorated); update.setString(4, passwordChanges ? newHash : current.passwordHash());
+            update.setLong(5, id); update.executeUpdate();
+        }
+        return ActionResult.success("Настройки группы обновлены.", loadDetails(c, id), loadMemberUuids(c, id));
+    }
+
     private ActionResult checkPasswordOwner(GroupAccess group, UUID actorUuid) {
         if (group == null) return ActionResult.fail("Группа не найдена.");
         if (!group.ownerUuid().equals(actorUuid)) return ActionResult.fail("Только владелец может менять пароль.");
@@ -369,6 +415,51 @@ public final class GroupStore implements GroupRepository {
         });
     }
 
+    @Override public CompletableFuture<ActionResult> setVoiceMode(long groupId, UUID actorUuid, GroupVoiceMode mode) {
+        java.util.Objects.requireNonNull(mode);
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null) return ActionResult.fail("Группа не найдена.");
+            if (!details.canManage(actorUuid)) return ActionResult.fail("Только владелец или модератор может менять режим голоса.");
+            try (var update = c.prepareStatement("UPDATE chat_groups SET voice_mode=? WHERE id=?")) {
+                update.setInt(1, mode.ordinal()); update.setLong(2, groupId); update.executeUpdate();
+            }
+            return ActionResult.success("Режим голоса обновлён.", loadDetails(c, groupId), loadMemberUuids(c, groupId));
+        });
+    }
+
+    @Override public CompletableFuture<ActionResult> finishVoiceParticipation(long groupId, UUID expectedOwner, UUID replacementOwner) {
+        return store.submit(c -> {
+            GroupDetails details = loadDetails(c, groupId);
+            if (details == null || !details.ownerUuid().equals(expectedOwner)) return ActionResult.fail("Группа изменилась.");
+            List<UUID> members = loadMemberUuids(c, groupId);
+            if (replacementOwner != null) {
+                var member = details.members().stream().filter(m -> m.playerUuid().equals(replacementOwner)).findFirst().orElse(null);
+                if (member == null) return ActionResult.fail("Новый владелец покинул группу.");
+                try (var update = c.prepareStatement("UPDATE chat_groups SET owner_uuid=?,owner_name=? WHERE id=?")) {
+                    update.setString(1, replacementOwner.toString()); update.setString(2, member.playerName()); update.setLong(3, groupId); update.executeUpdate();
+                }
+                return ActionResult.success("Владелец голосовой группы изменён.", loadDetails(c, groupId), members);
+            }
+            boolean localTransaction = c.getAutoCommit();
+            if (localTransaction) c.setAutoCommit(false);
+            try {
+                String key = Long.toString(groupId);
+                for (String sql : List.of(
+                        "DELETE FROM channel_message_visibility WHERE message_id IN (SELECT id FROM channel_messages WHERE channel_type='group' AND channel_key=?)",
+                        "DELETE FROM messenger_hidden_messages WHERE chat_kind='channel' AND message_id IN (SELECT id FROM channel_messages WHERE channel_type='group' AND channel_key=?)",
+                        "DELETE FROM channel_messages WHERE channel_type='group' AND channel_key=?",
+                        "DELETE FROM messenger_dialog_state WHERE dialog_key=?")) {
+                    try (var delete = c.prepareStatement(sql)) { delete.setString(1, sql.contains("dialog_key") ? "group:" + key : key); delete.executeUpdate(); }
+                }
+                try (var delete = c.prepareStatement("DELETE FROM chat_groups WHERE id=?")) { delete.setLong(1, groupId); delete.executeUpdate(); }
+                if (localTransaction) c.commit();
+            } catch (Exception error) { if (localTransaction) c.rollback(); throw error; }
+            finally { if (localTransaction) c.setAutoCommit(true); }
+            return ActionResult.success("Пустая голосовая группа удалена.", null, members);
+        });
+    }
+
     public CompletableFuture<ActionResult> transferOwnership(long groupId, UUID actorUuid, UUID newOwnerUuid) {
         return store.submit(c -> {
             GroupDetails details = loadDetails(c, groupId);
@@ -419,7 +510,7 @@ public final class GroupStore implements GroupRepository {
 
     private List<GroupInfo> queryGroups(Connection c, UUID viewerUuid, String query, boolean onlyMember, int limit) throws SQLException {
         StringBuilder sql = new StringBuilder(
-                "SELECT g.id, COALESCE(g.display_name, g.name) AS name, g.chat_color, g.owner_uuid, g.owner_name, (g.password_hash IS NOT NULL) AS has_pw, "
+                "SELECT g.id, COALESCE(g.display_name, g.name) AS name, g.chat_color, g.voice_mode, g.owner_uuid, g.owner_name, (g.password_hash IS NOT NULL) AS has_pw, "
                         + "(SELECT COUNT(*) FROM chat_group_members m WHERE m.group_id = g.id) AS cnt, "
                         + "EXISTS(SELECT 1 FROM chat_group_members m2 WHERE m2.group_id = g.id AND m2.player_uuid = ?) AS is_mem "
                         + "FROM chat_groups g WHERE 1=1 ");
@@ -451,7 +542,7 @@ public final class GroupStore implements GroupRepository {
                             rs.getInt("has_pw") != 0,
                             rs.getInt("cnt"),
                             rs.getInt("is_mem") != 0,
-                            rs.getInt("chat_color")));
+                            rs.getInt("chat_color"), GroupVoiceMode.fromWire(rs.getInt("voice_mode"))));
                 }
             }
         }
@@ -463,8 +554,9 @@ public final class GroupStore implements GroupRepository {
         boolean hasPassword;
         boolean voiceEnabled;
         int chatColor;
+        GroupVoiceMode voiceMode;
         try (var ps = c.prepareStatement(
-                "SELECT COALESCE(display_name, name) AS name, chat_color, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw, voice_enabled FROM chat_groups WHERE id = ?")) {
+                "SELECT COALESCE(display_name, name) AS name, chat_color, owner_uuid, owner_name, (password_hash IS NOT NULL) AS has_pw, voice_enabled, voice_mode FROM chat_groups WHERE id = ?")) {
             ps.setLong(1, groupId);
             try (var rs = ps.executeQuery()) {
                 if (!rs.next()) return null;
@@ -474,6 +566,7 @@ public final class GroupStore implements GroupRepository {
                 hasPassword = rs.getInt("has_pw") != 0;
                 voiceEnabled = rs.getInt("voice_enabled") != 0;
                 chatColor = rs.getInt("chat_color");
+                voiceMode = GroupVoiceMode.fromWire(rs.getInt("voice_mode"));
             }
         }
         List<GroupMember> members = new ArrayList<>();
@@ -489,7 +582,7 @@ public final class GroupStore implements GroupRepository {
                 }
             }
         }
-        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, voiceEnabled, chatColor, members);
+        return new GroupDetails(groupId, name, UUID.fromString(ownerUuid), ownerName, hasPassword, voiceEnabled, chatColor, members, voiceMode);
     }
 
     private List<UUID> loadMemberUuids(Connection c, long groupId) throws SQLException {

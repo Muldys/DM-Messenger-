@@ -2,12 +2,13 @@ package dmmessenger.client.ui;
 
 import dmmessenger.client.audio.VoiceAudioEngine;
 import dmmessenger.format.NoticeText;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.text.MutableText;
-import net.minecraft.text.Text;
-import net.minecraft.text.TranslatableTextContent;
 import dmmessenger.groups.GroupAppearance;
 import dmmessenger.network.TabsSyncPayload;
+import dmmessenger.network.TabsSyncPayload.TabEntry;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import dmmessenger.client.ClientTabStore;
 
 public final class ModText {
@@ -33,19 +34,19 @@ public final class ModText {
         };
     }
 
-    static Text tabText(TabsSyncPayload.TabEntry tab) {
+    static Component tabText(TabsSyncPayload.TabEntry tab) {
         return tab.id().startsWith("group:") ? GroupAppearance.renderName(tab.displayName(), tab.chatColor())
-                : Text.literal(tabTitle(tab.id(), tab.displayName()));
+                : Component.literal(tabTitle(tab.id(), tab.displayName()));
     }
 
-    static Text dialogText(String id, String fallback) {
+    static Component dialogText(String id, String fallback) {
         if (id.startsWith("group:")) {
             for (var tab : ClientTabStore.get().tabs()) {
                 if (tab.id().equals(id)) return tabText(tab);
             }
             return GroupAppearance.renderName(fallback, GroupAppearance.DEFAULT_COLOR);
         }
-        return Text.literal(dialogTitle(id, fallback));
+        return Component.literal(dialogTitle(id, fallback));
     }
 
     static String localizePreview(String preview) {
@@ -62,13 +63,13 @@ public final class ModText {
     }
 
     /** Translate only structured mod labels, keeping player text and click styles intact. */
-    public static Text localizeChatMessage(Text message) {
+    public static Component localizeChatMessage(Component message) {
         return ChatLinks.linkify(localizeChatMessage(message, isEnglish()));
     }
 
-    static Text localizeChatMessage(Text message, boolean english) {
-        MutableText localized;
-        if (message.getContent() instanceof TranslatableTextContent content) {
+    static Component localizeChatMessage(Component message, boolean english) {
+        MutableComponent localized;
+        if (message.getContents() instanceof TranslatableContents content) {
             String notice = switch (content.getKey()) {
                 case "dmmessenger.protocol.incompatible" -> english
                         ? "[DM] Incompatible DM Messenger versions. Update your client or use regular chat."
@@ -86,23 +87,23 @@ public final class ModText {
                 default -> null;
             };
             if ("dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
-                localized = Text.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + content.getArgs()[0] + "]");
+                localized = Component.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + content.getArgs()[0] + "]");
             } else {
-                localized = notice == null ? MutableText.of(message.getContent()) : localizedNotice(notice);
+                localized = notice == null ? MutableComponent.create(message.getContents()) : localizedNotice(notice);
             }
         } else {
-            localized = MutableText.of(message.getContent());
+            localized = MutableComponent.create(message.getContents());
         }
         localized.setStyle(message.getStyle());
-        for (Text child : message.getSiblings()) localized.append(localizeChatMessage(child, english));
+        for (Component child : message.getSiblings()) localized.append(localizeChatMessage(child, english));
         return localized;
     }
 
-    private static MutableText localizedNotice(String notice) {
-        if (!notice.startsWith(NoticeText.PREFIX)) return Text.literal(notice);
-        return Text.empty()
-                .append(Text.literal(NoticeText.PREFIX).styled(style -> style.withColor(NoticeText.PREFIX_COLOR)))
-                .append(Text.literal(notice.substring(NoticeText.PREFIX.length())));
+    private static MutableComponent localizedNotice(String notice) {
+        if (!notice.startsWith(NoticeText.PREFIX)) return Component.literal(notice);
+        return Component.empty()
+                .append(Component.literal(NoticeText.PREFIX).withStyle(style -> style.withColor(NoticeText.PREFIX_COLOR)))
+                .append(Component.literal(notice.substring(NoticeText.PREFIX.length())));
     }
 
     private static boolean isEnglish() {
@@ -110,9 +111,9 @@ public final class ModText {
             case "en" -> true;
             case "ru" -> false;
             default -> {
-                MinecraftClient client = MinecraftClient.getInstance();
+                Minecraft client = Minecraft.getInstance();
                 String language = client != null && client.getLanguageManager() != null
-                        ? client.getLanguageManager().getLanguage() : null;
+                        ? client.getLanguageManager().getSelected() : null;
                 yield language != null && !language.startsWith("ru")
                         && !language.startsWith("uk") && !language.startsWith("be");
             }

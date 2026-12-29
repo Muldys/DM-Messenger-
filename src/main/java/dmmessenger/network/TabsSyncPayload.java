@@ -3,20 +3,19 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
-
 import java.util.List;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload synchronizing the list of chat tabs available to the player.
  */
-public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPayload {
-    public static final Id<TabsSyncPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "tabs_sync"));
+public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPacketPayload {
+    public static final Type<TabsSyncPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "tabs_sync"));
 
-    public static final PacketCodec<RegistryByteBuf, TabsSyncPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, TabsSyncPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.TABS_SYNC, TabsSyncPayload::toProtocol, TabsSyncPayload::fromProtocol
     );
 
@@ -25,7 +24,7 @@ public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPayload {
             this(id, displayName, defaultChannel, unreadCounter, dmmessenger.groups.GroupAppearance.DEFAULT_COLOR);
         }
 
-        public static final PacketCodec<RegistryByteBuf, TabEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<RegistryFriendlyByteBuf, TabEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.TAB_ENTRY, TabEntry::toProtocol, TabEntry::fromProtocol
         );
 
@@ -48,7 +47,7 @@ public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPayload {
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

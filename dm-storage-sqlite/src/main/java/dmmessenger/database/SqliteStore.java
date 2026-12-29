@@ -32,7 +32,9 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             "/db/migrations/V007__group_appearance.sql",
             "/db/migrations/V008__group_moderators.sql",
             "/db/migrations/V009__report_participants.sql",
-            "/db/migrations/V010__channel_audience.sql"
+            "/db/migrations/V010__channel_audience.sql",
+            "/db/migrations/V011__group_names.sql",
+            "/db/migrations/V012__group_voice_mode.sql"
     };
     private static final String REPORT_COLUMNS =
             "id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z, "
@@ -212,6 +214,11 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             try (var statement = connection.createStatement()) {
                 statement.execute("VACUUM INTO '" + backup.toString().replace("'", "''") + "'");
             }
+            boolean rebuildingGroups = version == 11;
+            if (rebuildingGroups) try (var statement = connection.createStatement()) {
+                // SQLite requires this outside the transaction when replacing a referenced table.
+                statement.execute("PRAGMA foreign_keys=OFF");
+            }
             connection.setAutoCommit(false);
             try {
                 try (var statement = connection.createStatement()) {
@@ -223,18 +230,24 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
                     insert.setString(3, checksum);
                     insert.executeUpdate();
                 }
+                if (rebuildingGroups) try (var statement = connection.createStatement(); var violations = statement.executeQuery("PRAGMA foreign_key_check")) {
+                    if (violations.next()) throw new SQLException("Group migration would break foreign keys");
+                }
                 connection.commit();
             } catch (Exception error) {
                 try { connection.rollback(); } catch (SQLException rollback) { error.addSuppressed(rollback); }
                 throw error;
-            } finally { connection.setAutoCommit(true); }
+            } finally {
+                connection.setAutoCommit(true);
+                if (rebuildingGroups) try (var statement = connection.createStatement()) { statement.execute("PRAGMA foreign_keys=ON"); }
+            }
         }
     }
 
     public String engineVersion() { return engineVersion; }
     public String backendName() { return "mysql".equals(options.backend()) ? "MySQL" : "SQLite"; }
     public String schemaVersion() {
-        return "mysql".equals(options.backend()) ? "V001" : String.format(Locale.ROOT, "V%03d", MIGRATIONS.length);
+        return "mysql".equals(options.backend()) ? "V003" : String.format(Locale.ROOT, "V%03d", MIGRATIONS.length);
     }
     public String engineDescription() { return backendName() + " " + engineVersion; }
 

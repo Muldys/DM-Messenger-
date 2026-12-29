@@ -5,12 +5,12 @@ import dmmessenger.messenger.MessengerRepository.SavedMessage;
 import dmmessenger.network.MessengerEventPayload;
 import dmmessenger.network.MessengerHistoryPayload;
 import io.netty.buffer.Unpooled;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.registry.DynamicRegistryManager;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.UUID;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -41,7 +41,7 @@ class MessengerVoiceEntryTest {
 
     private static void assertRoundTrip(String dialog, String title, MessengerHistoryPayload.MessageEntry entry,
                                         MessengerHistoryPayload.MessageEntry expected) {
-        var buffer = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             MessengerEventPayload.CODEC.encode(buffer, new MessengerEventPayload(dialog, title, "", true, entry));
             assertEquals(expected, MessengerEventPayload.CODEC.decode(buffer).message());

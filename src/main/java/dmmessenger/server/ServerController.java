@@ -4,20 +4,20 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dmmessenger.network.*;
 import dmmessenger.platform.ServerPlatform;
-import net.minecraft.command.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.CommandManager;
-import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.server.network.ServerPlayerEntity;
-
+import net.minecraft.server.level.ServerPlayer;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Common Minecraft server lifecycle, commands and packet dispatch. Call on the server thread. */
 public final class ServerController {
     private ServerRuntime runtime;
     private ServerPlatform platform;
-    private CommandDispatcher<ServerCommandSource> pendingCommands;
+    private CommandDispatcher<CommandSourceStack> pendingCommands;
 
     public ServerRuntime runtime() { return runtime; }
 
@@ -56,13 +56,13 @@ public final class ServerController {
 
     public void tick() { if (runtime != null) runtime.tick(); }
 
-    public boolean onChat(ServerPlayerEntity sender, String message) {
+    public boolean onChat(ServerPlayer sender, String message) {
         if (runtime == null) return true;
         runtime.chat().handleChatMessage(sender, message);
         return false;
     }
 
-    public void join(ServerPlayerEntity player) {
+    public void join(ServerPlayer player) {
         if (runtime != null) runtime.onPlayerJoin(player);
     }
 
@@ -70,7 +70,7 @@ public final class ServerController {
         if (runtime != null) runtime.unregisterClient(player);
     }
 
-    public void registerCommands(CommandDispatcher<ServerCommandSource> dispatcher) {
+    public void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
         // The dispatcher exists before the database opens. Preserve vanilla
         // commands until the selected backend has started successfully.
         if (runtime == null) {
@@ -88,130 +88,130 @@ public final class ServerController {
                     || "r".equals(name) || "msgt".equals(name) || "messenger".equals(name);
         });
         for (String alias : new String[]{"dmmessenger", "dmmes"}) {
-            dispatcher.register(CommandManager.literal(alias)
+            dispatcher.register(Commands.literal(alias)
                     .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.reload"))
-                    .then(CommandManager.literal("status").executes(context -> runtime.status(context.getSource())))
-                    .then(CommandManager.literal("config-language")
-                            .then(CommandManager.argument("language", StringArgumentType.word())
-                                    .suggests((ctx, builder) -> CommandSource.suggestMatching(java.util.List.of("ru", "en", "auto"), builder))
+                    .then(Commands.literal("status").executes(context -> runtime.status(context.getSource())))
+                    .then(Commands.literal("config-language")
+                            .then(Commands.argument("language", StringArgumentType.word())
+                                    .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(java.util.List.of("ru", "en", "auto"), builder))
                                     .executes(context -> runtime.setConfigLanguage(context.getSource(),
                                             StringArgumentType.getString(context, "language")))))
-                    .then(CommandManager.literal("reload").executes(context -> runtime.reload(context.getSource()))));
+                    .then(Commands.literal("reload").executes(context -> runtime.reload(context.getSource()))));
         }
         for (boolean moderation : new boolean[]{false, true}) {
-            dispatcher.register(CommandManager.literal(moderation ? "adminvoicemes" : "genvoicemes")
+            dispatcher.register(Commands.literal(moderation ? "adminvoicemes" : "genvoicemes")
                     .requires(source -> runtime != null && runtime.permissions().allowed(source,
                             moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle"))
-                    .then(CommandManager.literal("on").executes(context -> runtime.setChatVoice(context.getSource(), moderation, true)))
-                    .then(CommandManager.literal("off").executes(context -> runtime.setChatVoice(context.getSource(), moderation, false))));
+                    .then(Commands.literal("on").executes(context -> runtime.setChatVoice(context.getSource(), moderation, true)))
+                    .then(Commands.literal("off").executes(context -> runtime.setChatVoice(context.getSource(), moderation, false))));
         }
-        dispatcher.register(CommandManager.literal("ac")
+        dispatcher.register(Commands.literal("ac")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.admin.send"))
-                .then(CommandManager.argument("message", StringArgumentType.greedyString())
+                .then(Commands.argument("message", StringArgumentType.greedyString())
                         .executes(context -> runtime.chat().handleAdminCommand(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "message")))));
-        dispatcher.register(CommandManager.literal("report")
+        dispatcher.register(Commands.literal("report")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.report.create"))
                 .executes(context -> runtime.createReport(context.getSource(), ""))
-                .then(CommandManager.argument("message", StringArgumentType.greedyString())
+                .then(Commands.argument("message", StringArgumentType.greedyString())
                         .executes(context -> runtime.createReport(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "message")))));
-        dispatcher.register(CommandManager.literal("reports")
+        dispatcher.register(Commands.literal("reports")
                 .requires(source -> runtime != null && (runtime.permissions().allowed(source, "dmmessenger.report.view.own")
                         || runtime.permissions().allowed(source, "dmmessenger.report.view.all")))
                 .executes(context -> runtime.listReports(context.getSource())));
-        dispatcher.register(CommandManager.literal("myreports")
+        dispatcher.register(Commands.literal("myreports")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.report.view.own"))
                 .executes(context -> runtime.openMyReports(context.getSource())));
-        dispatcher.register(CommandManager.literal("groups")
+        dispatcher.register(Commands.literal("groups")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.groups.use"))
                 .executes(context -> runtime.openGroupsGui(context.getSource())));
 
         for (String pmAlias : java.util.List.of("msg", "m", "tell", "w")) {
-            dispatcher.register(CommandManager.literal(pmAlias)
+            dispatcher.register(Commands.literal(pmAlias)
                     .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.private.send"))
-                    .then(CommandManager.argument("player", StringArgumentType.word())
-                            .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
-                            .then(CommandManager.argument("message", StringArgumentType.greedyString())
+                    .then(Commands.argument("player", StringArgumentType.word())
+                            .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(ctx.getSource().getOnlinePlayerNames(), builder))
+                            .then(Commands.argument("message", StringArgumentType.greedyString())
                                     .executes(context -> runtime.sendPrivateMessage(
                                             context.getSource(),
                                             StringArgumentType.getString(context, "player"),
                                             StringArgumentType.getString(context, "message"))))));
         }
-        dispatcher.register(CommandManager.literal("r")
+        dispatcher.register(Commands.literal("r")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.private.send"))
-                .then(CommandManager.argument("message", StringArgumentType.greedyString())
+                .then(Commands.argument("message", StringArgumentType.greedyString())
                         .executes(context -> runtime.replyPrivateMessage(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "message")))));
-        dispatcher.register(CommandManager.literal("msgt")
+        dispatcher.register(Commands.literal("msgt")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.private.toggle"))
                 .executes(context -> runtime.togglePrivateMessages(context.getSource())));
-        dispatcher.register(CommandManager.literal("messenger")
+        dispatcher.register(Commands.literal("messenger")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.private.send"))
                 .executes(context -> runtime.openMessenger(context.getSource(), null))
-                .then(CommandManager.argument("player", StringArgumentType.word())
-                        .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
+                .then(Commands.argument("player", StringArgumentType.word())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(ctx.getSource().getOnlinePlayerNames(), builder))
                         .executes(context -> runtime.openMessenger(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "player")))));
-        dispatcher.register(CommandManager.literal("ignore")
+        dispatcher.register(Commands.literal("ignore")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.ignore.use"))
-                .then(CommandManager.argument("player", StringArgumentType.word())
-                        .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
+                .then(Commands.argument("player", StringArgumentType.word())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(ctx.getSource().getOnlinePlayerNames(), builder))
                         .executes(context -> runtime.toggleIgnore(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "player")))));
-        dispatcher.register(CommandManager.literal("mute")
+        dispatcher.register(Commands.literal("mute")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.mute"))
-                .then(CommandManager.argument("player", StringArgumentType.word())
-                        .suggests((ctx, builder) -> CommandSource.suggestMatching(ctx.getSource().getPlayerNames(), builder))
+                .then(Commands.argument("player", StringArgumentType.word())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(ctx.getSource().getOnlinePlayerNames(), builder))
                         .executes(context -> runtime.mutePlayer(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "player"),
                                 null))
-                        .then(CommandManager.argument("args", StringArgumentType.greedyString())
-                                .suggests((ctx, builder) -> CommandSource.suggestMatching(
+                        .then(Commands.argument("args", StringArgumentType.greedyString())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
                                         java.util.List.of("5m", "15m", "1h", "1d", "perm"), builder))
                                 .executes(context -> runtime.mutePlayer(
                                         context.getSource(),
                                         StringArgumentType.getString(context, "player"),
                                         StringArgumentType.getString(context, "args"))))));
-        dispatcher.register(CommandManager.literal("unmute")
+        dispatcher.register(Commands.literal("unmute")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.unmute"))
-                .then(CommandManager.argument("player", StringArgumentType.word())
+                .then(Commands.argument("player", StringArgumentType.word())
                         .suggests((ctx, builder) -> {
                             java.util.Set<String> names = new java.util.LinkedHashSet<>();
                             if (runtime != null) names.addAll(runtime.mutedPlayerNames());
-                            names.addAll(ctx.getSource().getPlayerNames());
-                            return CommandSource.suggestMatching(names, builder);
+                            names.addAll(ctx.getSource().getOnlinePlayerNames());
+                            return SharedSuggestionProvider.suggest(names, builder);
                         })
                         .executes(context -> runtime.unmutePlayer(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "player")))));
-        dispatcher.register(CommandManager.literal("customnickname")
+        dispatcher.register(Commands.literal("customnickname")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.customnickname"))
-                .then(CommandManager.argument("nickname", StringArgumentType.greedyString())
-                        .suggests((ctx, builder) -> CommandSource.suggestMatching(java.util.List.of("reset"), builder))
+                .then(Commands.argument("nickname", StringArgumentType.greedyString())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(java.util.List.of("reset"), builder))
                         .executes(context -> runtime.setCustomNickname(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "nickname")))));
-        dispatcher.register(CommandManager.literal("murestart")
+        dispatcher.register(Commands.literal("murestart")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.murestart"))
-                .then(CommandManager.argument("time", StringArgumentType.word())
-                        .suggests((ctx, builder) -> CommandSource.suggestMatching(
+                .then(Commands.argument("time", StringArgumentType.word())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
                                 java.util.List.of("10s", "30s", "1m", "5m", "cancel"), builder))
                         .executes(context -> runtime.scheduleRestart(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "time")))));
         for (String modeAlias : java.util.List.of("chatmode", "ch")) {
-            dispatcher.register(CommandManager.literal(modeAlias)
+            dispatcher.register(Commands.literal(modeAlias)
                     .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.general"))
                     .executes(context -> runtime.setChatMode(context.getSource(), null))
-                    .then(CommandManager.argument("mode", StringArgumentType.word())
-                            .suggests((ctx, builder) -> CommandSource.suggestMatching(
+                    .then(Commands.argument("mode", StringArgumentType.word())
+                            .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
                                     java.util.List.of("local", "global"), builder))
                             .executes(context -> runtime.setChatMode(
                                     context.getSource(),
@@ -219,39 +219,39 @@ public final class ServerController {
         }
     }
 
-    public void receive(ServerPlayerEntity player, HelloPayload payload) {
+    public void receive(ServerPlayer player, HelloPayload payload) {
         if (runtime == null) return;
-        if (!runtime.acceptHandshake(player.getUuid())) return;
-        runtime.unregisterClient(player.getUuid());
+        if (!runtime.acceptHandshake(player.getUUID())) return;
+        runtime.unregisterClient(player.getUUID());
         var negotiated = dmmessenger.protocol.ProtocolVersion.negotiate(payload.message());
         if (negotiated.isEmpty()) {
-            player.sendMessage(dmmessenger.format.ChatFormatter.translatableNotice(
+            player.sendSystemMessage(dmmessenger.format.ChatFormatter.translatableNotice(
                     "dmmessenger.protocol.incompatible", "Версии DM Messenger несовместимы. Обновите клиент или пользуйтесь обычным чатом."), false);
             return;
         }
         if (!platform.canSend(player, WelcomePayload.ID)) return;
-        runtime.registerClient(player.getUuid(), negotiated.get().capabilities());
+        runtime.registerClient(player.getUUID(), negotiated.get().capabilities());
         platform.send(player, new WelcomePayload(negotiated.get().protocol(), negotiated.get().capabilities()));
         runtime.syncTabs(player);
     }
 
-    public void receive(ServerPlayerEntity player, TabChatSendPayload payload) {
+    public void receive(ServerPlayer player, TabChatSendPayload payload) {
         if (runtime != null) runtime.chat().handleTabChat(player, payload.tabId(), payload.message());
     }
 
-    public void receive(ServerPlayerEntity player, GroupActionPayload payload) {
+    public void receive(ServerPlayer player, GroupActionPayload payload) {
         if (runtime != null) runtime.handleGroupAction(player, payload);
     }
 
-    public void receive(ServerPlayerEntity player, MessengerActionPayload payload) {
+    public void receive(ServerPlayer player, MessengerActionPayload payload) {
         if (runtime != null) runtime.handleMessengerAction(player, payload);
     }
 
-    public void receive(ServerPlayerEntity player, VoiceSendPayload payload) {
+    public void receive(ServerPlayer player, VoiceSendPayload payload) {
         if (runtime != null) runtime.handleVoiceSend(player, payload);
     }
 
-    public void receive(ServerPlayerEntity player, VoiceRequestPayload payload) {
+    public void receive(ServerPlayer player, VoiceRequestPayload payload) {
         if (runtime != null) runtime.handleVoiceRequest(player, payload);
     }
 }

@@ -102,14 +102,14 @@ class MysqlRepositoryIntegrationTest {
         try (var mysql = open(); var sqlite = new SqliteStore(directory.resolve("parity.db"), 5000, 64)) {
             await(sqlite.initialize());
             assertEquals("MySQL", mysql.backendName());
-            assertEquals("V001", mysql.schemaVersion());
+            assertEquals("V003", mysql.schemaVersion());
             assertEquals("MySQL " + mysql.engineVersion(), mysql.engineDescription());
             assertEquals("SQLite", sqlite.backendName());
-            assertEquals("V010", sqlite.schemaVersion());
+            assertEquals("V012", sqlite.schemaVersion());
             assertEquals("SQLite " + sqlite.engineVersion(), sqlite.engineDescription());
             migrations = versions(mysql, "dm_schema_migrations");
-            assertEquals(List.of("1"), migrations);
-            assertEquals(10, versions(sqlite, "schema_migrations").size());
+            assertEquals(List.of("1", "2", "3"), migrations);
+            assertEquals(12, versions(sqlite, "schema_migrations").size());
             for (String table : List.of("reports", "chat_groups", "chat_group_members", "private_messages",
                     "channel_messages", "voice_notes", "messenger_dialog_state"))
                 assertEquals(columns(sqlite, table), columns(mysql, table), table);

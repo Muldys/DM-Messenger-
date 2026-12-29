@@ -4,6 +4,8 @@ import dmmessenger.config.LiveVoiceOptions;
 import dmmessenger.voice.LiveVoiceFrame;
 import dmmessenger.voice.LiveVoiceHub;
 import dmmessenger.voice.LiveVoiceSession;
+import dmmessenger.voice.group.VoiceGroupControl;
+import dmmessenger.voice.call.VoiceConversation;
 import io.github.jaredmdobson.concentus.OpusApplication;
 import io.github.jaredmdobson.concentus.OpusEncoder;
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +42,94 @@ import static org.junit.jupiter.api.Assertions.*;
 /** Real loopback UDP; independent client framing/JCA and real Opus, without audio devices. */
 @Timeout(15)
 class SimpleVoiceServerTest {
+    @Test void nativeGroupRequestsAreAuthenticatedBoundedAndPasswordsRemainUnlogged() throws Exception {
+        var requests = new LinkedBlockingQueue<VoiceGroupControl.Request>();
+        server.setGroupRequests(requests::offer);
+        Client alice = addClient("Alice", 0); handshake(alice);
+        // CHECKED is written before the worker requests its initial catalogue. Wait for that callback,
+        // rather than racing a queue clear against the remainder of the handshake command.
+        var initial = requests.poll(3, TimeUnit.SECONDS); assertNotNull(initial);
+        assertEquals(VoiceGroupControl.Action.LIST, initial.action());
+        assertEquals(alice.session.sessionId(), initial.sessionId());
+        byte[] create = SimpleVoicePackets.encode(out -> {
+            SimpleVoicePackets.text(out, "Room"); out.writeBoolean(true); SimpleVoicePackets.text(out, "secret"); out.writeShort(0);
+        });
+        server.receiveTcp(alice.session.playerId(), UUID.randomUUID(), SimpleVoicePackets.CREATE_GROUP, create);
+        assertNull(requests.poll(100, TimeUnit.MILLISECONDS));
+        server.receiveTcp(alice.session.playerId(), alice.session.sessionId(), SimpleVoicePackets.CREATE_GROUP, create);
+        VoiceGroupControl.Request request;
+        do { request = requests.poll(3, TimeUnit.SECONDS); assertNotNull(request); }
+        while (request.action() == VoiceGroupControl.Action.LIST);
+        assertEquals(VoiceGroupControl.Action.CREATE, request.action());
+        assertEquals(alice.session.playerId(), request.playerId()); assertEquals("secret", request.password());
+        assertFalse(request.toString().contains("secret"));
+        byte[] malformed = Arrays.copyOf(create, create.length + 1);
+        server.receiveTcp(alice.session.playerId(), alice.session.sessionId(), SimpleVoicePackets.CREATE_GROUP, malformed);
+        assertNull(requests.poll(100, TimeUnit.MILLISECONDS));
+    }
+
+    @Test void groupEpochRekeysTransportAndOldMicrophonePacketsCannotLeakBackToProximity() throws Exception {
+        server.setGroupRequests(ignored -> { });
+        Client alice = addClient("Alice", 0); Peer bob = addPeer("DM", 5); handshake(alice);
+        UUID room = UUID.randomUUID();
+        hub.publishConversations(List.of(new VoiceConversation(room, VoiceConversation.Kind.GROUP, 7, Map.of(
+                alice.session.playerId(), new VoiceConversation.Participant(alice.session.playerId(), alice.session.sessionId(), true, true),
+                bob.session.playerId(), new VoiceConversation.Participant(bob.session.playerId(), bob.session.sessionId(), true, true)))));
+        var group = new VoiceGroupControl.Group(room, "Room", false, alice.session.playerId(), "Alice", List.of());
+        byte[] publicKey = alice.secret.clone(); UUID publicSource = hub.sourceForPlayer(alice.session.playerId()).sourceId();
+        // Authority already changed but the adapter snapshot has not: old public input must be dropped.
+        sendMic(alice, 1, opus(), false); barrier(alice); assertNoDelivery(bob);
+        server.publishGroups(alice.session.playerId(), alice.session.sessionId(),
+                new VoiceGroupControl.Snapshot(List.of(group), room, hub.audioScope(room), "OK"));
+        acceptRenewedSecret(alice);
+        assertFalse(Arrays.equals(publicKey, alice.secret));
+        assertNotEquals(publicSource, hub.sourceForPlayer(alice.session.playerId()).sourceId());
+        assertTrue(server.connectedSession(alice.session.playerId(), alice.session.sessionId()));
+        sendMic(alice, 0, opus(), false); assertArrayEquals(opus(), take(bob).frame().opus());
+        relay(bob, 0, opus()); assertEquals(3, awaitPacket(alice, 3)[0]);
+        byte[] groupKey = alice.secret.clone();
+        hub.publishConversations(List.of());
+        // A grouped input is not allowed into proximity even before the next snapshot arrives.
+        sendMic(alice, 1, opus(), false); barrier(alice); assertNoDelivery(bob);
+        server.publishGroups(alice.session.playerId(), alice.session.sessionId(),
+                new VoiceGroupControl.Snapshot(List.of(group), null, null, "OK"));
+        acceptRenewedSecret(alice);
+        send(alice, mic(2, opus(), false), groupKey); barrier(alice); assertNoDelivery(bob);
+        sendMic(alice, 0, opus(), false); assertEquals(0, take(bob).frame().sequence());
+    }
+
+    @Test void normalAndOpenRoomsReceiveOutsideVoiceSpatiallyAndOnlyOpenMirrorsTheirMicOutside() throws Exception {
+        Client alice = addClient("Member", 0); Peer bob = addPeer("Outside", 5);
+        server.setGroupRequests(request -> { }); handshake(alice);
+        UUID room = UUID.randomUUID();
+        var members = Map.of(alice.session.playerId(), new VoiceConversation.Participant(alice.session.playerId(),alice.session.sessionId(),true,true));
+        for (var mode : List.of(dmmessenger.groups.GroupVoiceMode.NORMAL, dmmessenger.groups.GroupVoiceMode.OPEN)) {
+            hub.publishConversations(List.of(new VoiceConversation(room,VoiceConversation.Kind.GROUP,7,members,"",mode)));
+            var group = new VoiceGroupControl.Group(room,"Room",false,alice.session.playerId(),"Member",List.of(),mode);
+            server.publishGroups(alice.session.playerId(),alice.session.sessionId(),
+                    new VoiceGroupControl.Snapshot(List.of(group),room,hub.audioScope(room),"OK"));
+            acceptRenewedSecret(alice);
+            relay(bob,mode.ordinal()+1,opus());
+            assertEquals(2,awaitPacket(alice,2)[0],"Outside voice must remain a distance-limited PlayerSoundPacket");
+            sendMic(alice,0,opus(),false);
+            if (mode == dmmessenger.groups.GroupVoiceMode.OPEN) {
+                var delivered = take(bob); assertNull(hub.deliveryScope(delivered));
+            } else assertNoDelivery(bob);
+        }
+    }
+
+    private void acceptRenewedSecret(Client client) throws Exception {
+        long deadline = System.nanoTime() + WAIT;
+        boolean found = false;
+        while (System.nanoTime() < deadline) {
+            var message = tcp.poll(30, TimeUnit.MILLISECONDS);
+            if (message != null && message.playerId().equals(client.session.playerId()) && message.channel().equals(SimpleVoicePackets.SECRET)) {
+                client.secret = reader(message.payload()).readNBytes(16); found = true; break;
+            }
+        }
+        assertTrue(found, "No epoch rekey received");
+        send(client, auth(client)); awaitPacket(client, 6); barrier(client);
+    }
     private static final long WAIT = TimeUnit.SECONDS.toNanos(3);
     private static final SecureRandom RANDOM = new SecureRandom();
     private final LiveVoiceHub hub = new LiveVoiceHub(32);
@@ -345,7 +435,7 @@ class SimpleVoiceServerTest {
                 byte[] plain = receive(client);
                 if (Byte.toUnsignedInt(plain[0]) == type) return plain;
                 if (plain[0] == 8) send(client, plain);
-            } catch (SocketTimeoutException ignored) { }
+            } catch (SocketTimeoutException | javax.crypto.AEADBadTagException ignored) { }
         }
         throw new AssertionError("No UDP packet type " + type);
     }

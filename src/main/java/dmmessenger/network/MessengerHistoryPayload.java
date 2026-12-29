@@ -3,12 +3,11 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
-
 import java.util.List;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload delivering a page of private message history for an open dialog.
@@ -20,10 +19,10 @@ public record MessengerHistoryPayload(
         boolean online,
         boolean hasMore,
         List<MessageEntry> messages
-) implements CustomPayload {
-    public static final Id<MessengerHistoryPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_history"));
+) implements CustomPacketPayload {
+    public static final Type<MessengerHistoryPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "messenger_history"));
 
-    public static final PacketCodec<RegistryByteBuf, MessengerHistoryPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, MessengerHistoryPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.MESSENGER_HISTORY, MessengerHistoryPayload::toProtocol, MessengerHistoryPayload::fromProtocol
     );
 
@@ -36,7 +35,7 @@ public record MessengerHistoryPayload(
             long createdAt,
             boolean read
     ) {
-        public static final PacketCodec<RegistryByteBuf, MessageEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<RegistryFriendlyByteBuf, MessageEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.MESSAGE_ENTRY, MessageEntry::toProtocol, MessageEntry::fromProtocol
         );
 
@@ -61,7 +60,7 @@ public record MessengerHistoryPayload(
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

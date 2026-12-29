@@ -1,12 +1,13 @@
 package dmmessenger.client;
 
-import net.minecraft.Bootstrap;
 import net.minecraft.SharedConstants;
-import net.minecraft.client.gui.hud.ChatHudLine;
-import net.minecraft.client.gui.hud.MessageIndicator;
-import net.minecraft.text.ClickEvent;
-import net.minecraft.text.HoverEvent;
-import net.minecraft.text.Text;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.multiplayer.chat.GuiMessageTag;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -24,8 +25,8 @@ class ClientChatHistoryTest {
 
     @BeforeAll
     static void bootstrapMinecraft() {
-        SharedConstants.createGameVersion();
-        Bootstrap.initialize();
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
     }
 
     @Test
@@ -45,16 +46,16 @@ class ClientChatHistoryTest {
     @Test
     void preservesNativeClickHoverAndInsertionAcrossTabRefreshes() {
         history.setTabs(Set.of("general", "admin"));
-        var link = new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.test/editor");
-        var hover = new HoverEvent(HoverEvent.Action.SHOW_TEXT, Text.literal("Open editor"));
-        var notice = new ChatHudLine(17, Text.literal("Editor: ").append(Text.literal("open").styled(style -> style
-                .withClickEvent(link).withHoverEvent(hover).withInsertion("editor").withUnderline(true))),
-                null, MessageIndicator.system());
+        var link = new ClickEvent.OpenUrl(java.net.URI.create("https://example.test/editor"));
+        var hover = new HoverEvent.ShowText(Component.literal("Open editor"));
+        var notice = new GuiMessage(17, Component.literal("Editor: ").append(Component.literal("open").withStyle(style -> style
+                .withClickEvent(link).withHoverEvent(hover).withInsertion("editor").withUnderlined(true))),
+                null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.system());
         history.addNativeMessage(notice);
         history.addTabMessage("general", line("tab message"));
 
         for (String tab : List.of("general", "admin", "general")) {
-            var displayed = history.visibleLines(tab, text -> Text.empty().append("Translated: ").append(text));
+            var displayed = history.visibleLines(tab, text -> Component.empty().append("Translated: ").append(text));
             assertSame(notice, displayed.getLast());
             if (tab.equals("general")) {
                 assertEquals("Translated: tab message", displayed.getFirst().content().getString());
@@ -115,7 +116,7 @@ class ClientChatHistoryTest {
                 .map(line -> line.content().getString()).toList();
     }
 
-    private static ChatHudLine line(String message) {
-        return new ChatHudLine(42, Text.literal(message), null, MessageIndicator.system());
+    private static GuiMessage line(String message) {
+        return new GuiMessage(42, Component.literal(message), null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.system());
     }
 }

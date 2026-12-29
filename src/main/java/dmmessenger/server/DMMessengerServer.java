@@ -21,7 +21,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
     public void onInitializeServer() {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             if (!FabricLoader.getInstance().isModLoaded("luckperms"))
-                throw new IllegalStateException("DM Messenger: установите серверный LuckPerms для Fabric");
+                throw new IllegalStateException("DM Messenger: установите серверный LuckPerms для вашей версии Fabric");
             if (!controller.start(server, ConfigPaths.serverDirectory(FabricLoader.getInstance().getConfigDir()),
                     new FabricServerPlatform())) return;
             ServerRuntime started = controller.runtime();
@@ -34,7 +34,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> controller.registerCommands(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> controller.tick());
         ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, sender, params) ->
-                controller.onChat(sender, message.getContent().getString()));
+                controller.onChat(sender, message.decoratedContent().getString()));
         ServerPlayNetworking.registerGlobalReceiver(HelloPayload.ID, (payload, context) ->
                 controller.receive(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(TabChatSendPayload.ID, (payload, context) ->
@@ -48,7 +48,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(VoiceRequestPayload.ID, (payload, context) ->
                 controller.receive(context.player(), payload));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> controller.join(handler.player));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> controller.disconnect(handler.player.getUuid()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> controller.disconnect(handler.player.getUUID()));
         DMMessenger.LOGGER.info("DM Messenger: адаптер Fabric зарегистрирован; протокол {}", HelloPayload.PROTOCOL);
     }
 }

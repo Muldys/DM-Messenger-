@@ -1,15 +1,19 @@
 plugins {
-    id 'dev.architectury.loom' version '1.10.455' apply false
+    id 'java'
+    id 'net.minecraftforge.gradle' version '7.0.42'
+    id 'net.minecraftforge.jarjar' version '0.2.3'
 }
-
-ext.'loom.platform' = 'forge'
-apply plugin: 'dev.architectury.loom'
 
 group = rootProject.group
 version = rootProject.version
 base { archivesName = 'DM-Messenger-forge' }
 
-repositories { mavenCentral() }
+repositories {
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+    mavenCentral()
+}
 
 def sharedProjects = [':dm-core', ':dm-storage-sqlite', ':dm-protocol', ':dm-audio']
 sharedProjects.each { evaluationDependsOn it }
@@ -29,53 +33,54 @@ sourceSets.main {
     runtimeClasspath += files(sharedProjects.collect { project(it).sourceSets.main.output })
 }
 
-loom {
-    mods {
-        dm_messenger {
-            sourceSet sourceSets.main
-            sharedProjects.each { shared -> sourceSet 'main', project(shared) }
-        }
-    }
-    forge {
-        mixinConfigs = ['dmmessenger.client.mixins.json', 'dmmessenger.server.mixins.json',
-                        'dmmessenger.forge.mixins.json']
-    }
+def mixinConfigs = ['dmmessenger.client.mixins.json', 'dmmessenger.server.mixins.json',
+                    'dmmessenger.forge.mixins.json']
+
+minecraft {
     runs {
-        server { runDir 'run/server' }
-        client { runDir 'run/client' }
+        configureEach {
+            systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
+            mixinConfigs.each { args "--mixin.config=${it}" }
+        }
+        register('server') {
+            workingDir = layout.projectDirectory.dir('run/server')
+            args '--nogui'
+        }
+        register('client') { workingDir = layout.projectDirectory.dir('run/client') }
     }
 }
 
-dependencies {
-    minecraft "com.mojang:minecraft:${rootProject.minecraft_version}"
-    mappings "net.fabricmc:yarn:${rootProject.yarn_mappings}:v2"
-    forge 'net.minecraftforge:forge:1.21.1-52.1.20'
+jarJar.register()
 
+dependencies {
+    implementation minecraft.dependency('net.minecraftforge:forge:26.3-66.1.13')
+    annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.6'
+    annotationProcessor 'org.spongepowered:mixin:0.8.7:processor'
     sharedProjects.each { shared -> compileOnly project(shared) }
-    implementation include(project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements'))
-    forgeRuntimeLibrary project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
+    implementation project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
+    jarJar project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
+    implementation project(':dm-voice-simple')
+    jarJar project(':dm-voice-simple')
     compileOnly 'net.luckperms:api:5.4'
     ['org.yaml:snakeyaml:2.7',
      'org.xerial:sqlite-jdbc:3.54.1.0',
      'io.github.jaredmdobson:concentus:1.0.2'].each { library ->
-        implementation include(library)
-        forgeRuntimeLibrary library
+        implementation library
+        jarJar library
     }
-    modImplementation include('io.github.llamalad7:mixinextras-forge:0.4.1')
     ['com.zaxxer:HikariCP:7.1.0', 'com.mysql:mysql-connector-j:26.10.0'].each { library ->
         implementation(library) { transitive = false }
-        include(library) { transitive = false }
-        forgeRuntimeLibrary(library) { transitive = false }
+        jarJar(library) { transitive = false }
     }
-    compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
-    runtimeOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
-    forgeRuntimeLibrary 'io.github.llamalad7:mixinextras-common:0.4.1'
-    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
+    implementation('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
+    jarJar('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.4'
+    annotationProcessor 'io.github.llamalad7:mixinextras-common:0.5.4'
 }
 
-tasks.named('jar') {
-    // Shared modules use overlapping DM packages, so keep them in the mod's
-    // module. External libraries retain their own nested JAR/module metadata.
+tasks.named('jar', Jar) {
+    archiveClassifier = 'slim'
+    manifest.attributes 'MixinConfigs': mixinConfigs.join(',')
     sharedProjects.each { shared ->
         dependsOn "${shared}:jar"
         from({ zipTree(project(shared).tasks.named('jar').get().archiveFile.get().asFile) }) {
@@ -85,35 +90,24 @@ tasks.named('jar') {
     }
 }
 
-def forgeRuntimeClasspath = sourceSets.main.runtimeClasspath
-// Forge's filtered Minecraft view inherits the merged Forge manifest. Give its
-// resource overlay a Minecraft module name and the genuine entrypoint so the
-// bootstrap defers this overlay to the game layer with the other Minecraft code.
-def forgeDevResources = tasks.register('forgeDevResources', Jar) {
-    archiveFileName = 'client-extra.jar'
-    destinationDirectory = layout.buildDirectory.dir('forge-dev-resources')
-    from({ zipTree(forgeRuntimeClasspath.files.find { it.name == 'client-extra.jar' }) }) {
-        exclude 'META-INF/MANIFEST.MF'
-    }
-    from({ zipTree(forgeRuntimeClasspath.files.find { it.name.startsWith('forge-') && it.name.contains('minecraft-merged') }) }) {
-        include 'net/minecraft/client/main/Main.class'
-    }
-    manifest.attributes 'Automatic-Module-Name': 'minecraft'
+tasks.named('jarJar') {
+    archiveFileName = "DM-Messenger-${project.version}-forge.jar"
+    archiveClassifier = ''
 }
-sourceSets.main.runtimeClasspath = forgeRuntimeClasspath.filter { it.name != 'client-extra.jar' } + files(forgeDevResources)
+tasks.named('assemble') { dependsOn tasks.named('jarJar') }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
     withSourcesJar()
 }
 tasks.withType(JavaCompile).configureEach {
-    options.release = 21
+    options.release = 25
     options.encoding = 'UTF-8'
 }
 processResources {
     inputs.property 'version', project.version
     filesMatching('META-INF/mods.toml') { expand version: project.version }
-}
-tasks.named('remapJar') {
-    archiveFileName = "DM-Messenger-${project.version}-forge.jar"
+    filesMatching('dmmessenger.*.mixins.json') {
+        filter { line -> line.replace('"JAVA_25"', '"JAVA_21"') }
+    }
 }

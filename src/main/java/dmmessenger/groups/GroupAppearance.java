@@ -1,8 +1,8 @@
 package dmmessenger.groups;
 
 import dmmessenger.format.ChatFormatter;
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 
 public final class GroupAppearance {
     public static final int DEFAULT_COLOR = GroupNames.DEFAULT_COLOR;
@@ -11,7 +11,7 @@ public final class GroupAppearance {
     private GroupAppearance() {
     }
 
-    public static Text renderName(String name, int color) {
+    public static Component renderName(String name, int color) {
         return ChatFormatter.parseDecoratedName(name).setStyle(Style.EMPTY.withColor(color));
     }
 

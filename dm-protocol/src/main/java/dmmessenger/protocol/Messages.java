@@ -12,7 +12,13 @@ public final class Messages {
     public record GroupAction(String action, long groupId, String arg1, String arg2) { }
 
     public record GroupDetails(long groupId, String name, String ownerUuid, String ownerName,
-                               boolean hasPassword, boolean voiceEnabled, int chatColor, List<MemberEntry> members) { }
+                               boolean hasPassword, boolean voiceEnabled, int chatColor, List<MemberEntry> members, int groupMode) {
+        public GroupDetails(long groupId, String name, String ownerUuid, String ownerName, boolean hasPassword,
+                            boolean voiceEnabled, int chatColor, List<MemberEntry> members) {
+            this(groupId, name, ownerUuid, ownerName, hasPassword, voiceEnabled, chatColor, members, 2);
+        }
+        public GroupDetails { if (groupMode < 0 || groupMode > 2) throw new IllegalArgumentException("Invalid group voice mode"); }
+    }
 
     public record MemberEntry(String uuid, String name, boolean moderator) { }
 

@@ -37,9 +37,10 @@ public final class V4Codecs {
         buffer.writeBoolean(value.voiceEnabled());
         buffer.writeInt(value.chatColor());
         buffer.writeList(value.members(), MEMBER_ENTRY);
+        buffer.writeVarInt(value.groupMode());
     }, buffer -> new Messages.GroupDetails(buffer.readVarLong(), buffer.readString(), buffer.readString(),
             buffer.readString(), buffer.readBoolean(), buffer.readBoolean(), buffer.readInt(),
-            buffer.readList(MEMBER_ENTRY)));
+            buffer.readList(MEMBER_ENTRY), groupMode(buffer)));
 
     public static final WireCodec<Messages.GroupEntry> GROUP_ENTRY = WireCodec.of((buffer, value) -> {
         buffer.writeVarLong(value.id());
@@ -176,6 +177,11 @@ public final class V4Codecs {
             buffer.readByteArray(MAX_VOICE_BYTES)));
 
     private V4Codecs() { }
+    private static int groupMode(WireBuffer buffer) {
+        int mode = buffer.readVarInt();
+        if (mode < 0 || mode > 2) throw new WireDecodeException("Unknown group voice mode");
+        return mode;
+    }
 
     public static <T> WireCodec<Messages.TabMessage<T>> tabMessage(WireCodec<T> textCodec) {
         return WireCodec.of((buffer, value) -> {

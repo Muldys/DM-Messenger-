@@ -50,7 +50,11 @@ public final class CallMessages {
     }
 
     public record CallSnapshot(State state, UUID conversationId, long groupId, List<Participant> participants,
-                               String reason, boolean callsAllowed, UUID audioScopeId, UUID privatePeerId, String channelKey) {
+                               String reason, boolean callsAllowed, UUID audioScopeId, UUID privatePeerId, String channelKey, int groupMode) {
+        public CallSnapshot(State state, UUID conversationId, long groupId, List<Participant> participants,
+                            String reason, boolean callsAllowed, UUID audioScopeId, UUID privatePeerId, String channelKey) {
+            this(state, conversationId, groupId, participants, reason, callsAllowed, audioScopeId, privatePeerId, channelKey, 2);
+        }
         public CallSnapshot(State state, UUID conversationId, long groupId, List<Participant> participants, String reason) {
             this(state, conversationId, groupId, participants, reason, true);
         }
@@ -69,6 +73,7 @@ public final class CallMessages {
             this(state, conversationId, groupId, participants, reason, callsAllowed, audioScopeId, privatePeerId, "");
         }
         public CallSnapshot {
+            require(groupMode >= 0 && groupMode <= 2, "group mode");
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(participants, "participants");
             Objects.requireNonNull(channelKey, "channelKey");

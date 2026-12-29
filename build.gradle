@@ -1,5 +1,5 @@
 plugins {
-    id 'dev.architectury.loom' version '1.10.455'
+    id 'net.fabricmc.fabric-loom' version '1.18.4'
     id 'maven-publish'
 }
 
@@ -7,7 +7,7 @@ version = project.mod_version
 group = project.maven_group
 base { archivesName = project.archives_base_name }
 
-tasks.named('remapJar') {
+tasks.named('jar') {
     archiveFileName = "DM-Messenger-${project.version}-fabric.jar"
 }
 
@@ -15,6 +15,10 @@ repositories { mavenCentral() }
 
 allprojects {
     repositories {
+        maven {
+            url = 'https://maven.maxhenkel.de/repository/public'
+            content { includeGroup 'de.maxhenkel.rnnoise4j' }
+        }
         maven {
             url = 'https://libraries.minecraft.net/'
             content { includeGroup 'com.mojang' }
@@ -55,14 +59,16 @@ dependencies {
     implementation include(project(':dm-protocol'))
     implementation include(project(':dm-audio'))
     implementation include(project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements'))
+    implementation include(project(':dm-voice-simple'))
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
     compileOnly 'net.luckperms:api:5.4'
     implementation include('org.yaml:snakeyaml:2.7')
     implementation include('org.xerial:sqlite-jdbc:3.54.1.0')
     implementation include('io.github.jaredmdobson:concentus:1.0.2')
+    implementation('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
+    include('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
     implementation('com.zaxxer:HikariCP:7.1.0') { transitive = false }
     include('com.zaxxer:HikariCP:7.1.0') { transitive = false }
     implementation('com.mysql:mysql-connector-j:26.10.0') { transitive = false }
@@ -74,12 +80,13 @@ dependencies {
 }
 
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
     withSourcesJar()
 }
 tasks.withType(JavaCompile).configureEach {
-    options.release = 21
+    options.release = 25
     options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xmaxerrs', '1000']
 }
 processResources {
     inputs.property 'version', project.version
@@ -138,7 +145,7 @@ tasks.register('checkModuleBoundaries') {
     }
 }
 tasks.named('wrapper') {
-    gradleVersion = '8.12'
+    gradleVersion = '9.7.1'
     distributionType = Wrapper.DistributionType.BIN
-    distributionSha256Sum = '7a00d51fb93147819aab76024feece20b6b84e420694101f276be952e08bef03'
+    distributionSha256Sum = 'acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a'
 }

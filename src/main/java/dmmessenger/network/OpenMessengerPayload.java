@@ -3,18 +3,18 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload instructing the client to open the SoT Messenger screen, optionally preselecting a peer.
  */
-public record OpenMessengerPayload(String initialPeerUuid, String initialPeerName) implements CustomPayload {
-    public static final Id<OpenMessengerPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "open_messenger"));
+public record OpenMessengerPayload(String initialPeerUuid, String initialPeerName) implements CustomPacketPayload {
+    public static final Type<OpenMessengerPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "open_messenger"));
 
-    public static final PacketCodec<RegistryByteBuf, OpenMessengerPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, OpenMessengerPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.OPEN_MESSENGER, OpenMessengerPayload::toProtocol, OpenMessengerPayload::fromProtocol
     );
 
@@ -27,7 +27,7 @@ public record OpenMessengerPayload(String initialPeerUuid, String initialPeerNam
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

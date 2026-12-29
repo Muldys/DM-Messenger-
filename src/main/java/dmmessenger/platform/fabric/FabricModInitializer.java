@@ -28,23 +28,24 @@ import dmmessenger.network.WelcomePayload;
 public final class FabricModInitializer implements ModInitializer {
     @Override
     public void onInitialize() {
-        PayloadTypeRegistry.playC2S().register(HelloPayload.ID, HelloPayload.CODEC);
-        PayloadTypeRegistry.playC2S().register(TabChatSendPayload.ID, TabChatSendPayload.CODEC);
-        PayloadTypeRegistry.playC2S().register(GroupActionPayload.ID, GroupActionPayload.CODEC);
-        PayloadTypeRegistry.playC2S().register(MessengerActionPayload.ID, MessengerActionPayload.CODEC);
-        PayloadTypeRegistry.playC2S().register(VoiceSendPayload.ID, VoiceSendPayload.CODEC);
-        PayloadTypeRegistry.playC2S().register(VoiceRequestPayload.ID, VoiceRequestPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(WelcomePayload.ID, WelcomePayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(TabsSyncPayload.ID, TabsSyncPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(TabMessagePayload.ID, TabMessagePayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(OpenGroupsGuiPayload.ID, OpenGroupsGuiPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(GroupsSnapshotPayload.ID, GroupsSnapshotPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(GroupDetailsPayload.ID, GroupDetailsPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(OpenMessengerPayload.ID, OpenMessengerPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(MessengerDialogsPayload.ID, MessengerDialogsPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(MessengerHistoryPayload.ID, MessengerHistoryPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(MessengerEventPayload.ID, MessengerEventPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(VoiceDataPayload.ID, VoiceDataPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(HelloPayload.ID, HelloPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(TabChatSendPayload.ID, TabChatSendPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(GroupActionPayload.ID, GroupActionPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(MessengerActionPayload.ID, MessengerActionPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(VoiceSendPayload.ID, VoiceSendPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(VoiceRequestPayload.ID, VoiceRequestPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(WelcomePayload.ID, WelcomePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(TabsSyncPayload.ID, TabsSyncPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(TabMessagePayload.ID, TabMessagePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpenGroupsGuiPayload.ID, OpenGroupsGuiPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GroupsSnapshotPayload.ID, GroupsSnapshotPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(GroupDetailsPayload.ID, GroupDetailsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(OpenMessengerPayload.ID, OpenMessengerPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(MessengerDialogsPayload.ID, MessengerDialogsPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(MessengerHistoryPayload.ID, MessengerHistoryPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(MessengerEventPayload.ID, MessengerEventPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(VoiceDataPayload.ID, VoiceDataPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(dmmessenger.network.HudPolicyPayload.ID, dmmessenger.network.HudPolicyPayload.CODEC);
     }
 }

@@ -16,7 +16,7 @@ import java.util.Locale;
 
 /** Pooled MySQL connections with a schema-scoped operation lock for mutations. */
 final class MySqlBackend implements AutoCloseable {
-    private static final String MIGRATION = "/db/mysql/V001__initial.sql";
+    private static final String[] MIGRATIONS = {"/db/mysql/V001__initial.sql", "/db/mysql/V002__group_names.sql", "/db/mysql/V003__group_voice_mode.sql"};
     private final HikariDataSource pool;
     private final String lockName;
     private final int lockTimeoutSeconds;
@@ -141,29 +141,31 @@ final class MySqlBackend implements AutoCloseable {
     }
 
     private static void migrate(Connection connection) throws Exception {
-        String sql;
-        try (InputStream resource = MySqlBackend.class.getResourceAsStream(MIGRATION)) {
-            if (resource == null) throw new SQLException("Missing MySQL migration " + MIGRATION);
-            sql = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        String[] scripts = new String[MIGRATIONS.length], checksums = new String[MIGRATIONS.length];
+        for (int i = 0; i < MIGRATIONS.length; i++) {
+            try (InputStream resource = MySqlBackend.class.getResourceAsStream(MIGRATIONS[i])) {
+                if (resource == null) throw new SQLException("Missing MySQL migration " + MIGRATIONS[i]);
+                scripts[i] = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            checksums[i] = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(scripts[i].getBytes(StandardCharsets.UTF_8)));
         }
-        String checksum = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(sql.getBytes(StandardCharsets.UTF_8)));
         try (var statement = connection.createStatement()) {
             statement.execute("CREATE TABLE IF NOT EXISTS dm_schema_migrations ("
                     + "version INT PRIMARY KEY, applied_at BIGINT NOT NULL, checksum CHAR(64) NOT NULL, "
                     + "dirty BOOLEAN NOT NULL) ENGINE=InnoDB");
         }
-        boolean applied = false;
+        int applied = 0;
         try (var query = connection.createStatement();
              var rows = query.executeQuery("SELECT version, checksum, dirty FROM dm_schema_migrations ORDER BY version")) {
             while (rows.next()) {
-                if (rows.getInt(1) != 1) throw new SQLException("Unsupported MySQL schema version");
-                if (!checksum.equals(rows.getString(2))) throw new SQLException("MySQL migration checksum mismatch: V001");
-                if (rows.getBoolean(3)) throw new SQLException("Interrupted MySQL migration V001; restore a backup or repair the schema before retrying");
-                applied = true;
+                int version = rows.getInt(1);
+                if (version != applied + 1 || version > MIGRATIONS.length) throw new SQLException("Unsupported MySQL schema version");
+                if (!checksums[version - 1].equals(rows.getString(2))) throw new SQLException("MySQL migration checksum mismatch: " + version);
+                if (rows.getBoolean(3)) throw new SQLException("Interrupted MySQL migration " + version + "; restore a backup or repair the schema before retrying");
+                applied++;
             }
         }
-        if (!applied) {
+        if (applied == 0) {
             // Do not silently adopt tables from another application or a
             // partially imported database and do not overwrite existing data.
             try (var query = connection.prepareStatement("SELECT COUNT(*) FROM information_schema.tables "
@@ -172,21 +174,26 @@ final class MySqlBackend implements AutoCloseable {
                 if (!rows.next() || rows.getInt(1) != 0)
                     throw new SQLException("MySQL database must be empty before its first DM Messenger migration");
             }
-            try (var insert = connection.prepareStatement("INSERT INTO dm_schema_migrations VALUES(1,?,?,TRUE)")) {
-                insert.setLong(1, Instant.now().toEpochMilli());
-                insert.setString(2, checksum);
+        }
+        for (int i = applied; i < scripts.length; i++) {
+            int version = i + 1;
+            try (var insert = connection.prepareStatement("INSERT INTO dm_schema_migrations VALUES(?,?,?,TRUE)")) {
+                insert.setInt(1, version);
+                insert.setLong(2, Instant.now().toEpochMilli());
+                insert.setString(3, checksums[i]);
                 insert.executeUpdate();
             }
             try (var statement = connection.createStatement()) {
                 // The controlled migration contains plain DDL, no procedures,
                 // quoted semicolons, triggers or executable comment blocks.
-                for (String part : sql.split(";")) if (!part.isBlank()) statement.execute(part);
+                for (String part : scripts[i].split(";")) if (!part.isBlank()) statement.execute(part);
             }
             verifySchema(connection);
-            try (var statement = connection.createStatement()) {
-                statement.executeUpdate("UPDATE dm_schema_migrations SET dirty=FALSE WHERE version=1");
+            try (var statement = connection.prepareStatement("UPDATE dm_schema_migrations SET dirty=FALSE WHERE version=?")) {
+                statement.setInt(1, version); statement.executeUpdate();
             }
-        } else verifySchema(connection);
+        }
+        verifySchema(connection);
     }
 
     private static void verifySchema(Connection connection) throws SQLException {

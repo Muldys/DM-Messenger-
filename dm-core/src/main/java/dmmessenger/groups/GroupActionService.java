@@ -18,7 +18,7 @@ public final class GroupActionService {
             case "CREATE" -> RequestGuard.Action.GROUP_CREATE;
             case "JOIN", "SET_PASSWORD" -> RequestGuard.Action.PASSWORD_TRY;
             case "ADMIN_JOIN", "LEAVE", "RENAME", "SET_COLOR", "SET_MODERATOR", "SET_VOICE",
-                    "KICK", "TRANSFER", "DELETE", "ADMIN_DELETE" -> RequestGuard.Action.GROUP_WRITE;
+                    "KICK", "TRANSFER", "DELETE", "ADMIN_DELETE", "SET_MODE" -> RequestGuard.Action.GROUP_WRITE;
             default -> null;
         };
     }
@@ -36,6 +36,7 @@ public final class GroupActionService {
             case "SET_MODERATOR" -> uuid(arg1) != null && booleanValue(arg2);
             case "KICK", "TRANSFER" -> uuid(arg1) != null;
             case "SET_VOICE" -> booleanValue(arg1);
+            case "SET_MODE" -> java.util.Arrays.stream(GroupVoiceMode.values()).anyMatch(mode -> mode.name().equals(arg1));
             default -> true;
         };
     }
@@ -46,7 +47,7 @@ public final class GroupActionService {
 
     public static boolean sendsDetails(String action) {
         return switch (action) {
-            case "RENAME", "SET_PASSWORD", "SET_COLOR", "SET_MODERATOR", "SET_VOICE", "KICK", "TRANSFER" -> true;
+            case "RENAME", "SET_PASSWORD", "SET_COLOR", "SET_MODERATOR", "SET_VOICE", "KICK", "TRANSFER", "SET_MODE" -> true;
             default -> false;
         };
     }
@@ -64,6 +65,7 @@ public final class GroupActionService {
             case "SET_COLOR" -> groups.setChatColor(groupId, actor, arg1);
             case "SET_MODERATOR" -> groups.setModerator(groupId, actor, requiredUuid(arg1), Boolean.parseBoolean(arg2));
             case "SET_VOICE" -> groups.setVoiceEnabled(groupId, actor, Boolean.parseBoolean(arg1));
+            case "SET_MODE" -> groups.setVoiceMode(groupId, actor, GroupVoiceMode.valueOf(arg1));
             case "KICK" -> groups.kickMember(groupId, actor, requiredUuid(arg1));
             case "TRANSFER" -> groups.transferOwnership(groupId, actor, requiredUuid(arg1));
             case "DELETE" -> groups.deleteGroup(groupId, actor);

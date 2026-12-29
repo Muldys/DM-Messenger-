@@ -2,8 +2,8 @@ package dmmessenger.client;
 
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
-import net.minecraft.Bootstrap;
 import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClientGroupsStoreTest {
     private final ClientGroupsStore store = ClientGroupsStore.get();
-    @BeforeAll static void bootstrap() { SharedConstants.createGameVersion(); Bootstrap.initialize(); }
+    @BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }
     @BeforeEach void reset() { store.reset(); }
 
     @Test void recordingWaitsForServerAndTracksUnsolicitedVoiceChanges() {

@@ -2,12 +2,12 @@ package dmmessenger.client;
 
 import dmmessenger.client.network.ClientTransport;
 import dmmessenger.protocol.CallMessages;
-import net.minecraft.client.MinecraftClient;
-
+import dmmessenger.protocol.CallMessages.Participant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import net.minecraft.client.Minecraft;
 
 import static dmmessenger.client.ui.ModText.tr;
 
@@ -52,9 +52,9 @@ public final class ClientCallStore {
         } catch (IllegalArgumentException ignored) { }
     }
     public static boolean serverMuted() {
-        var client = MinecraftClient.getInstance();
+        var client = Minecraft.getInstance();
         return active() && (client.player == null || current.participants().stream()
-                .noneMatch(p -> p.playerId().equals(client.player.getUuid()) && !p.muted()));
+                .noneMatch(p -> p.playerId().equals(client.player.getUUID()) && !p.muted()));
     }
     public static UUID conversationId() { return current.conversationId(); }
     public static UUID audioScopeId() { return current.audioScopeId(); }
@@ -117,14 +117,15 @@ public final class ClientCallStore {
             LiveVoiceClientController.setConversationScope(pending ? WAITING_SCOPE : null, Set.of());
             return;
         }
-        UUID self = MinecraftClient.getInstance().player == null ? null : MinecraftClient.getInstance().player.getUuid();
+        UUID self = Minecraft.getInstance().player == null ? null : Minecraft.getInstance().player.getUUID();
         var participant = current.participants().stream().filter(p -> p.playerId().equals(self)).findFirst().orElse(null);
         boolean receivingBlocked = pending || participant == null || participant.deafened() || LiveVoiceClientController.deafened();
         Set<UUID> members = receivingBlocked ? Set.of() : current.participants().stream().filter(p -> !p.muted())
                 .map(CallMessages.Participant::playerId).collect(Collectors.toUnmodifiableSet());
-        LiveVoiceClientController.setConversationScope(current.audioScopeId() == null ? WAITING_SCOPE : current.audioScopeId(), members);
+        boolean hearProximity = !receivingBlocked && current.state() == CallMessages.State.ROOM && current.groupMode() != 2;
+        LiveVoiceClientController.setConversationScope(current.audioScopeId() == null ? WAITING_SCOPE : current.audioScopeId(), members, hearProximity);
     }
-    public static void tick(MinecraftClient client) {
+    public static void tick(Minecraft client) {
         if (!supported()) {
             if (hasConversation() || pending) reset();
             return;
@@ -169,8 +170,8 @@ public final class ClientCallStore {
         selfState(CallMessages.Action.SET_DEAFEN, deafened);
     }
     private static void selfState(CallMessages.Action type, boolean value) {
-        var client = MinecraftClient.getInstance();
-        if (client.player != null) action(type, client.player.getUuid(), value, false);
+        var client = Minecraft.getInstance();
+        if (client.player != null) action(type, client.player.getUUID(), value, false);
     }
     private static void action(CallMessages.Action type, UUID target, boolean value, boolean suspend) {
         if (current.conversationId() != null) send(new CallMessages.CallAction(type, current.conversationId(), target, 0, value), suspend);

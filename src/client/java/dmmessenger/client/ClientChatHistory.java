@@ -1,8 +1,5 @@
 package dmmessenger.client;
 
-import net.minecraft.client.gui.hud.ChatHudLine;
-import net.minecraft.text.Text;
-
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -12,6 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.network.chat.Component;
 
 /** Keeps shared HUD notices and tab messages in their original arrival order. */
 final class ClientChatHistory {
@@ -28,31 +27,31 @@ final class ClientChatHistory {
         for (String id : ids) tabMessages.computeIfAbsent(id, ignored -> new ArrayDeque<>());
     }
 
-    boolean addTabMessage(String tabId, ChatHudLine line) {
+    boolean addTabMessage(String tabId, GuiMessage line) {
         if (tabsSynced && !tabMessages.containsKey(tabId)) return false;
         add(tabMessages.computeIfAbsent(tabId, ignored -> new ArrayDeque<>()), line, true);
         return true;
     }
 
-    void addNativeMessage(ChatHudLine line) {
+    void addNativeMessage(GuiMessage line) {
         add(nativeMessages, line, false);
     }
 
-    private void add(Deque<Entry> messages, ChatHudLine line, boolean tabMessage) {
+    private void add(Deque<Entry> messages, GuiMessage line, boolean tabMessage) {
         if (messages.size() == MAX_HISTORY) messages.removeFirst();
         messages.addLast(new Entry(nextSequence++, line, tabMessage));
     }
 
     /** ChatHud stores newest lines first. Native messages already contain the displayed text. */
-    List<ChatHudLine> visibleLines(String tabId, UnaryOperator<Text> localizeTabMessage) {
+    List<GuiMessage> visibleLines(String tabId, UnaryOperator<Component> localizeTabMessage) {
         var visible = new ArrayList<>(nativeMessages);
         var tab = tabMessages.get(tabId);
         if (tab != null) visible.addAll(tab);
         visible.sort(Comparator.comparingLong(Entry::sequence).reversed());
         return visible.stream().limit(MAX_HISTORY).map(entry -> {
-            ChatHudLine line = entry.line();
+            GuiMessage line = entry.line();
             if (!entry.tabMessage()) return line;
-            return new ChatHudLine(line.creationTick(), localizeTabMessage.apply(line.content()), null, line.indicator());
+            return new GuiMessage(line.addedTime(), localizeTabMessage.apply(line.content()), null, line.source(), line.tag());
         }).toList();
     }
 
@@ -63,5 +62,5 @@ final class ClientChatHistory {
         nextSequence = 0;
     }
 
-    private record Entry(long sequence, ChatHudLine line, boolean tabMessage) { }
+    private record Entry(long sequence, GuiMessage line, boolean tabMessage) { }
 }

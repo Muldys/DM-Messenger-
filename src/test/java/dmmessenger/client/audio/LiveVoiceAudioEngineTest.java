@@ -6,6 +6,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dmmessenger.client.audio.LiveVoiceAudioEngine.EncodedFrame;
+import dmmessenger.client.audio.LiveVoiceAudioEngine.FrameBuffer;
+
 class LiveVoiceAudioEngineTest {
     @Test void remoteSpeechIndicatorIgnoresSilenceAndNoiseWithoutModifyingPcm() {
         short[] silence = new short[960];

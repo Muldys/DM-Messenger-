@@ -1,10 +1,11 @@
 package dmmessenger.client;
 
 import dmmessenger.network.MessengerDialogsPayload;
+import dmmessenger.network.MessengerDialogsPayload.DialogEntry;
 import dmmessenger.network.MessengerEventPayload;
 import dmmessenger.network.MessengerHistoryPayload;
 import net.minecraft.SharedConstants;
-import net.minecraft.Bootstrap;
+import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ClientMessengerStoreTest {
     private final ClientMessengerStore store = ClientMessengerStore.get();
-    @BeforeAll static void bootstrap() { SharedConstants.createGameVersion(); Bootstrap.initialize(); }
+    @BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }
     @BeforeEach void reset() { store.reset(); }
 
     @Test void liveEventAndSnapshotSharePinnedThenActivityOrder() {

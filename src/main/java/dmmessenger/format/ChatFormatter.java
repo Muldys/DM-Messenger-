@@ -1,12 +1,11 @@
 package dmmessenger.format;
 
-import net.minecraft.text.ClickEvent;
-import net.minecraft.text.MutableText;
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
-
+import net.minecraft.network.chat.ClickEvent;
 import java.time.Clock;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 
 /** Renders chat formatting as Minecraft text. */
 public final class ChatFormatter {
@@ -42,16 +41,16 @@ public final class ChatFormatter {
         }
     }
 
-    public Text format(String template, Context ctx) {
+    public Component format(String template, Context ctx) {
         return format(template, ctx, null);
     }
 
-    public Text format(String template, Context ctx, Text channelDisplay) {
+    public Component format(String template, Context ctx, Component channelDisplay) {
         return format(template, ctx, channelDisplay, null);
     }
 
     /** Keeps structured message content, including voice playback clicks, inside the channel template. */
-    public Text format(String template, Context ctx, Text channelDisplay, Text messageDisplay) {
+    public Component format(String template, Context ctx, Component channelDisplay, Component messageDisplay) {
         ChatTemplate.Context context = ctx == null ? null : new ChatTemplate.Context(
                 ctx.player(), ctx.clickPlayer(), ctx.uuid(), ctx.prefix(), ctx.suffix(), ctx.world(),
                 ctx.channel(), ctx.receiver(), ctx.message(),
@@ -61,19 +60,19 @@ public final class ChatFormatter {
         return renderTemplate(result, channelDisplay, messageDisplay);
     }
 
-    private static Text renderTemplate(ChatTemplate.Part part, Text channelDisplay, Text messageDisplay) {
+    private static Component renderTemplate(ChatTemplate.Part part, Component channelDisplay, Component messageDisplay) {
         return switch (part) {
             case ChatTemplate.Group group -> {
-                MutableText result = Text.empty();
+                MutableComponent result = Component.empty();
                 for (ChatTemplate.Part child : group.parts()) {
                     result.append(renderTemplate(child, channelDisplay, messageDisplay));
                 }
                 yield result;
             }
             case ChatTemplate.Styled styled -> render(styled.text());
-            case ChatTemplate.Player player -> Text.empty()
+            case ChatTemplate.Player player -> Component.empty()
                     .setStyle(Style.EMPTY.withClickEvent(
-                            new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/msg " + player.clickName() + " ")))
+                            new ClickEvent.SuggestCommand( "/msg " + player.clickName() + " ")))
                     .append(render(player.text()));
             case ChatTemplate.Display display -> switch (display) {
                 case CHANNEL -> channelDisplay.copy();
@@ -82,38 +81,38 @@ public final class ChatFormatter {
         };
     }
 
-    public static MutableText parseLegacy(String input, boolean allowColor, boolean allowHex, boolean allowStyle) {
+    public static MutableComponent parseLegacy(String input, boolean allowColor, boolean allowHex, boolean allowStyle) {
         return parseLegacy(input, allowColor, allowHex, allowStyle, allowHex);
     }
 
-    public static MutableText parseLegacy(
+    public static MutableComponent parseLegacy(
             String input, boolean allowColor, boolean allowHex, boolean allowStyle, boolean allowGradient) {
         return render(TextFormatter.parseLegacy(input, allowColor, allowHex, allowStyle, allowGradient));
     }
 
-    public static MutableText parseDecoratedName(String input) {
+    public static MutableComponent parseDecoratedName(String input) {
         return render(TextFormatter.parseDecoratedName(input));
     }
 
-    public static MutableText notice(String input) {
+    public static MutableComponent notice(String input) {
         return render(NoticeText.parse(input));
     }
 
-    public static MutableText reportNotification(String input) {
+    public static MutableComponent reportNotification(String input) {
         return render(NoticeText.parseReportNotification(input));
     }
 
-    public static MutableText translatableNotice(String key, String fallback) {
-        Text prefix = Text.literal(NoticeText.PREFIX).styled(style -> style.withColor(NoticeText.PREFIX_COLOR));
-        return Text.translatableWithFallback(key, "%s " + fallback, prefix);
+    public static MutableComponent translatableNotice(String key, String fallback) {
+        Component prefix = Component.literal(NoticeText.PREFIX).withStyle(style -> style.withColor(NoticeText.PREFIX_COLOR));
+        return Component.translatableWithFallback(key, "%s " + fallback, prefix);
     }
 
     public static Integer parseRgb(String value) {
         return TextFormatter.parseRgb(value);
     }
 
-    private static MutableText render(StyledText text) {
-        MutableText result = Text.literal(text.literal()).setStyle(renderStyle(text.style()));
+    private static MutableComponent render(StyledText text) {
+        MutableComponent result = Component.literal(text.literal()).setStyle(renderStyle(text.style()));
         for (StyledText child : text.children()) {
             result.append(render(child));
         }
@@ -124,16 +123,14 @@ public final class ChatFormatter {
         Style result = Style.EMPTY;
         TextStyle.Color color = source.color();
         if (color != null) {
-            result = color.legacyName() != null
-                    ? result.withColor(Formatting.byName(color.legacyName()))
-                    : result.withColor(color.rgb());
+            result = result.withColor(color.rgb());
         }
         for (TextStyle.Decoration decoration : source.decorations()) {
             result = switch (decoration) {
                 case OBFUSCATED -> result.withObfuscated(true);
                 case BOLD -> result.withBold(true);
                 case STRIKETHROUGH -> result.withStrikethrough(true);
-                case UNDERLINE -> result.withUnderline(true);
+                case UNDERLINE -> result.withUnderlined(true);
                 case ITALIC -> result.withItalic(true);
             };
         }

@@ -3,7 +3,7 @@
   "key.dmmessenger.ptt": "Voice key",
   "key.dmmessenger.voice_settings": "DM Messenger audio settings",
   "key.dmmessenger.player_volumes": "Player volume",
-  "category.dmmessenger": "DM Messenger",
+  "key.category.dm_messenger.messenger": "DM Messenger",
   "dmmessenger.ui.search_player": "Search player...",
   "dmmessenger.ui.found_players": "Found players",
   "dmmessenger.ui.no_players_found": "No players found",

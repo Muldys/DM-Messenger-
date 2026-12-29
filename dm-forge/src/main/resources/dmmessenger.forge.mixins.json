@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dmmessenger.forge.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["ForgePayloadCodecMixin", "LuckPermsCompatibilityMixin", "ForgeLuckPermsChannelMixin"],
+  "mixins": ["ForgePayloadCodecMixin"],
   "injectors": {"defaultRequire": 1}
 }

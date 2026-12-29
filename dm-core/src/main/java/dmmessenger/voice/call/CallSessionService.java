@@ -25,8 +25,12 @@ public final class CallSessionService {
             players = Map.copyOf(players);
         }
     }
-    public record GroupAccess(long groupId, boolean voiceEnabled, Map<UUID, Role> roles) {
+    public record GroupAccess(long groupId, boolean voiceEnabled, Map<UUID, Role> roles, dmmessenger.groups.GroupVoiceMode voiceMode) {
+        public GroupAccess(long groupId, boolean voiceEnabled, Map<UUID, Role> roles) {
+            this(groupId, voiceEnabled, roles, dmmessenger.groups.GroupVoiceMode.ISOLATED);
+        }
         public GroupAccess {
+            Objects.requireNonNull(voiceMode);
             if (groupId <= 0) throw new IllegalArgumentException("Invalid group ID");
             roles = Map.copyOf(roles);
             if (roles.values().stream().filter(role -> role == Role.OWNER).count() > 1)
@@ -280,9 +284,16 @@ public final class CallSessionService {
                         access.canSend() && !access.muted() && !call.mutedBy.containsKey(entry.getKey()) && (channel == null || channel.canSend()),
                         access.canReceive() && !access.deafened() && (channel == null || channel.canReceive())));
             }
-            result.put(call.id, new VoiceConversation(call.id, call.kind, call.group, members, call.channelKey));
+            result.put(call.id, new VoiceConversation(call.id, call.kind, call.group, members, call.channelKey,
+                    call.kind == VoiceConversation.Kind.GROUP ? groups.get(call.group).voiceMode() : dmmessenger.groups.GroupVoiceMode.ISOLATED));
         }
         return Map.copyOf(result);
+    }
+
+    public synchronized List<UUID> groupJoinOrder(long groupId) {
+        reconcile();
+        UUID id = rooms.get(groupId); Active room = id == null ? null : active.get(id);
+        return room == null ? List.of() : List.copyOf(room.participants.keySet());
     }
     public synchronized Map<UUID, Invitation> snapshotInvitations() { reconcile(); return Map.copyOf(invitations); }
 

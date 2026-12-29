@@ -1,12 +1,12 @@
 package dmmessenger.groups;
 
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,7 +25,7 @@ class GroupAppearanceTest {
 
     @Test
     void formattingOverridesBaseColorOnlyWithinItsScope() {
-        Text name = GroupAppearance.renderName(
+        Component name = GroupAppearance.renderName(
                 "A<gradient:#680CC3:#D200FF><bold>😀B</bold></gradient><color:#00FF00>C</color>D",
                 GroupAppearance.DEFAULT_COLOR);
         assertEquals("A😀BCD", name.getString());
@@ -33,7 +33,7 @@ class GroupAppearanceTest {
         var bold = new ArrayList<Boolean>();
         name.visit((style, part) -> {
             if (!part.isEmpty()) {
-                colors.add(style.getColor().getRgb());
+                colors.add(style.getColor().getValue());
                 bold.add(style.isBold());
                 assertNull(style.getClickEvent());
                 assertNull(style.getHoverEvent());

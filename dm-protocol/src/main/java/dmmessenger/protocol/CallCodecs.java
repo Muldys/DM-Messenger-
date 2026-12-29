@@ -26,6 +26,7 @@ public final class CallCodecs {
         buffer.writeString(value.reason(), CallMessages.MAX_REASON_CHARS);
         buffer.writeBoolean(value.callsAllowed()); uuid(buffer, value.audioScopeId()); uuid(buffer, value.privatePeerId());
         buffer.writeString(value.channelKey(), CallMessages.MAX_CHANNEL_KEY_CHARS);
+        buffer.writeVarInt(value.groupMode());
     }, buffer -> validated(() -> {
         var state = enumeration(buffer, CallMessages.State.values()); UUID id = uuid(buffer);
         long group = buffer.readVarLong(); int count = buffer.readVarInt();
@@ -36,7 +37,7 @@ public final class CallCodecs {
         for (int i = 0; i < count; i++) participants.add(new CallMessages.Participant(uuid(buffer), uuid(buffer),
                 buffer.readString(CallMessages.MAX_NAME_CHARS), enumeration(buffer, CallMessages.Role.values()), bool(buffer), bool(buffer)));
         return new CallMessages.CallSnapshot(state, id, group, participants, buffer.readString(CallMessages.MAX_REASON_CHARS),
-                bool(buffer), uuid(buffer), uuid(buffer), buffer.readString(CallMessages.MAX_CHANNEL_KEY_CHARS));
+                bool(buffer), uuid(buffer), uuid(buffer), buffer.readString(CallMessages.MAX_CHANNEL_KEY_CHARS), buffer.readVarInt());
     }));
 
     private static void uuid(WireBuffer buffer, UUID id) {

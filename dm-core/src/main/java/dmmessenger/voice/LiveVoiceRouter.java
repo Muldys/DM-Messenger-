@@ -77,6 +77,12 @@ public final class LiveVoiceRouter {
     }
 
     public UUID audioScope(UUID conversationId) { return audience.get().scopes().get(conversationId); }
+    public UUID deliveryScope(Route route, UUID listenerId) {
+        var current = audience.get();
+        var from = current.memberships().get(route.frame().playerId());
+        var to = current.memberships().get(listenerId);
+        return from != null && to != null && from.id().equals(to.id()) ? current.scopes().get(from.id()) : null;
+    }
     public UUID audioScopeForPlayer(UUID playerId, UUID sessionId) {
         var current = audience.get(); var conversation = current.memberships().get(playerId);
         if (conversation == null) return null;
@@ -174,11 +180,14 @@ public final class LiveVoiceRouter {
         VoiceConversation from = selected.memberships().get(sender.playerId());
         VoiceConversation to = selected.memberships().get(listener.playerId());
         if (from != null || to != null) {
-            if (from == null || to == null || !from.id().equals(to.id())
-                    || !currentMember(sender, from) || !currentMember(listener, to)) return false;
-            return from.participants().get(sender.playerId()).canSend()
+            if (!currentMember(sender, from) || !currentMember(listener, to)) return false;
+            if (from != null && to != null && from.id().equals(to.id())) return from.participants().get(sender.playerId()).canSend()
                     && to.participants().get(listener.playerId()).canReceive()
                     && (callsAcrossWorlds || sender.world().equals(listener.world()));
+            if (from != null && (from.kind() != VoiceConversation.Kind.GROUP || !from.voiceMode().broadcastsProximity()
+                    || !from.participants().get(sender.playerId()).canSend())) return false;
+            if (to != null && (to.kind() != VoiceConversation.Kind.GROUP || !to.voiceMode().hearsProximity()
+                    || !to.participants().get(listener.playerId()).canReceive())) return false;
         }
         if (!sender.world().equals(listener.world())) return false;
         // hypot avoids overflow for finite but extremely large positions/radii.

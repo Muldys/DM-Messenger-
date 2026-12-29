@@ -3,17 +3,14 @@ package dmmessenger.forge;
 import dmmessenger.DMMessenger;
 import dmmessenger.forge.client.ForgeClientPlatform;
 import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+import net.minecraftforge.fml.loading.FMLEnvironment;
 
 @Mod(DMMessenger.ID)
 public final class ForgeMod {
-    public ForgeMod(FMLJavaModLoadingContext context) {
+    public ForgeMod() {
         ForgeNetwork.initialize();
-        DistExecutor.unsafeRunWhenOn(Dist.DEDICATED_SERVER, () -> () -> new ForgeServerBootstrap());
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
-            ForgeClientPlatform.initialize(context.getModEventBus());
-        });
+        if (FMLEnvironment.dist == Dist.DEDICATED_SERVER) new ForgeServerBootstrap();
+        if (FMLEnvironment.dist == Dist.CLIENT) ForgeClientPlatform.initialize();
     }
 }

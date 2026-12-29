@@ -3,7 +3,7 @@
   "key.dmmessenger.ptt": "Кнопка голоса",
   "key.dmmessenger.voice_settings": "Настройки звука DM Messenger",
   "key.dmmessenger.player_volumes": "Громкость игроков",
-  "category.dmmessenger": "DM Messenger",
+  "key.category.dm_messenger.messenger": "DM Messenger",
   "dmmessenger.ui.search_player": "Поиск игрока...",
   "dmmessenger.ui.found_players": "Найденные игроки",
   "dmmessenger.ui.no_players_found": "Никого не найдено",

@@ -3,21 +3,21 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.WireLimits;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
 
 /**
  * C2S payload uploading a recorded compressed voice message to the server.
  */
-public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioData) implements CustomPayload {
+public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioData) implements CustomPacketPayload {
     public static final int MAX_BYTES = WireLimits.MAX_VOICE_BYTES;
 
-    public static final Id<VoiceSendPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "voice_send"));
+    public static final Type<VoiceSendPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "voice_send"));
 
-    public static final PacketCodec<RegistryByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
+    public static final StreamCodec<RegistryFriendlyByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.VOICE_SEND, VoiceSendPayload::toProtocol, VoiceSendPayload::fromProtocol
     );
 
@@ -30,7 +30,7 @@ public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioDa
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

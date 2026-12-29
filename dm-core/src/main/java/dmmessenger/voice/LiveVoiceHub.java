@@ -76,6 +76,9 @@ public final class LiveVoiceHub {
         router.publishConversations(conversations);
     }
     public synchronized UUID audioScope(UUID conversationId) { return router.audioScope(conversationId); }
+    public synchronized UUID deliveryScope(Delivery delivery) {
+        return router.deliveryScope(delivery.route(), delivery.recipient().playerId());
+    }
     public synchronized UUID audioScopeForPlayer(UUID playerId, UUID sessionId) {
         return router.audioScopeForPlayer(playerId, sessionId);
     }

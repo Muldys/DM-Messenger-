@@ -2,18 +2,19 @@ package dmmessenger.client;
 
 import dmmessenger.client.ui.ModText;
 import dmmessenger.network.TabsSyncPayload;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.hud.ChatHud;
-import net.minecraft.client.gui.hud.ChatHudLine;
-import net.minecraft.client.gui.hud.MessageIndicator;
-import net.minecraft.client.gui.screen.ChatScreen;
-import net.minecraft.text.Text;
-
+import dmmessenger.network.TabsSyncPayload.TabEntry;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
+import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.multiplayer.chat.GuiMessageTag;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.ChatComponent;
+import net.minecraft.client.gui.screens.ChatScreen;
+import net.minecraft.network.chat.Component;
 
 /**
  * Client-side state for chat tabs, per-tab message histories, and unread counters.
@@ -73,31 +74,32 @@ public final class ClientTabStore {
         if (tabs.stream().noneMatch(t -> t.id().equals(tabId))) return;
         activeTabId = tabId;
         unread.put(tabId, 0);
-        refreshChatHud();
+        if (!ClientFallbackMessenger.active()) refreshChatHud();
     }
 
-    public synchronized void onTabMessage(String tabId, Text message) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        var indicator = client.isConnectedToLocalServer() ? MessageIndicator.singlePlayer() : MessageIndicator.system();
-        var line = new ChatHudLine(client.inGameHud.getTicks(), message, null, indicator);
+    public synchronized void onTabMessage(String tabId, Component message) {
+        Minecraft client = Minecraft.getInstance();
+        var indicator = client.isLocalServer() ? GuiMessageTag.systemSinglePlayer() : GuiMessageTag.system();
+        var line = new GuiMessage(client.gui.hud.getGuiTicks(), message, null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, indicator);
         if (!history.addTabMessage(tabId, line)) return;
 
         boolean active = tabId.equals(activeTabId);
-        if (!active || !(client.currentScreen instanceof ChatScreen)) {
+        if (!active || !(client.gui.screen() instanceof ChatScreen)) {
             unread.merge(tabId, 1, Integer::sum);
         }
         if (active) {
-            Text localized = ModText.localizeChatMessage(message);
+            Component localized = ModText.localizeChatMessage(message);
             displayingTabMessage = true;
             try {
-                client.inGameHud.getChatHud().addMessage(localized);
+                client.gui.hud.getChat().addServerSystemMessage(localized);
             } finally {
                 displayingTabMessage = false;
             }
         }
     }
 
-    public synchronized void onHudMessage(ChatHudLine line) {
+    public synchronized void onHudMessage(GuiMessage line) {
+        if (!displayingTabMessage) ClientFallbackMessenger.capture(line);
         // Signed chat remains under vanilla's signature and removal handling.
         if (!tabs.isEmpty() && !displayingTabMessage && line.signature() == null) {
             history.addNativeMessage(line);
@@ -109,15 +111,15 @@ public final class ClientTabStore {
     }
 
     public synchronized void refreshLanguage() {
-        if (!tabs.isEmpty()) refreshChatHud();
+        if (!tabs.isEmpty() && !ClientFallbackMessenger.active()) refreshChatHud();
     }
 
     private void refreshChatHud() {
-        MinecraftClient client = MinecraftClient.getInstance();
-        var hud = client.inGameHud.getChatHud();
+        Minecraft client = Minecraft.getInstance();
+        var hud = client.gui.hud.getChat();
         var lines = history.visibleLines(activeTabId, ModText::localizeChatMessage);
         // Rebuild visible lines without logging or capturing the history again.
-        hud.resetScroll();
-        hud.restoreChatState(new ChatHud.ChatState(lines, List.copyOf(hud.getMessageHistory()), List.of()));
+        hud.resetChatScroll();
+        hud.restoreState(new ChatComponent.State(lines, List.copyOf(hud.getRecentChat()), List.of()));
     }
 }

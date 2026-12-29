@@ -1,10 +1,12 @@
 package dmmessenger.chat;
 
 import dmmessenger.platform.ServerPlatform;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.text.Text;
+import net.minecraft.server.level.ServerPlayer;
 import dmmessenger.DMMessenger;
 import dmmessenger.config.ChannelDefinition;
 import dmmessenger.config.ConfigSnapshot;
@@ -30,7 +32,7 @@ public final class ChatRouter {
     private final Predicate<UUID> hasModClient;
     private final Function<UUID, String> customNicknameLookup;
     private final ChatFormatter formatter = new ChatFormatter();
-    private final ChatService<Text> service;
+    private final ChatService<Component> service;
 
     @FunctionalInterface
     public interface ChannelMessageListener {
@@ -57,76 +59,76 @@ public final class ChatRouter {
     public static boolean inLocalRange(double x1, double z1, double x2, double z2, double radius) {
         return ChatService.inLocalRange(x1, z1, x2, z2, radius);
     }
-    public void handleTabChat(ServerPlayerEntity sender, String tabId, String message) {
-        if ("admin".equals(tabId)) handleAdminCommand(sender.getCommandSource(), message);
-        else service.handleTabChat(sender.getUuid(), tabId, message);
+    public void handleTabChat(ServerPlayer sender, String tabId, String message) {
+        if ("admin".equals(tabId)) handleAdminCommand(sender.createCommandSourceStack(), message);
+        else service.handleTabChat(sender.getUUID(), tabId, message);
     }
-    public void handleChatMessage(ServerPlayerEntity sender, String message) {
-        service.handleChatMessage(sender.getUuid(), message);
+    public void handleChatMessage(ServerPlayer sender, String message) {
+        service.handleChatMessage(sender.getUUID(), message);
     }
-    public void handleGeneralChatMessage(ServerPlayerEntity sender, String message, boolean selectedGlobal) {
-        service.handleGeneralChatMessage(sender.getUuid(), message, selectedGlobal);
+    public void handleGeneralChatMessage(ServerPlayer sender, String message, boolean selectedGlobal) {
+        service.handleGeneralChatMessage(sender.getUUID(), message, selectedGlobal);
     }
-    public int handleAdminCommand(ServerCommandSource source, String message) {
-        ServerPlayerEntity sender = source.getPlayer();
-        return service.handleAdminCommand(sender == null ? null : sender.getUuid(), message,
-                permission -> permissions.allowed(source, permission), error -> source.sendError(ChatFormatter.notice(error)));
+    public int handleAdminCommand(CommandSourceStack source, String message) {
+        ServerPlayer sender = source.getPlayer();
+        return service.handleAdminCommand(sender == null ? null : sender.getUUID(), message,
+                permission -> permissions.allowed(source, permission), error -> source.sendFailure(ChatFormatter.notice(error)));
     }
     public void notifyAdminSystem(String message) { service.notifyAdminSystem(message); }
-    private PlayerSnapshot snapshot(ServerPlayerEntity player) {
-        return new PlayerSnapshot(player.getUuid(), player.getName().getString(),
-                player.getServerWorld().getRegistryKey().getValue().toString(), player.getX(), player.getZ(), player.getId());
+    private PlayerSnapshot snapshot(ServerPlayer player) {
+        return new PlayerSnapshot(player.getUUID(), player.getName().getString(),
+                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), player.getId());
     }
-    private final class MinecraftChatPlatform implements ChatPlatform<Text> {
-        private ServerPlayerEntity online(UUID uuid) {
-            ServerPlayerEntity player = server.getPlayerManager().getPlayer(uuid);
-            return player == null || player.isDisconnected() ? null : player;
+    private final class MinecraftChatPlatform implements ChatPlatform<Component> {
+        private ServerPlayer online(UUID uuid) {
+            ServerPlayer player = server.getPlayerList().getPlayer(uuid);
+            return player == null || player.hasDisconnected() ? null : player;
         }
         @Override public PlayerSnapshot player(UUID uuid) {
-            ServerPlayerEntity player = online(uuid);
+            ServerPlayer player = online(uuid);
             return player == null ? null : snapshot(player);
         }
         @Override public List<PlayerSnapshot> players() {
-            return server.getPlayerManager().getPlayerList().stream()
-                    .filter(player -> !player.isDisconnected()).map(ChatRouter.this::snapshot).toList();
+            return server.getPlayerList().getPlayers().stream()
+                    .filter(player -> !player.hasDisconnected()).map(ChatRouter.this::snapshot).toList();
         }
         @Override public boolean allowed(UUID uuid, String permission) {
-            ServerPlayerEntity player = online(uuid);
+            ServerPlayer player = online(uuid);
             return player != null && permissions.allowed(player, permission);
         }
         @Override public boolean hasModClient(UUID uuid) { return hasModClient.test(uuid); }
         @Override public void execute(Runnable action) { server.execute(action); }
-        @Override public Text format(PlayerSnapshot sender, String channelId, String template,
+        @Override public Component format(PlayerSnapshot sender, String channelId, String template,
                                      String body, GroupRepository.GroupDetails group) {
             if (sender == null) return formatter.format(template, new ChatFormatter.Context(
                     "Console", "00000000-0000-0000-0000-000000000000", "", "",
                     "server", channelId, "", body, true, true, true));
-            ServerPlayerEntity player = online(sender.uuid());
-            if (player == null || player.getId() != sender.sessionId()) return Text.empty();
-            Text groupName = group == null ? null
+            ServerPlayer player = online(sender.uuid());
+            if (player == null || player.getId() != sender.sessionId()) return Component.empty();
+            Component groupName = group == null ? null
                     : dmmessenger.groups.GroupAppearance.renderName(group.name(), group.chatColor());
             return formatChannelMessage(player, channelId, template, body, groupName);
         }
-        @Override public Text literal(String message) { return ChatFormatter.notice(message); }
-        @Override public Text systemMessage(String message) {
+        @Override public Component literal(String message) { return ChatFormatter.notice(message); }
+        @Override public Component systemMessage(String message) {
             var notice = ChatFormatter.reportNotification(message);
-            return message.startsWith("[DM]") ? notice.styled(style -> style.withColor(0xECEFF4)) : notice;
+            return message.startsWith("[DM]") ? notice.withStyle(style -> style.withColor(0xECEFF4)) : notice;
         }
-        @Override public void deliver(UUID recipient, String tab, Text message) {
-            ServerPlayerEntity player = online(recipient);
+        @Override public void deliver(UUID recipient, String tab, Component message) {
+            ServerPlayer player = online(recipient);
             if (player != null) ChatRouter.this.deliver(player, tab, message);
         }
         @Override public void notice(UUID recipient, String message) {
-            ServerPlayerEntity player = online(recipient);
-            if (player != null) player.sendMessage(ChatFormatter.notice(message), false);
+            ServerPlayer player = online(recipient);
+            if (player != null) player.sendSystemMessage(ChatFormatter.notice(message), false);
         }
         @Override public void throttled(UUID recipient) {
-            ServerPlayerEntity player = online(recipient);
-            if (player != null) player.sendMessage(ChatFormatter.translatableNotice(
+            ServerPlayer player = online(recipient);
+            if (player != null) player.sendSystemMessage(ChatFormatter.translatableNotice(
                     "dmmessenger.security.throttled", "Слишком много запросов. Повторите позже."), false);
         }
         @Override public void muted(UUID recipient, ModerationRepository.ActiveMute mute) {
-            ServerPlayerEntity player = online(recipient);
+            ServerPlayer player = online(recipient);
             if (player != null) sendMuteNotice(player, mute);
         }
         @Override public void log(String channel, String sender, String body) {
@@ -134,103 +136,102 @@ public final class ChatRouter {
         }
     }
 
-    public void sendMuteNotice(ServerPlayerEntity sender, ModerationRepository.ActiveMute mute) {
+    public void sendMuteNotice(ServerPlayer sender, ModerationRepository.ActiveMute mute) {
         String remaining = MuteDurationParser.formatRemaining(mute.expiresAt(), System.currentTimeMillis());
         String reasonPart = mute.reason() != null ? " §7Причина: §f" + mute.reason() : "";
         deliver(sender, "general", ChatFormatter.notice(
                 "§c[DM] Вы заглушены §7(осталось: §f" + remaining + "§7)." + reasonPart));
     }
 
-    public void deliverPrivateMessage(ServerPlayerEntity sender, ServerPlayerEntity receiver, String message) {
+    public void deliverPrivateMessage(ServerPlayer sender, ServerPlayer receiver, String message) {
         String senderName = sender.getName().getString();
         String receiverName = receiver.getName().getString();
-        Text body = ChatFormatter.parseLegacy(message, true, true, true, true);
+        Component body = ChatFormatter.parseLegacy(message, true, true, true, true);
 
-        Text toSender = buildPrivateLine(true, displayName(receiver), receiverName, body);
-        Text toReceiver = buildPrivateLine(false, displayName(sender), senderName, body);
+        Component toSender = buildPrivateLine(true, displayName(receiver), receiverName, body);
+        Component toReceiver = buildPrivateLine(false, displayName(sender), senderName, body);
 
         deliver(sender, "general", toSender);
         deliver(receiver, "general", toReceiver);
         DMMessenger.LOGGER.info("[PM] {} -> {}: {}", senderName, receiverName, message);
     }
 
-    public void deliverOfflinePrivateMessage(ServerPlayerEntity sender, String receiverName, String message) {
-        Text body = ChatFormatter.parseLegacy(message, true, true, true, true);
-        Text toSender = Text.empty()
+    public void deliverOfflinePrivateMessage(ServerPlayer sender, String receiverName, String message) {
+        Component body = ChatFormatter.parseLegacy(message, true, true, true, true);
+        Component toSender = Component.empty()
                 .append(buildPrivateLine(true, receiverName, receiverName, body))
-                .append(Text.literal(" §7(офлайн)"));
+                .append(Component.literal(" §7(офлайн)"));
         deliver(sender, "general", toSender);
         DMMessenger.LOGGER.info("[PM-Offline] {} -> {}: {}", sender.getName().getString(), receiverName, message);
     }
 
-    public static Text buildPrivateLine(boolean outgoing, String otherName, Text body) {
+    public static Component buildPrivateLine(boolean outgoing, String otherName, Component body) {
         return buildPrivateLine(outgoing, otherName, otherName, body);
     }
 
-    public static Text buildPrivateLine(boolean outgoing, String otherDisplay, String otherRealName, Text body) {
-        var gray = net.minecraft.text.Style.EMPTY.withColor(0x9AA0B0);
-        var selfStyle = net.minecraft.text.Style.EMPTY.withColor(0xE887FF);
-        var clickStyle = net.minecraft.text.Style.EMPTY.withColor(0xFFFFFF)
-                .withClickEvent(new net.minecraft.text.ClickEvent(
-                        net.minecraft.text.ClickEvent.Action.SUGGEST_COMMAND, "/msg " + otherRealName + " "));
-        var otherText = Text.empty().setStyle(clickStyle)
+    public static Component buildPrivateLine(boolean outgoing, String otherDisplay, String otherRealName, Component body) {
+        var gray = net.minecraft.network.chat.Style.EMPTY.withColor(0x9AA0B0);
+        var selfStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xE887FF);
+        var clickStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xFFFFFF)
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand( "/msg " + otherRealName + " "));
+        var otherText = Component.empty().setStyle(clickStyle)
                 .append(ChatFormatter.parseLegacy(otherDisplay, true, true, true, true));
-        var bodyStyle = net.minecraft.text.Style.EMPTY.withColor(0xF5F7FA);
+        var bodyStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xF5F7FA);
 
-        var root = Text.literal("[").setStyle(gray);
+        var root = Component.literal("[").setStyle(gray);
         if (outgoing) {
-            root.append(Text.literal("я").setStyle(selfStyle))
-                    .append(Text.literal(" > ").setStyle(gray))
+            root.append(Component.literal("я").setStyle(selfStyle))
+                    .append(Component.literal(" > ").setStyle(gray))
                     .append(otherText);
         } else {
             root.append(otherText)
-                    .append(Text.literal(" > ").setStyle(gray))
-                    .append(Text.literal("я").setStyle(selfStyle));
+                    .append(Component.literal(" > ").setStyle(gray))
+                    .append(Component.literal("я").setStyle(selfStyle));
         }
-        return root.append(Text.literal("] ").setStyle(gray))
-                .append(Text.empty().setStyle(bodyStyle).append(body));
+        return root.append(Component.literal("] ").setStyle(gray))
+                .append(Component.empty().setStyle(bodyStyle).append(body));
     }
 
-    private String displayName(ServerPlayerEntity player) {
-        return dmmessenger.format.FormattingPermissions.nickname(customNicknameLookup.apply(player.getUuid()),
+    private String displayName(ServerPlayer player) {
+        return dmmessenger.format.FormattingPermissions.nickname(customNicknameLookup.apply(player.getUUID()),
                 player.getName().getString(), node -> permissions.allowed(player, node), config.get().customNicknamePrefix());
     }
 
-    private void deliver(ServerPlayerEntity player, String tabId, Text formatted) {
-        if (hasModClient.test(player.getUuid()) && platform.canSend(player, TabMessagePayload.ID)) {
+    private void deliver(ServerPlayer player, String tabId, Component formatted) {
+        if (hasModClient.test(player.getUUID()) && platform.canSend(player, TabMessagePayload.ID)) {
             platform.send(player, new TabMessagePayload(tabId, formatted));
         } else {
-            player.sendMessage(formatted, false);
+            player.sendSystemMessage(formatted, false);
         }
     }
 
-    private Text formatPlayerMessage(ServerPlayerEntity sender, ChannelDefinition channel, String message) {
+    private Component formatPlayerMessage(ServerPlayer sender, ChannelDefinition channel, String message) {
         return formatChannelMessage(sender, channel.id(), channel.format(), message);
     }
 
-    public Text formatVoiceMessage(ServerPlayerEntity sender, String channelId, Text voice) {
+    public Component formatVoiceMessage(ServerPlayer sender, String channelId, Component voice) {
         ChannelDefinition channel = config.get().channels().get(channelId);
         return formatChannelMessage(sender, channelId, channel == null ? "{player}: {message}" : channel.format(),
                 "", null, voice);
     }
 
-    private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message) {
+    private Component formatChannelMessage(ServerPlayer sender, String channelId, String template, String message) {
         return formatChannelMessage(sender, channelId, template, message, null);
     }
 
-    private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message, Text channelDisplay) {
+    private Component formatChannelMessage(ServerPlayer sender, String channelId, String template, String message, Component channelDisplay) {
         return formatChannelMessage(sender, channelId, template, message, channelDisplay, null);
     }
 
-    private Text formatChannelMessage(ServerPlayerEntity sender, String channelId, String template, String message,
-                                     Text channelDisplay, Text messageDisplay) {
+    private Component formatChannelMessage(ServerPlayer sender, String channelId, String template, String message,
+                                     Component channelDisplay, Component messageDisplay) {
         ChatFormatter.Context ctx = new ChatFormatter.Context(
                 displayName(sender),
                 sender.getName().getString(),
-                sender.getUuidAsString(),
+                sender.getStringUUID(),
                 permissions.prefix(sender),
                 permissions.suffix(sender),
-                sender.getServerWorld().getRegistryKey().getValue().toString(),
+                sender.level().dimension().identifier().toString(),
                 channelId,
                 "",
                 message,

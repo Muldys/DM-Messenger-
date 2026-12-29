@@ -5,6 +5,7 @@ import dmmessenger.config.LiveVoiceOptions;
 import dmmessenger.voice.LiveVoiceFrame;
 import dmmessenger.voice.LiveVoiceHub;
 import dmmessenger.voice.LiveVoiceSession;
+import dmmessenger.voice.group.VoiceGroupControl;
 import su.plo.voice.proto.data.encryption.EncryptionInfo;
 import su.plo.voice.proto.data.player.VoicePlayerInfo;
 import su.plo.voice.proto.packets.Packet;
@@ -34,7 +35,13 @@ import java.util.function.Consumer;
 /** One bounded worker owns all transport state; no game APIs or audio persistence. */
 public final class PlasmoVoiceServer implements AutoCloseable {
     public record Player(LiveVoiceSession session, String name) { }
-    public record Outbound(UUID playerId, UUID sessionId, byte[] payload) { }
+    public record Outbound(UUID playerId, UUID sessionId, byte[] payload, String channel) {
+        public Outbound(UUID playerId, UUID sessionId, byte[] payload) { this(playerId, sessionId, payload, PlasmoPackets.CHANNEL); }
+    }
+    public static final String GROUP_CHANNEL = PvGroupsProtocol.CHANNEL;
+    public static final List<String> INCOMING_GROUP_CHANNELS = List.of(GROUP_CHANNEL);
+    public static final List<String> OUTGOING_GROUP_CHANNELS = List.of(GROUP_CHANNEL);
+    private volatile Consumer<VoiceGroupControl.Request> groupRequests;
     private final LiveVoiceOptions options;
     private final UUID serverId;
     private final Consumer<Outbound> tcp;
@@ -107,6 +114,72 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         if (payload.length < 1 || payload.length > 4096) { dropped.incrementAndGet(); return false; }
         byte[] copy = payload.clone();
         return submit(() -> processTcp(playerId, sessionId, copy));
+    }
+
+    public void setGroupRequests(Consumer<VoiceGroupControl.Request> requests) { groupRequests = Objects.requireNonNull(requests); }
+    public boolean receiveGroupTcp(UUID player, UUID session, String channel, byte[] bytes) {
+        if (!GROUP_CHANNEL.equals(channel) || bytes == null || bytes.length < 1 || bytes.length > PvGroupsCodec.MAX_REQUEST) return false;
+        byte[] copy = bytes.clone();
+        return submit(() -> {
+            var connection = connections.get(player);
+            if (connection == null || current(player, session) == null || !connection.sessionId.equals(session)
+                    || !connection.ready || groupRequests == null || !connection.allowGroupRequest()) return;
+            try {
+                var command = PvGroupsProtocol.command(player, session, copy);
+                connection.nativeGroups = true;
+                if (command.type().equals("handshake")) {
+                    connection.guiHandshaken = true;
+                    groupPacket(connection, PvGroupsProtocol.handshake(command.requestId()));
+                    if (connection.groups != null) groupPacket(connection, PvGroupsProtocol.push(player, connection.groups));
+                    if (!connection.groupConfigured) configureGroups(connection, null);
+                } else if (command.request() == null) groupPacket(connection, PvGroupsProtocol.denied(command));
+                else if (connection.groupPending.size() < 32 && !connection.groupPending.containsKey(command.requestId())) {
+                    connection.groupPending.put(command.requestId(), command);
+                    groupRequests.accept(command.request());
+                }
+            } catch (IOException | RuntimeException error) { dropped.incrementAndGet(); }
+        });
+    }
+    public void publishGroups(UUID player, UUID session, VoiceGroupControl.Snapshot snapshot) {
+        submit(() -> {
+            var connection = connections.get(player);
+            if (connection == null || !connection.sessionId.equals(session) || current(player, session) == null) return;
+            var previous = connection.groups;
+            connection.groups = snapshot;
+            connection.nativeGroups = true;
+            if (!connection.ready) return;
+            var pending = connection.groupPending.remove(snapshot.requestId());
+            // The official add-on closes pending request channels on UDP RECONNECT. Deliver the
+            // result first: Channel.close preserves an already buffered response for its receiver.
+            if (pending != null) groupPacket(connection, PvGroupsProtocol.response(pending, player, snapshot));
+            if (previous != null && !Objects.equals(previous.audioScopeId(), snapshot.audioScopeId())) rotateGroupToken(connection);
+            if (!connection.groupConfigured) configureGroups(connection, snapshot.audioScopeId());
+            if (previous == null || !previous.groups().equals(snapshot.groups()) || !Objects.equals(previous.joinedGroup(), snapshot.joinedGroup()))
+                groupPacket(connection, PvGroupsProtocol.push(player, snapshot));
+        });
+    }
+    private void groupPacket(Connection connection, byte[] data) {
+        if (connection.guiHandshaken && current(connection.playerId, connection.sessionId) != null)
+            tcp.accept(new Outbound(connection.playerId, connection.sessionId, data, GROUP_CHANNEL));
+    }
+    private void configureGroups(Connection connection, UUID scope) {
+        sendTcp(connection, new ConfigPlayerInfoPacket(Map.of("pv.activation.proximity", true, "pv.activation.groups", true)));
+        if (connection.groupConfigured) {
+            sendTcp(connection, new ActivationUnregisterPacket(PlasmoPackets.groupActivationId(connection.configuredGroupScope)));
+            sendTcp(connection, new SourceLineUnregisterPacket(PlasmoPackets.groupLineId(connection.configuredGroupScope)));
+        }
+        connection.groupConfigured = true; connection.configuredGroupScope = scope;
+        sendTcp(connection, new ActivationRegisterPacket(PlasmoPackets.groupActivation(scope, options.maxDistance())));
+        sendTcp(connection, new SourceLineRegisterPacket(PlasmoPackets.groupLine(scope)));
+    }
+    private void rotateGroupToken(Connection connection) {
+        if (connection.secret != null) secrets.remove(connection.secret);
+        connection.secret = UUID.randomUUID(); connection.address = null; connection.rotating = true;
+        connection.lastSequence = -1;
+        secrets.put(connection.secret, connection);
+        connection.announcedSources.clear(); connection.scopedSources.clear();
+        sendTcp(connection, new ConnectionPacket(connection.secret,
+                options.publicHost().isEmpty() ? "0.0.0.0" : options.publicHost(), options.advertisedPort()));
     }
 
     public long droppedPackets() { return dropped.get(); }
@@ -246,22 +319,27 @@ public final class PlasmoVoiceServer implements AutoCloseable {
                 var scoped = connection.scopedSources.get(request.getSourceId());
                 if (scoped != null) {
                     var source = hub.audibleSource(connection, scoped.originalSource());
-                    if (source != null && scoped.scope().equals(hub.audioScope(scoped.conversation())))
-                        sendTcp(connection, PlasmoPackets.playerSource(request.getSourceId(), info(source), scoped.scope()));
+                    if (source != null && scoped.scope().equals(hub.audioScope(scoped.conversation()))
+                            && (!connection.nativeGroups || connection.groups != null && scoped.scope().equals(connection.groups.audioScopeId())))
+                        sendTcp(connection, connection.nativeGroups ? PlasmoPackets.groupSource(request.getSourceId(), info(source))
+                                : PlasmoPackets.playerSource(request.getSourceId(), info(source), scoped.scope()));
                 } else {
                     var source = hub.audibleSource(connection, request.getSourceId());
-                    if (source != null && hub.audioScopeForPlayer(source.session().playerId(), source.session().sessionId()) == null)
+                    UUID sourceScope = source == null ? null : hub.audioScopeForPlayer(source.session().playerId(), source.session().sessionId());
+                    UUID targetScope = hub.audioScopeForPlayer(connection.playerId, connection.sessionId);
+                    if (source != null && (sourceScope == null || !Objects.equals(sourceScope, targetScope)))
                         sendTcp(connection, PlasmoPackets.playerSource(source.sourceId(), info(source)));
                 }
             } else if (connection.ready && packet instanceof PlayerAudioEndPacket end) {
-                if (!activation(connection).equals(end.getActivationId())
+                if (connection.rotating || !Objects.equals(activation(connection), end.getActivationId())
                         || end.getDistance() < 1 || end.getDistance() > options.maxDistance()
                         || end.getSequenceNumber() <= connection.lastSequence) return;
                 connection.lastSequence = end.getSequenceNumber();
                 hub.send(connection, LiveVoiceFrame.end(id, sessionId, end.getSequenceNumber(), end.getDistance()));
             } else if (packet instanceof LanguageRequestPacket language) {
                 sendTcp(connection, new LanguagePacket(language.getLanguage(), Map.of("pv.activation.proximity",
-                        language.getLanguage().startsWith("ru") ? "Близкий голос" : "Proximity")));
+                        language.getLanguage().startsWith("ru") ? "Близкий голос" : "Proximity", "pv.activation.groups",
+                        language.getLanguage().startsWith("ru") ? "Группы" : "Groups")));
             }
         } catch (IOException | GeneralSecurityException | IllegalArgumentException | IllegalStateException error) {
             dropped.incrementAndGet();
@@ -277,6 +355,16 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         var address = (InetSocketAddress) datagram.getSocketAddress();
         if (connection.address != null && !connection.address.equals(address)) return;
         var value = packet.getPacketUntyped();
+        if (connection.rotating) {
+            if (!(value instanceof PingPacket)) return;
+            connection.address = address; connection.rotating = false; connection.lastReceived = System.nanoTime();
+            sendTcp(connection, PlasmoPackets.proximityConfig(serverId, connection.encryption, options.maxDistance(), options.mtu(),
+                    Map.of("pv.activation.proximity", true, "pv.activation.groups", true)));
+            configureGroups(connection, connection.groups == null ? null : connection.groups.audioScopeId());
+            sendTcp(connection, new PlayerListPacket(hub.sources().stream().map(this::info).toList()));
+            sendUdp(connection, new PingPacket());
+            return;
+        }
         if (!connection.ready) {
             if (!(value instanceof PingPacket) || connection.encryption == null) return;
             connection.address = address;
@@ -301,7 +389,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         connection.lastReceived = System.nanoTime();
         if (value instanceof PingPacket) return;
         if (!(value instanceof PlayerAudioPacket audio) || audio.isStereo()
-                || !activation(connection).equals(audio.getActivationId())
+                || !Objects.equals(activation(connection), audio.getActivationId())
                 || audio.getSequenceNumber() <= connection.lastSequence
                 || audio.getDistance() < 1 || audio.getDistance() > options.maxDistance()) return;
         try {
@@ -322,6 +410,12 @@ public final class PlasmoVoiceServer implements AutoCloseable {
 
     private UUID activation(Connection connection) {
         UUID scope = hub.audioScopeForPlayer(connection.playerId, connection.sessionId);
+        if (connection.nativeGroups) {
+            var groups = connection.groups;
+            if (scope == null) return groups != null && groups.joinedGroup() != null ? null : PlasmoPackets.proximityActivationId();
+            return groups != null && groups.joinedGroup() != null && scope.equals(groups.audioScopeId())
+                    ? PlasmoPackets.groupActivationId(scope) : null;
+        }
         return scope == null ? PlasmoPackets.proximityActivationId() : scope;
     }
 
@@ -336,8 +430,9 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         var source = hub.source(delivery.source().sourceId());
         if (source == null || !hub.canDeliver(target, delivery)) return;
         LiveVoiceFrame frame = delivery.frame();
-        UUID scope = delivery.route().conversationId() == null ? null : hub.audioScope(delivery.route().conversationId());
-        if (delivery.route().conversationId() != null && scope == null) return;
+        UUID scope = hub.deliveryScope(delivery);
+        if (target.nativeGroups && scope != null && (target.groups == null || target.groups.joinedGroup() == null
+                || !scope.equals(target.groups.audioScopeId()))) return;
         UUID sourceId = scope == null ? source.sourceId() : UUID.nameUUIDFromBytes(
                 ("dm-call-source:" + scope + ":" + source.sourceId()).getBytes(StandardCharsets.UTF_8));
         if (scope != null) {
@@ -351,7 +446,8 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         try {
             if (target.announcedSources.add(sourceId)) {
                 sendTcp(target, new PlayerInfoUpdatePacket(info(source)));
-                sendTcp(target, PlasmoPackets.playerSource(sourceId, info(source), scope == null ? PlasmoPackets.proximityLineId() : scope));
+                sendTcp(target, target.nativeGroups && scope != null ? PlasmoPackets.groupSource(sourceId, info(source))
+                        : PlasmoPackets.playerSource(sourceId, info(source), scope == null ? PlasmoPackets.proximityLineId() : scope));
                 if (target.announcedSources.size() > 128) {
                     var oldest = target.announcedSources.iterator();
                     oldest.next(); oldest.remove();
@@ -408,6 +504,8 @@ public final class PlasmoVoiceServer implements AutoCloseable {
             broadcast(new PlayerDisconnectPacket(connection.playerId));
         }
         connection.address = null;
+        connection.rotating = false;
+        connection.groupConfigured = false;
         connection.encryption = null;
         connection.secret = null;
         connection.lastSequence = -1;
@@ -435,17 +533,27 @@ public final class PlasmoVoiceServer implements AutoCloseable {
         final UUID sessionId;
         final Set<UUID> announcedSources = new LinkedHashSet<>();
         final Map<UUID, ScopedSource> scopedSources = new LinkedHashMap<>();
+        final Map<String, PvGroupsProtocol.Command> groupPending = new LinkedHashMap<>();
+        VoiceGroupControl.Snapshot groups;
+        boolean nativeGroups, guiHandshaken, groupConfigured, rotating;
+        UUID configuredGroupScope;
         UUID secret, sourceId;
         InetSocketAddress address;
         EncryptionInfo encryption;
         boolean ready, microphoneDisabled, voiceDisabled;
         long lastSequence = -1, lastReceived, lastRequest, window;
-        int packets;
+        int packets, groupRequestCount;
+        long groupRequestWindow;
         Connection(Player player) { playerId = player.session().playerId(); sessionId = player.session().sessionId(); }
         boolean allow(int limit) {
             long now = System.nanoTime();
             if (now - window >= 1_000_000_000L) { window = now; packets = 0; }
             return ++packets <= limit;
+        }
+        boolean allowGroupRequest() {
+            long now = System.nanoTime();
+            if (now - groupRequestWindow >= 1_000_000_000L) { groupRequestWindow = now; groupRequestCount = 0; }
+            return ++groupRequestCount <= 40;
         }
     }
     private record ScopedSource(UUID originalSource, UUID scope, UUID conversation) { }

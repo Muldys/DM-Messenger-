@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 
 /** Publishes lifecycle changes before a hub worker can deliver another queued frame. */
 public final class CallVoiceCoordinator {
+    public java.util.List<UUID> groupJoinOrder(long groupId) { synchronized (hub) { return calls.groupJoinOrder(groupId); } }
     private final LiveVoiceHub hub;
     private final CallSessionService calls;
 

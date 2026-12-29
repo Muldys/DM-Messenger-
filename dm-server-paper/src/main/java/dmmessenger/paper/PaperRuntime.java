@@ -219,6 +219,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     @Override public void groupChanged(long groupId, GroupRepository.GroupDetails details) {
         if (liveVoice != null) liveVoice.groupChanged(groupId, details);
     }
+    boolean voiceGroupCommand(Player player, String[] args) { return liveVoice != null && liveVoice.groupCommand(player, args); }
 
     void toggleIgnore(Player player, String target) {
         privateMessages.toggleIgnore(player.getUniqueId(), target);
@@ -265,6 +266,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         syncVoiceAvailability(id);
         Player player = Bukkit.getPlayer(id);
         if (!hasClient(id)) return;
+        transport.sendHudPolicy(player, config().messenger().locatorHeads());
         List<Messages.TabEntry> tabs = new ArrayList<>();
         for (var tab : config().tabs()) if (allowed(player, tab.permission()))
             tabs.add(new Messages.TabEntry(tab.id(), tab.displayName(), tab.defaultChannel(), tab.unreadCounter(), 0x55FFFF));

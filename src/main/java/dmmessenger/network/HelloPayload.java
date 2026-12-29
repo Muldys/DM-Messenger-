@@ -4,18 +4,18 @@ import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.ProtocolVersion;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
-public record HelloPayload(int protocol, int capabilities) implements CustomPayload {
+public record HelloPayload(int protocol, int capabilities) implements CustomPacketPayload {
     public static final int PROTOCOL = ProtocolVersion.CURRENT;
     public static final int SUPPORTED_CAPABILITIES = ProtocolVersion.SUPPORTED_CAPABILITIES;
 
-    public static final Id<HelloPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "hello_v1"));
+    public static final Type<HelloPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "hello_v1"));
 
-    public static final PacketCodec<RegistryByteBuf, HelloPayload> CODEC = FabricPayloadCodec.bindServerbound(
+    public static final StreamCodec<RegistryFriendlyByteBuf, HelloPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.HELLO, HelloPayload::message, HelloPayload::fromProtocol
     );
 
@@ -28,7 +28,7 @@ public record HelloPayload(int protocol, int capabilities) implements CustomPayl
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

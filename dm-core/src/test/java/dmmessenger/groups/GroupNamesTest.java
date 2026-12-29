@@ -8,10 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class GroupNamesTest {
     @Test
     void trimsRawNameAndCountsVisibleUnicodeCodePoints() {
-        String decorated = "<gradient:#A00000:#0000B0><bold>123456789012345😀</bold></gradient>";
+        String decorated = "<gradient:#A00000:#0000B0><bold>12345678901234567890123😀</bold></gradient>";
         assertEquals(decorated, GroupNames.normalizeName("  " + decorated + "  "));
-        assertEquals("123456789012345😀", GroupNames.plainName(decorated));
-        assertEquals(16, GroupNames.visibleNameLength(decorated));
+        assertEquals("12345678901234567890123😀", GroupNames.plainName(decorated));
+        assertEquals(24, GroupNames.visibleNameLength(decorated));
         assertNull(GroupNames.normalizeName(decorated + "!"));
     }
 

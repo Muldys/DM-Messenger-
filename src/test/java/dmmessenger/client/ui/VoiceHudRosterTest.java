@@ -11,6 +11,8 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dmmessenger.client.ui.VoiceHudRoster.Member;
+
 class VoiceHudRosterTest {
     private final Object connection = new Object();
     private final UUID scope = new UUID(1, 1);

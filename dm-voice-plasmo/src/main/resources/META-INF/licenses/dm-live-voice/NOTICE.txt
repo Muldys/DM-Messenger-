@@ -50,10 +50,10 @@ Replacement and relinking
   Extract a bundled sources JAR above or obtain the pinned upstream source.
   Build an interface-compatible replacement, then substitute its local binary
   in the bundledLibraries dependency in dm-voice-plasmo/build.gradle. Run with
-  Java 21: gradlew :dm-voice-plasmo:shadowJar. This regenerates the same private
+  Java 25: gradlew :dm-voice-plasmo:shadowJar. This regenerates the same private
   package relocation while linking the DM voice adapter to the replacement.
-  Rebuild the applicable distribution with :remapJar (Fabric),
-  :dm-forge:remapJar (Forge), or :dm-server-paper:shadowJar (Paper), then replace
+  Rebuild the applicable distribution with :jar (Fabric),
+  :dm-forge:jarJar (Forge), or :dm-server-paper:shadowJar (Paper), then replace
   that application JAR. Keep the matching application source/build files with
   any redistributed modified combined work. No signature or activation check
   is required to run an interface-compatible replacement.

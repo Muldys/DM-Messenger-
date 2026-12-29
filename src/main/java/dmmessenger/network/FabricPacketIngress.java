@@ -3,8 +3,8 @@ package dmmessenger.network;
 import dmmessenger.security.PacketIngressGuard;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.DecoderException;
-import net.minecraft.network.ClientConnection;
-import net.minecraft.server.network.ServerPlayNetworkHandler;
+import net.minecraft.network.Connection;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 
 /** Associates the current Netty decoding call with its authenticated play connection, never a payload UUID. */
 public final class FabricPacketIngress {
@@ -28,9 +28,9 @@ public final class FabricPacketIngress {
 
     public static void enter(ChannelHandlerContext context) {
         PacketIngressGuard guard = active;
-        ClientConnection connection = context.pipeline().get(ClientConnection.class);
-        if (guard != null && connection != null && connection.getPacketListener() instanceof ServerPlayNetworkHandler play)
-            DECODING.set(new Context(guard, play.player.getUuid()));
+        Connection connection = context.pipeline().get(Connection.class);
+        if (guard != null && connection != null && connection.getPacketListener() instanceof ServerGamePacketListenerImpl play)
+            DECODING.set(new Context(guard, play.player.getUUID()));
     }
 
     public static void exit() { DECODING.remove(); }

@@ -3,6 +3,7 @@ package dmmessenger.client.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.client.platform.ClientPlatform;
 import dmmessenger.client.ClientCallStore;
+import dmmessenger.client.ClientFallbackMessenger;
 import dmmessenger.protocol.CallMessages;
 import dmmessenger.network.GroupActionPayload;
 import dmmessenger.network.GroupDetailsPayload;
@@ -27,11 +28,10 @@ import dmmessenger.protocol.ProtocolVersion;
 import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.protocol.WireDecodeException;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
-import net.minecraft.network.packet.CustomPayload;
-
 import java.util.function.BiConsumer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 
 import static dmmessenger.protocol.V5Protocol.Direction.CLIENT_TO_SERVER;
 import static dmmessenger.protocol.V5Protocol.Direction.SERVER_TO_CLIENT;
@@ -43,14 +43,14 @@ public final class ClientTransport {
 
     private ClientTransport() { }
 
-    public static void initialize(ClientPlatform hooks, BiConsumer<CustomPayload, MinecraftClient> onPayload, Runnable resetState) {
+    public static void initialize(ClientPlatform hooks, BiConsumer<CustomPacketPayload, Minecraft> onPayload, Runnable resetState) {
         platform = hooks;
         hooks.registerPayload(PaperFramePayload.ID, PaperFramePayload.CODEC);
         platform.registerReceiver(PaperFramePayload.ID, (payload, context) -> {
             Session current = sessionFor(context);
             if (current == null || current.transport != Transport.PAPER) return;
-            CustomPayload decoded = receivePaper(current, payload);
-            if (decoded != null) onPayload.accept(decoded, MinecraftClient.getInstance());
+            CustomPacketPayload decoded = receivePaper(current, payload);
+            if (decoded != null) onPayload.accept(decoded, Minecraft.getInstance());
         });
         platform.registerReceiver(WelcomePayload.ID, (payload, context) -> {
             Session current = sessionFor(context);
@@ -58,6 +58,7 @@ public final class ClientTransport {
             if (ProtocolVersion.accepts(payload.toProtocol())) {
                 current.capabilities = payload.capabilities();
                 current.ready = true;
+                ClientFallbackMessenger.serverReady();
                 DMMessenger.LOGGER.info("DM Messenger: Fabric protocol {} ready", payload.protocol());
             }
         });
@@ -87,15 +88,20 @@ public final class ClientTransport {
         // Fabric announces its play channels after invoking JOIN. Wait for that send and the server's advertisement.
         hooks.onTick(client -> {
             Session current = session;
-            if (current == null || current.handler != client.getNetworkHandler()) return;
+            if (current == null || current.handler != client.getConnection()) return;
             current.reader.expire(System.nanoTime());
             tryHandshake(current, resetState);
         });
     }
 
-    public static boolean canSend(CustomPayload.Id<?> type) {
+    public static boolean serverReady() {
         Session current = session;
-        if (current == null || !current.ready || current.handler != MinecraftClient.getInstance().getNetworkHandler()) {
+        return current != null && current.ready && current.handler == Minecraft.getInstance().getConnection();
+    }
+
+    public static boolean canSend(CustomPacketPayload.Type<?> type) {
+        Session current = session;
+        if (current == null || !current.ready || current.handler != Minecraft.getInstance().getConnection()) {
             return false;
         }
         return platform.canSend(current.transport == Transport.PAPER ? PaperFramePayload.ID : type);
@@ -109,8 +115,9 @@ public final class ClientTransport {
     public static boolean supportsCalls() {
         Session current = session;
         return current != null && current.ready && current.transport == Transport.PAPER
-                && current.handler == MinecraftClient.getInstance().getNetworkHandler()
+                && current.handler == Minecraft.getInstance().getConnection()
                 && (current.capabilities & V5Protocol.CAP_CALLS) != 0
+                && dmmessenger.client.LiveVoiceClientController.supportsDmVoiceScopes()
                 && !platform.externalVoiceClientInstalled();
     }
 
@@ -120,8 +127,8 @@ public final class ClientTransport {
         return true;
     }
 
-    public static void send(CustomPayload payload) {
-        if (!canSend(payload.getId())) return;
+    public static void send(CustomPacketPayload payload) {
+        if (!canSend(payload.type())) return;
         Session current = session;
         if (current.transport == Transport.FABRIC) {
             platform.send(current.handler, payload);
@@ -133,7 +140,7 @@ public final class ClientTransport {
             case MessengerActionPayload value -> current.send(V5Protocol.MESSENGER_ACTION, value.toProtocol());
             case VoiceSendPayload value -> current.send(V5Protocol.VOICE_SEND, value.toProtocol());
             case VoiceRequestPayload value -> current.send(V5Protocol.VOICE_REQUEST, value.toProtocol());
-            default -> throw new IllegalArgumentException("Invalid client payload " + payload.getId());
+            default -> throw new IllegalArgumentException("Invalid client payload " + payload.type());
         }
     }
 
@@ -159,22 +166,22 @@ public final class ClientTransport {
         }
     }
 
-    private static <T extends CustomPayload> void registerFabric(CustomPayload.Id<T> id,
-                                                                  BiConsumer<CustomPayload, MinecraftClient> onPayload) {
+    private static <T extends CustomPacketPayload> void registerFabric(CustomPacketPayload.Type<T> id,
+                                                                  BiConsumer<CustomPacketPayload, Minecraft> onPayload) {
         platform.registerReceiver(id, (payload, context) -> {
             Session current = sessionFor(context);
             if (current == null || current.transport != Transport.FABRIC || !current.ready) return;
-            onPayload.accept(payload, MinecraftClient.getInstance());
+            onPayload.accept(payload, Minecraft.getInstance());
         });
     }
 
-    private static Session sessionFor(ClientPlayNetworkHandler connection) {
+    private static Session sessionFor(ClientPacketListener connection) {
         Session current = session;
         return current != null && current.handler == connection
-                && connection == MinecraftClient.getInstance().getNetworkHandler() ? current : null;
+                && connection == Minecraft.getInstance().getConnection() ? current : null;
     }
 
-    private static CustomPayload receivePaper(Session current, PaperFramePayload frame) {
+    private static CustomPacketPayload receivePaper(Session current, PaperFramePayload frame) {
         V5Protocol.Message<?> message;
         try {
             message = current.reader.accept(frame.bytes(), current.ready, System.nanoTime());
@@ -187,6 +194,7 @@ public final class ClientTransport {
                 if (V5Protocol.accepts(value)) {
                     current.capabilities = value.capabilities();
                     current.ready = true;
+                    ClientFallbackMessenger.serverReady();
                     DMMessenger.LOGGER.info("DM Messenger: Paper protocol {} ready", value.protocol());
                 }
                 yield null;
@@ -211,9 +219,9 @@ public final class ClientTransport {
         };
     }
 
-    private static TabMessagePayload decodeTab(ClientPlayNetworkHandler handler, Messages.TabMessage<?> value) {
+    private static TabMessagePayload decodeTab(ClientPacketListener handler, Messages.TabMessage<?> value) {
         try {
-            return new TabMessagePayload(value.tabId(), ComponentJson.decode((String) value.message(), handler.getRegistryManager()));
+            return new TabMessagePayload(value.tabId(), ComponentJson.decode((String) value.message(), handler.registryAccess()));
         } catch (RuntimeException exception) {
             return null;
         }
@@ -222,14 +230,14 @@ public final class ClientTransport {
     private enum Transport { PAPER, FABRIC }
 
     private static final class Session {
-        private final ClientPlayNetworkHandler handler;
+        private final ClientPacketListener handler;
         private final V5Frames.Reader reader = new V5Frames.Reader(SERVER_TO_CLIENT, new V5Frames.Quota(V5Protocol.MAX_BODY_BYTES));
         private final V5Frames.Sender framer = new V5Frames.Sender(CLIENT_TO_SERVER);
         private Transport transport;
         private int capabilities;
         private boolean ready;
 
-        private Session(ClientPlayNetworkHandler handler) {
+        private Session(ClientPacketListener handler) {
             this.handler = handler;
         }
 

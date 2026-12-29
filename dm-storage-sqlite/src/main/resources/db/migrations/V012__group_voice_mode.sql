@@ -1,0 +1,1 @@
+ALTER TABLE chat_groups ADD COLUMN voice_mode INTEGER NOT NULL DEFAULT 2 CHECK(voice_mode BETWEEN 0 AND 2);

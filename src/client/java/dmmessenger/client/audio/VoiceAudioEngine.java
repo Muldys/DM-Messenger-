@@ -5,8 +5,10 @@ import dmmessenger.messenger.PcmResampler;
 import dmmessenger.messenger.VoiceMessageCodec;
 import dmmessenger.messenger.VoicePlaybackPcm;
 import dmmessenger.messenger.MicrophoneArbiter;
+import dmmessenger.messenger.MicrophoneArbiter.Lease;
 import dmmessenger.messenger.MicrophoneGain;
 import dmmessenger.messenger.LiveMicrophoneProcessor;
+import dmmessenger.messenger.RecordedMicrophoneProcessor;
 import dmmessenger.network.VoiceSendPayload;
 import dmmessenger.client.DMMessengerClient;
 
@@ -24,6 +26,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,6 +35,7 @@ import java.util.Properties;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -49,6 +53,7 @@ public final class VoiceAudioEngine {
     private static final float[] EMPTY_WAVEFORM = new float[0];
     private static final long OUTPUT_POLL_NS = TimeUnit.MILLISECONDS.toNanos(5);
     private static final long OUTPUT_STALL_NS = TimeUnit.SECONDS.toNanos(1);
+    private static final ScheduledThreadPoolExecutor RECORDING_STOP_WORKER = recordingStopWorker();
     private static final VoiceAudioEngine INSTANCE = new VoiceAudioEngine();
 
     private final Map<Long, byte[]> voiceCache = new LinkedHashMap<>(16, 0.75F, true);
@@ -67,16 +72,36 @@ public final class VoiceAudioEngine {
         final int rate;
         final int maxBytes;
         final MicrophoneArbiter.Lease microphoneLease;
+        final WarmMicrophoneCapture.Tap tap;
+        final boolean noiseSuppression;
         final long started = System.nanoTime();
         volatile boolean stopped;
         volatile boolean cancelled;
         volatile boolean encoding;
+        final WarmMicrophoneCapture.ReleaseTail releaseTail = new WarmMicrophoneCapture.ReleaseTail(
+                this::finishRelease, VoiceAudioEngine::scheduleRecordingRelease);
 
-        Recording(TargetDataLine line, int seconds, MicrophoneArbiter.Lease microphoneLease) {
+        Recording(TargetDataLine line, int seconds, MicrophoneArbiter.Lease microphoneLease, boolean noiseSuppression) {
             this.line = line;
             this.microphoneLease = microphoneLease;
+            this.tap = null;
+            this.noiseSuppression = noiseSuppression;
             this.rate = Math.round(line.getFormat().getSampleRate());
             this.maxBytes = seconds * rate * 2;
+        }
+        Recording(WarmMicrophoneCapture.Tap tap, int seconds, boolean noiseSuppression) {
+            this.line = null; this.microphoneLease = null; this.tap = tap;
+            this.noiseSuppression = noiseSuppression;
+            this.rate = tap.rate(); this.maxBytes = seconds * rate * 2;
+        }
+        void stopCapture() {
+            if (tap != null) tap.stop();
+            if (line != null) line.close();
+        }
+        private synchronized void finishRelease() {
+            if (cancelled || stopped || encoding) return;
+            stopped = true;
+            stopCapture();
         }
     }
 
@@ -181,11 +206,31 @@ public final class VoiceAudioEngine {
         return thread;
     }
 
+    private static ScheduledThreadPoolExecutor recordingStopWorker() {
+        var executor = new ScheduledThreadPoolExecutor(1, work -> daemon(work, "dm-voice-recording-stop"));
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
+    }
+
+    private static Runnable scheduleRecordingRelease(Runnable action, long delayNanos) {
+        var task = RECORDING_STOP_WORKER.schedule(action, delayNanos, TimeUnit.NANOSECONDS);
+        return () -> task.cancel(false);
+    }
+
     public synchronized boolean startRecording(int maxSeconds) {
         if (recording != null) return false;
+        int seconds = Math.max(1, Math.min(300, maxSeconds));
+        var tap = WarmMicrophoneCapture.tryRecord(selectedInputDevice, inputSampleRate, seconds);
+        if (tap != null) {
+            stopPlayback(); discardPreview(); lastError = "";
+            var session = new Recording(tap, seconds, liveNoiseSuppression);
+            recording = session; actualInputSampleRate = session.rate;
+            daemon(() -> record(session), "dm-messenger-voice-rec").start();
+            return true;
+        }
         var microphoneLease = MicrophoneArbiter.tryAcquire(MicrophoneArbiter.Owner.RECORDING);
         if (microphoneLease == null) {
-            lastError = "Микрофон занят живым голосом. Отпустите клавишу разговора и повторите запись.";
+            lastError = "Микрофон запускается или занят другой записью. Повторите запись через мгновение.";
             return false;
         }
         stopPlayback();
@@ -193,7 +238,7 @@ public final class VoiceAudioEngine {
         lastError = "";
         try {
             TargetDataLine mic = (TargetDataLine) openLine(true, selectedInputDevice, inputSampleRate);
-            Recording session = new Recording(mic, Math.max(1, Math.min(300, maxSeconds)), microphoneLease);
+            Recording session = new Recording(mic, seconds, microphoneLease, liveNoiseSuppression);
             recording = session;
             actualInputSampleRate = session.rate;
             mic.start();
@@ -216,7 +261,7 @@ public final class VoiceAudioEngine {
             byte[] buffer = new byte[2048];
             while (!session.stopped && !session.cancelled && pcm.size() < session.maxBytes) {
                 int wanted = Math.min(buffer.length, session.maxBytes - pcm.size());
-                int read = session.line.read(buffer, 0, wanted);
+                int read = session.tap != null ? session.tap.read(buffer, 0, wanted) : session.line.read(buffer, 0, wanted);
                 if (read <= 0) break;
                 pcm.write(buffer, 0, read);
             }
@@ -227,18 +272,31 @@ public final class VoiceAudioEngine {
                 DMMessenger.LOGGER.warn("Voice capture failed", e);
             }
         } finally {
-            session.encoding = true;
-            session.stopped = true;
-            try { session.line.stop(); } catch (Exception ignored) { }
-            try { session.line.close(); } catch (Exception ignored) { }
-            session.microphoneLease.close();
+            synchronized (session) {
+                session.encoding = true;
+                session.stopped = true;
+                session.releaseTail.close();
+            }
+            if (session.tap != null) session.tap.close();
+            if (session.line != null) {
+                try { session.line.stop(); } catch (Exception ignored) { }
+                try { session.line.close(); } catch (Exception ignored) { }
+            }
+            if (session.microphoneLease != null) session.microphoneLease.close();
         }
         try {
             if (session.cancelled || pcm.size() < 2) return;
             byte[] raw = pcm.toByteArray();
-            int codecRate = session.rate == 44_100 ? 48_000 : session.rate;
-            if (codecRate != session.rate) {
-                raw = PcmResampler.resample(raw, session.rate, codecRate, () -> session.cancelled);
+            var processed = RecordedMicrophoneProcessor.process(raw, session.rate, session.noiseSuppression, () -> session.cancelled);
+            raw = processed.pcm();
+            int codecRate = processed.sampleRate();
+            if (!processed.error().isEmpty() && !session.cancelled) {
+                lastError = "RNNoise недоступен: запись сохранена без шумоподавления.";
+                DMMessenger.LOGGER.warn("Voice-message noise suppression unavailable: {}", processed.error());
+            }
+            if (codecRate == 44_100) {
+                raw = PcmResampler.resample(raw, codecRate, 48_000, () -> session.cancelled);
+                codecRate = 48_000;
             }
             if (session.cancelled) return;
             byte[] encoded = VoiceMessageCodec.encode(raw, codecRate);
@@ -265,17 +323,23 @@ public final class VoiceAudioEngine {
     public void stopRecording() {
         Recording session = recording;
         if (session == null) return;
-        session.stopped = true;
-        // Closing unblocks a pending read without waiting for Opus on the render thread.
-        session.line.close();
+        synchronized (session) {
+            if (recording != session || session.stopped || session.cancelled || session.encoding) return;
+            // Keep collecting actual microphone samples for the shared release tail, then unblock the read.
+            session.releaseTail.request();
+        }
     }
 
     public synchronized void cancelRecording() {
         Recording session = recording;
         if (session != null) {
-            session.cancelled = true;
-            session.stopped = true;
-            session.line.close();
+            synchronized (session) {
+                session.cancelled = true;
+                session.stopped = true;
+                session.releaseTail.close();
+            }
+            if (session.tap != null) session.tap.cancel();
+            session.stopCapture();
             recording = null;
         }
         if (isPlaying(PREVIEW_ID)) stopPlayback();

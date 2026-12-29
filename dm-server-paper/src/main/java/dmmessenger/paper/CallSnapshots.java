@@ -42,7 +42,7 @@ final class CallSnapshots {
                 case GROUP -> CallMessages.State.ROOM;
                 case CHANNEL -> CallMessages.State.CHANNEL;
             };
-            return new CallMessages.CallSnapshot(state, call.id(), call.groupId(), members, reason, callsAllowed, scope, peer, call.channelKey());
+            return new CallMessages.CallSnapshot(state, call.id(), call.groupId(), members, reason, callsAllowed, scope, peer, call.channelKey(), call.voiceMode().ordinal());
         }
         for (var invitation : invitations.values()) {
             boolean caller = invitation.callerId().equals(viewer) && invitation.callerSession().equals(session);

@@ -3,12 +3,11 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
-
 import java.util.List;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload synchronizing the player's own groups, search results, and status feedback.
@@ -20,10 +19,10 @@ public record GroupsSnapshotPayload(
         String statusMessage,
         boolean isError,
         boolean canAdminDelete
-) implements CustomPayload {
-    public static final Id<GroupsSnapshotPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "groups_snapshot"));
+) implements CustomPacketPayload {
+    public static final Type<GroupsSnapshotPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "groups_snapshot"));
 
-    public static final PacketCodec<RegistryByteBuf, GroupsSnapshotPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, GroupsSnapshotPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.GROUPS_SNAPSHOT, GroupsSnapshotPayload::toProtocol, GroupsSnapshotPayload::fromProtocol
     );
 
@@ -37,7 +36,7 @@ public record GroupsSnapshotPayload(
             boolean isMember,
             int chatColor
     ) {
-        public static final PacketCodec<RegistryByteBuf, GroupEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<RegistryFriendlyByteBuf, GroupEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.GROUP_ENTRY, GroupEntry::toProtocol, GroupEntry::fromProtocol
         );
 
@@ -65,7 +64,7 @@ public record GroupsSnapshotPayload(
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

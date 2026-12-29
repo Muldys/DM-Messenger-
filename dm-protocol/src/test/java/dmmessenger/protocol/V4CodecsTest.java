@@ -58,7 +58,7 @@ class V4CodecsTest {
         assertWire(V4Codecs.GROUPS_SNAPSHOT, snapshot, "05 01 07 01 48 01 75 01 4e 01 02 00 00d200ff 00 00 00 01");
         var details = new Messages.GroupDetails(7, "H", "u", "N", true, false, 0xD200FF,
                 List.of(new Messages.MemberEntry("u", "N", true)));
-        assertWire(V4Codecs.GROUP_DETAILS, details, "07 01 48 01 75 01 4e 01 00 00d200ff 01 01 75 01 4e 01");
+        assertWire(V4Codecs.GROUP_DETAILS, details, "07 01 48 01 75 01 4e 01 00 00d200ff 01 01 75 01 4e 01 02");
         var tabs = new Messages.TabsSync(List.of(new Messages.TabEntry("g", "G", "g", true, -1)));
         assertWire(V4Codecs.TABS_SYNC, tabs, "01 01 67 01 47 01 67 01 ffffffff");
     }
@@ -74,6 +74,15 @@ class V4CodecsTest {
         assertWire(V4Codecs.MESSENGER_EVENT, event, "01 75 01 4e 01 50 01 05 00 01 58 07 9601 8002 01");
         var history = new Messages.MessengerHistory("u", "N", "P", true, false, List.of(message));
         assertWire(V4Codecs.MESSENGER_HISTORY, history, "01 75 01 4e 01 50 01 00 01 05 00 01 58 07 9601 8002 01");
+    }
+
+    @Test void allGroupVoiceModesRoundTripAndUnknownModesAreRejected() {
+        for (int mode = 0; mode < 3; mode++) {
+            var value = new Messages.GroupDetails(7,"H","u","N",false,true,0,List.of(),mode);
+            byte[] body = encode(V4Codecs.GROUP_DETAILS,value,64);
+            assertEquals(value,V4Codecs.GROUP_DETAILS.decode(WireBuffer.wrap(ByteBuffer.wrap(body))));
+        }
+        assertThrows(WireDecodeException.class, () -> V4Codecs.GROUP_DETAILS.decode(buffer("07 01 48 01 75 01 4e 00 01 00000000 00 03")));
     }
 
     @Test

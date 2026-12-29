@@ -6,6 +6,8 @@ import dmmessenger.voice.LiveVoiceSession;
 import dmmessenger.voice.LiveVoiceFrame;
 import dmmessenger.voice.LiveVoiceHub;
 import dmmessenger.voice.call.VoiceConversation;
+import dmmessenger.voice.group.VoiceGroupControl;
+import su.plo.voice.proto.data.audio.source.DirectSourceInfo;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -114,6 +116,33 @@ class PlasmoVoiceServerTest {
         SourceAudioEndPacket end = awaitTcp(bob, SourceAudioEndPacket.class);
         assertEquals(received.getSourceId(), end.getSourceId());
         assertEquals(2, end.getSequenceNumber());
+    }
+
+    @Test void native263ClientVersionCompletesHandshakeAndRelaysAudio() throws Exception {
+        Client alice = addClient("Native263", "world", 0, 0, 0);
+        Client bob = addClient("DM263", "world", 5, 0, 0);
+        // Literal versions mirror PlayerInfoPacket from the official Fabric 26.3 / Plasmo 2.2.2 build.
+        handshake(alice, "26.3", "2.2.2");
+        handshake(bob);
+        await(() -> server.connectedPlayers() == 2);
+        sendAudio(alice, 1, 16, OPUS_TEST_BYTES);
+        var audio = (SourceAudioPacket) receiveAudio(bob).getPacketUntyped();
+        assertArrayEquals(OPUS_TEST_BYTES, decrypt(bob, audio.getData()));
+    }
+
+    @Test void otherGameAndUntestedProtocolVersionsDoNotReceiveConnectionCredentials() throws Exception {
+        Client client = addClient("Unsupported", "world", 0, 0, 0);
+        for (String[] versions : List.of(new String[]{"1.21.1", "2.2.2"},
+                new String[]{"26.4", "2.2.2"}, new String[]{"26.3", "2.1.17"})) {
+            sendTcp(client, new PlayerInfoPacket(versions[0], versions[1],
+                    client.keys.getPublic().getEncoded(), false, false));
+            barrier(client);
+            assertNoPendingTcp(client, ConnectionPacket.class);
+            assertEquals(0, server.connectedPlayers());
+        }
+        // A rejected attempt does not prevent a later supported handshake in the same game session.
+        handshake(client, "26.3", "2.2.2");
+        await(() -> server.connectedPlayers() == 1);
     }
 
     @Test void currentWorldRadiusAndServerPermissionsGateEveryDatagram() throws Exception {
@@ -388,6 +417,96 @@ class PlasmoVoiceServerTest {
         assertNoAudio(outsider);
     }
 
+    @Test void nativeGroupsWithoutGuiKeepBindingsAndRekeyBeforeCrossWorldAudioAndLeaving() throws Exception {
+        Client nativeClient = addClient("Native", "world", 0, 0, 0);
+        Client dm = addClient("DM", "nether", 1000, 0, 0);
+        Client nearby = addClient("Nearby", "world", 1, 0, 0);
+        for (Client client : List.of(nativeClient, dm, nearby)) handshake(client);
+        UUID group = UUID.randomUUID();
+        var catalog = List.of(new VoiceGroupControl.Group(group, "Shared", false,
+                nativeClient.session.playerId(), nativeClient.name, List.of()));
+        server.publishGroups(nativeClient.session.playerId(), nativeClient.session.sessionId(),
+                new VoiceGroupControl.Snapshot(catalog, null, null, ""));
+        assertEquals(PlasmoPackets.groupActivationId(null), awaitTcp(nativeClient, ActivationRegisterPacket.class).getActivation().getId());
+        UUID oldToken = nativeClient.secret;
+        hub.publishConversations(List.of(conversation(group, VoiceConversation.Kind.GROUP, 17, nativeClient, dm)));
+        UUID epoch = hub.audioScope(group);
+        server.publishGroups(nativeClient.session.playerId(), nativeClient.session.sessionId(),
+                new VoiceGroupControl.Snapshot(catalog, group, epoch, ""));
+        ConnectionPacket renewed = awaitTcp(nativeClient, ConnectionPacket.class);
+        assertNotEquals(oldToken, renewed.getSecret());
+        assertTrue(server.connectedSession(nativeClient.session.playerId(), nativeClient.session.sessionId()));
+        byte[] opus = {(byte)0xf8, (byte)0xff, (byte)0xfe};
+        send(nativeClient, new PlayerAudioPacket(10, encrypt(nativeClient, opus), PlasmoPackets.groupActivationId(null), (short)32, false), oldToken);
+        assertNoAudio(dm);
+        nativeClient.secret = renewed.getSecret();
+        send(nativeClient, new PingPacket(), nativeClient.secret);
+        awaitTcp(nativeClient, ConfigPacket.class);
+        assertEquals(PlasmoPackets.groupActivationId(null), awaitTcp(nativeClient, ActivationRegisterPacket.class).getActivation().getId());
+        assertNotNull(receive(nativeClient, value -> value instanceof PingPacket, WAIT_NANOS));
+        sendScopedAudio(nativeClient, 11, PlasmoPackets.groupActivationId(null), opus);
+        assertArrayEquals(opus, decrypt(dm, ((SourceAudioPacket)receiveAudio(dm).getPacketUntyped()).getData()));
+        sendScopedAudio(dm, 1, epoch, opus);
+        var nativeAudio = (SourceAudioPacket)receiveAudio(nativeClient).getPacketUntyped();
+        assertArrayEquals(opus, decrypt(nativeClient, nativeAudio.getData()));
+        var source = awaitTcp(nativeClient, SourceInfoPacket.class, value -> value.getSourceInfo().getId().equals(nativeAudio.getSourceId()));
+        assertInstanceOf(DirectSourceInfo.class, source.getSourceInfo());
+        assertNoAudio(nearby);
+        UUID groupToken = nativeClient.secret;
+        hub.publishConversations(List.of());
+        server.publishGroups(nativeClient.session.playerId(), nativeClient.session.sessionId(),
+                new VoiceGroupControl.Snapshot(catalog, null, null, ""));
+        var left = awaitTcp(nativeClient, ConnectionPacket.class);
+        assertNotEquals(groupToken, left.getSecret());
+        send(nativeClient, new PlayerAudioPacket(12, encrypt(nativeClient, opus), PlasmoPackets.groupActivationId(null), (short)32, false), groupToken);
+        assertNoAudio(nearby);
+    }
+
+    @Test void talkingAtFiftyFramesPerSecondDoesNotConsumeTheGroupsGuiBudget() throws Exception {
+        Client client = addClient("Talking", "world", 0, 0, 0);
+        Client listener = addClient("Peer", "world", 1, 0, 0);
+        handshake(client);
+        var frames = new java.util.concurrent.atomic.AtomicInteger();
+        hub.register(new Object(), listener.session, listener.name, UUID.randomUUID(), delivery -> frames.incrementAndGet());
+        for (int i = 1; i <= 50; i++) sendAudio(client, i, 32, OPUS_TEST_BYTES);
+        await(() -> frames.get() == 50);
+        var requests = new LinkedBlockingQueue<VoiceGroupControl.Request>();
+        server.setGroupRequests(requests::offer);
+        assertTrue(server.receiveGroupTcp(client.session.playerId(), client.session.sessionId(), PlasmoVoiceServer.GROUP_CHANNEL,
+                PvGroupsCodec.envelope("browse", "while-speaking", Map.of())));
+        var request = requests.poll(3, TimeUnit.SECONDS);
+        assertNotNull(request); assertEquals("while-speaking", request.requestId());
+    }
+
+    @Test void guiJoinAcknowledgementPrecedesUdpReconnectThatClosesNativePendingChannels() throws Exception {
+        Client client = addClient("GUI", "world", 0, 0, 0);
+        handshake(client);
+        var requests = new LinkedBlockingQueue<VoiceGroupControl.Request>();
+        server.setGroupRequests(requests::offer);
+        UUID group = UUID.randomUUID();
+        var catalog = List.of(new VoiceGroupControl.Group(group, "GUI", false, client.session.playerId(), client.name, List.of()));
+        server.publishGroups(client.session.playerId(), client.session.sessionId(), new VoiceGroupControl.Snapshot(catalog, null, null, ""));
+        barrier(client);
+        assertTrue(server.receiveGroupTcp(client.session.playerId(), client.session.sessionId(), PlasmoVoiceServer.GROUP_CHANNEL,
+                PvGroupsCodec.envelope("handshake", "hello", Map.of("protocolVersion", 1, "minProtocolVersion", 1))));
+        assertTrue(server.receiveGroupTcp(client.session.playerId(), client.session.sessionId(), PlasmoVoiceServer.GROUP_CHANNEL,
+                PvGroupsCodec.envelope("join", "join-request", Map.of("groupId", PvGroupsCodec.uuid(group)))));
+        var request = requests.poll(3, TimeUnit.SECONDS); assertNotNull(request);
+        assertEquals("join-request", request.requestId());
+        outbound.clear(); pending.clear();
+        hub.publishConversations(List.of(conversation(group, VoiceConversation.Kind.GROUP, 17, client)));
+        server.publishGroups(client.session.playerId(), client.session.sessionId(),
+                new VoiceGroupControl.Snapshot(catalog, group, hub.audioScope(group), "OK", request.requestId()));
+        var first = outbound.poll(3, TimeUnit.SECONDS); assertNotNull(first);
+        assertEquals(PlasmoVoiceServer.GROUP_CHANNEL, first.channel());
+        var envelope = PvGroupsCodec.map(PvGroupsCodec.read(first.payload()));
+        assertEquals("join-request", envelope.get("requestId")); assertEquals("join_result", envelope.get("type"));
+        assertArrayEquals(PvGroupsCodec.result("success"), (byte[])envelope.get("payload"));
+        var second = outbound.poll(3, TimeUnit.SECONDS); assertNotNull(second);
+        assertEquals(PlasmoPackets.CHANNEL, second.channel());
+        assertInstanceOf(ConnectionPacket.class, PacketTcpCodec.decode(ByteStreams.newDataInput(second.payload()), PacketDirection.CLIENT).orElseThrow());
+    }
+
     private static VoiceConversation conversation(UUID id, VoiceConversation.Kind kind, long group, Client... clients) {
         Map<UUID, VoiceConversation.Participant> members = new LinkedHashMap<>();
         for (Client client : clients) members.put(client.session.playerId(), new VoiceConversation.Participant(
@@ -417,10 +536,14 @@ class PlasmoVoiceServerTest {
     }
 
     private void handshake(Client client) throws Exception {
+        handshake(client, PlasmoPackets.MINECRAFT_VERSION, PlasmoPackets.CLIENT_VERSION);
+    }
+
+    private void handshake(Client client, String minecraftVersion, String voiceVersion) throws Exception {
         assertTrue(server.requestPlayerInfo(client.session.playerId(), client.session.sessionId()));
         if (client.secret == null) awaitTcp(client, PlayerInfoRequestPacket.class);
         // A re-handshake can be client initiated while the server's info-request retry is throttled.
-        sendTcp(client, new PlayerInfoPacket(PlasmoPackets.MINECRAFT_VERSION, PlasmoPackets.CLIENT_VERSION,
+        sendTcp(client, new PlayerInfoPacket(minecraftVersion, voiceVersion,
                 client.keys.getPublic().getEncoded(), false, false));
         ConnectionPacket connection = awaitTcp(client, ConnectionPacket.class);
         client.secret = connection.getSecret();

@@ -1,5 +1,5 @@
 modLoader="javafml"
-loaderVersion="[52,)"
+loaderVersion="[66,)"
 license="All Rights Reserved"
 
 [[mods]]
@@ -13,20 +13,20 @@ displayTest="IGNORE_ALL_VERSION"
 [[dependencies.dm_messenger]]
 modId="forge"
 mandatory=true
-versionRange="[52.1.20,53)"
+versionRange="[66.1.13,67)"
 ordering="NONE"
 side="BOTH"
 
 [[dependencies.dm_messenger]]
 modId="minecraft"
 mandatory=true
-versionRange="[1.21.1,1.21.2)"
+versionRange="[26.3,26.4)"
 ordering="NONE"
 side="BOTH"
 
 [[dependencies.dm_messenger]]
 modId="luckperms"
 mandatory=true
-versionRange="[5.4,)"
+versionRange="[5.5.85,)"
 ordering="AFTER"
 side="SERVER"

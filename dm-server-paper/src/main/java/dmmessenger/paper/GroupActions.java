@@ -93,7 +93,8 @@ public final class GroupActions {
             Throwable error, boolean command) {
         if (error == null && result != null && result.ok()) {
             long groupId = result.details() != null ? result.details().id() : request.groupId();
-            if (groupId > 0) context.groupChanged(groupId, result.details());
+            if (groupId > 0) context.groupChanged(groupId,
+                    "DELETE".equals(request.action()) || "ADMIN_DELETE".equals(request.action()) ? null : result.details());
             for (UUID id : result.affectedPlayers()) {
                 context.syncTabs(id);
                 if (GroupActionService.sendsDetails(request.action()) && result.details() != null && member(result.details(), id))
@@ -131,7 +132,7 @@ public final class GroupActions {
         if (!context.hasClient(player)) return;
         context.send(player, new Messages.GroupDetails(details.id(), details.name(), details.ownerUuid().toString(),
                 details.ownerName(), details.hasPassword(), details.voiceEnabled(), details.chatColor(),
-                details.members().stream().map(m -> new Messages.MemberEntry(m.playerUuid().toString(), m.playerName(), m.moderator())).toList()));
+                details.members().stream().map(m -> new Messages.MemberEntry(m.playerUuid().toString(), m.playerName(), m.moderator())).toList(), details.voiceMode().ordinal()));
     }
 
     /** Vanilla fallback; arguments containing passwords are never copied to feedback or logs. */

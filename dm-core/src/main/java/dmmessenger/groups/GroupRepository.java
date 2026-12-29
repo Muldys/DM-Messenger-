@@ -14,8 +14,13 @@ public interface GroupRepository extends AutoCloseable {
             boolean hasPassword,
             int memberCount,
             boolean isMember,
-            int chatColor
+            int chatColor,
+            GroupVoiceMode voiceMode
     ) {
+        public GroupInfo(long id, String name, UUID ownerUuid, String ownerName, boolean hasPassword,
+                         int memberCount, boolean isMember, int chatColor) {
+            this(id, name, ownerUuid, ownerName, hasPassword, memberCount, isMember, chatColor, GroupVoiceMode.ISOLATED);
+        }
     }
 
     public record GroupMember(UUID playerUuid, String playerName, long joinedAt, boolean moderator) {
@@ -29,9 +34,14 @@ public interface GroupRepository extends AutoCloseable {
             boolean hasPassword,
             boolean voiceEnabled,
             int chatColor,
-            List<GroupMember> members
+            List<GroupMember> members,
+            GroupVoiceMode voiceMode
     ) {
-        public GroupDetails { members = List.copyOf(members); }
+        public GroupDetails(long id, String name, UUID ownerUuid, String ownerName, boolean hasPassword,
+                            boolean voiceEnabled, int chatColor, List<GroupMember> members) {
+            this(id, name, ownerUuid, ownerName, hasPassword, voiceEnabled, chatColor, members, GroupVoiceMode.ISOLATED);
+        }
+        public GroupDetails { members = List.copyOf(members); java.util.Objects.requireNonNull(voiceMode); }
 
         public boolean canManage(UUID player) {
             return GroupRoles.canManage(this, player);
@@ -69,7 +79,18 @@ public interface GroupRepository extends AutoCloseable {
     CompletableFuture<ActionResult> renameGroup(long groupId, UUID actorUuid, String rawNewName);
     CompletableFuture<ActionResult> setChatColor(long groupId, UUID actorUuid, String rawColor);
     CompletableFuture<ActionResult> setPassword(long groupId, UUID actorUuid, String rawNewPassword);
+    /** Null leaves a setting unchanged; an empty password removes password protection. */
+    default CompletableFuture<ActionResult> updateSettings(long groupId, UUID actorUuid, String rawName, String rawPassword) {
+        return CompletableFuture.completedFuture(ActionResult.fail("Обновление настроек группы недоступно."));
+    }
     CompletableFuture<ActionResult> setVoiceEnabled(long groupId, UUID actorUuid, boolean enabled);
+    default CompletableFuture<ActionResult> setVoiceMode(long groupId, UUID actorUuid, GroupVoiceMode mode) {
+        return CompletableFuture.completedFuture(ActionResult.fail("Режим голоса недоступен."));
+    }
+    /** Internal authority: CAS owner and the current voice-room order are supplied by the coordinator. */
+    default CompletableFuture<ActionResult> finishVoiceParticipation(long groupId, UUID expectedOwner, UUID replacementOwner) {
+        return CompletableFuture.completedFuture(ActionResult.fail("Изменение голосовой группы недоступно."));
+    }
     CompletableFuture<ActionResult> setModerator(long groupId, UUID actorUuid, UUID targetUuid, boolean moderator);
     CompletableFuture<ActionResult> kickMember(long groupId, UUID actorUuid, UUID targetUuid);
     CompletableFuture<ActionResult> transferOwnership(long groupId, UUID actorUuid, UUID newOwnerUuid);

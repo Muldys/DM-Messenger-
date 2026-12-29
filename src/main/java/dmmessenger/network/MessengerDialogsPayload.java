@@ -3,12 +3,11 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
-
 import java.util.List;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload delivering the left-hand list of dialogs and player search results.
@@ -16,10 +15,10 @@ import java.util.List;
 public record MessengerDialogsPayload(
         List<DialogEntry> dialogs,
         List<PlayerSearchEntry> searchResults
-) implements CustomPayload {
-    public static final Id<MessengerDialogsPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_dialogs"));
+) implements CustomPacketPayload {
+    public static final Type<MessengerDialogsPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "messenger_dialogs"));
 
-    public static final PacketCodec<RegistryByteBuf, MessengerDialogsPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, MessengerDialogsPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.MESSENGER_DIALOGS, MessengerDialogsPayload::toProtocol, MessengerDialogsPayload::fromProtocol
     );
 
@@ -32,7 +31,7 @@ public record MessengerDialogsPayload(
             long lastMessageAt,
             int unreadCount
     ) {
-        public static final PacketCodec<RegistryByteBuf, DialogEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<RegistryFriendlyByteBuf, DialogEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.DIALOG_ENTRY, DialogEntry::toProtocol, DialogEntry::fromProtocol
         );
 
@@ -48,7 +47,7 @@ public record MessengerDialogsPayload(
     }
 
     public record PlayerSearchEntry(String uuid, String name, String prefix, boolean online) {
-        public static final PacketCodec<RegistryByteBuf, PlayerSearchEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<RegistryFriendlyByteBuf, PlayerSearchEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.PLAYER_SEARCH_ENTRY, PlayerSearchEntry::toProtocol, PlayerSearchEntry::fromProtocol
         );
 
@@ -72,7 +71,7 @@ public record MessengerDialogsPayload(
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

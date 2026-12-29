@@ -6,6 +6,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.CodingErrorAction;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.UUID;
@@ -13,16 +14,26 @@ import java.util.UUID;
 /** Independent, bounded wire codec for Simple Voice Chat compatibility version 20. */
 public final class SimpleVoicePackets {
     public static final int COMPATIBILITY = 20;
-    public static final String VERSION = "1.21.1-2.6.22";
+    public static final String VERSION = "2.6.28+26.3";
     public static final String REQUEST_SECRET = "voicechat:request_secret", SECRET = "voicechat:secret";
     public static final String UPDATE_STATE = "voicechat:update_state", STATE = "voicechat:state";
     public static final String STATES = "voicechat:states", REMOVE_STATE = "voicechat:remove_state";
+    public static final String CREATE_GROUP = "voicechat:create_group", JOIN_GROUP = "voicechat:set_group";
+    public static final String LEAVE_GROUP = "voicechat:leave_group", ADD_GROUP = "voicechat:add_group";
+    public static final String REMOVE_GROUP = "voicechat:remove_group", JOINED_GROUP = "voicechat:joined_group";
     public static final int MIC = 1, PLAYER_SOUND = 2, AUTHENTICATE = 5, AUTHENTICATED = 6;
+    public static final int GROUP_SOUND = 3;
     public static final int PING = 7, KEEP_ALIVE = 8, CHECK = 9, CHECKED = 10;
     private static final SecureRandom RANDOM = new SecureRandom();
     private SimpleVoicePackets() { }
 
-    public record PlayerState(UUID playerId, String name, boolean disabled, boolean disconnected) { }
+    public record PlayerState(UUID playerId, String name, boolean disabled, boolean disconnected, UUID group) {
+        public PlayerState(UUID playerId, String name, boolean disabled, boolean disconnected) {
+            this(playerId, name, disabled, disconnected, null);
+        }
+    }
+    public record CreateGroup(String name, String password, int type) { }
+    public record JoinGroup(UUID id, String password) { }
     public record Envelope(UUID playerId, byte[] encrypted) { }
     @FunctionalInterface interface Writer { void write(DataOutputStream output) throws IOException; }
 
@@ -67,6 +78,48 @@ public final class SimpleVoicePackets {
         return input.readNBytes(length);
     }
     static void text(DataOutputStream output, String text) throws IOException { bytes(output, text.getBytes(StandardCharsets.UTF_8)); }
+    static String text(DataInputStream input, int characters) throws IOException {
+        byte[] bytes = bytes(input, characters * 3);
+        String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
+        if (text.length() > characters) throw new IOException("Text exceeds character limit");
+        return text;
+    }
+    static boolean bool(DataInputStream input) throws IOException {
+        int value = input.readUnsignedByte();
+        if (value > 1) throw new IOException("Invalid boolean");
+        return value != 0;
+    }
+
+    public static CreateGroup createGroup(byte[] payload) throws IOException {
+        var input = input(payload);
+        String name = text(input, 24), password = bool(input) ? text(input, 24) : "";
+        int type = input.readShort(); complete(input);
+        if (type < 0 || type > 2) throw new IOException("Invalid group type");
+        return new CreateGroup(name, password, type);
+    }
+    public static JoinGroup joinGroup(byte[] payload) throws IOException {
+        var input = input(payload); UUID id = uuid(input);
+        String password = bool(input) ? text(input, 512) : ""; complete(input);
+        return new JoinGroup(id, password);
+    }
+    public static byte[] addGroup(UUID id, String name, boolean passwordProtected) {
+        return addGroup(id, name, passwordProtected, 2);
+    }
+    public static byte[] addGroup(UUID id, String name, boolean passwordProtected, int mode) {
+        if (mode < 0 || mode > 2) throw new IllegalArgumentException("Invalid group mode");
+        if (name.length() > 512) throw new IllegalArgumentException("Group name too long");
+        return encode(output -> {
+            uuid(output, id); text(output, name); output.writeBoolean(passwordProtected);
+            output.writeBoolean(false); output.writeBoolean(false); output.writeShort(mode);
+        });
+    }
+    public static byte[] joinedGroup(UUID id, boolean wrongPassword) {
+        return encode(output -> {
+            output.writeBoolean(id != null); if (id != null) uuid(output, id);
+            output.writeBoolean(wrongPassword);
+        });
+    }
 
     public static int compatibility(byte[] payload) throws IOException {
         var input = input(payload); int version = input.readInt(); complete(input); return version;
@@ -77,15 +130,19 @@ public final class SimpleVoicePackets {
         return value != 0;
     }
     public static byte[] secret(UUID secret, int port, UUID player, int mtu, double distance, String host) {
+        return secret(secret, port, player, mtu, distance, host, false);
+    }
+    public static byte[] secret(UUID secret, int port, UUID player, int mtu, double distance, String host, boolean groupsEnabled) {
         return encode(output -> {
             output.write(key(secret)); output.writeInt(port); uuid(output, player); output.writeByte(0);
             output.writeInt(mtu); output.writeDouble(distance); output.writeInt(1000);
-            output.writeBoolean(false); text(output, host); output.writeBoolean(false);
+            output.writeBoolean(groupsEnabled); text(output, host); output.writeBoolean(false);
         });
     }
     private static void state(DataOutputStream output, PlayerState player) throws IOException {
         output.writeBoolean(player.disabled()); output.writeBoolean(player.disconnected()); uuid(output, player.playerId());
-        text(output, player.name()); output.writeBoolean(false);
+        text(output, player.name()); output.writeBoolean(player.group() != null);
+        if (player.group() != null) uuid(output, player.group());
     }
     public static byte[] state(PlayerState player) { return encode(output -> state(output, player)); }
     public static byte[] states(java.util.List<PlayerState> players) {
@@ -97,6 +154,12 @@ public final class SimpleVoicePackets {
         return encode(output -> {
             output.writeByte(PLAYER_SOUND); uuid(output, channel); uuid(output, player); bytes(output, opus);
             output.writeLong(sequence); output.writeFloat(distance); output.writeByte(whisper ? 1 : 0);
+        });
+    }
+    public static byte[] groupSound(UUID channel, UUID player, byte[] opus, long sequence) {
+        return encode(output -> {
+            output.writeByte(GROUP_SOUND); uuid(output, channel); uuid(output, player); bytes(output, opus);
+            output.writeLong(sequence); output.writeByte(0); // No optional audio category.
         });
     }
     public static Envelope clientEnvelope(byte[] datagram, int mtu) throws IOException {

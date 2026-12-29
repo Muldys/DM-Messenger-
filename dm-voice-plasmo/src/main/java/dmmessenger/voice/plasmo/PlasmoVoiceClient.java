@@ -2,6 +2,7 @@ package dmmessenger.voice.plasmo;
 
 import com.google.common.io.ByteStreams;
 import su.plo.voice.proto.data.audio.source.PlayerSourceInfo;
+import su.plo.voice.proto.data.audio.capture.VoiceActivation;
 import su.plo.voice.proto.data.player.VoicePlayerInfo;
 import su.plo.voice.proto.packets.Packet;
 import su.plo.voice.proto.packets.PacketDirection;
@@ -54,14 +55,17 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     public record StreamEnd(UUID sourcePlayerId, UUID sourceSessionId, long sequence, UUID conversationScopeId) {
         public StreamEnd(UUID sourcePlayerId, UUID sourceSessionId, long sequence) { this(sourcePlayerId, sourceSessionId, sequence, null); }
     }
-    private record VoiceScope(UUID id, Set<UUID> speakers) {
+    private record VoiceScope(UUID id, Set<UUID> speakers, boolean hearProximity) {
+        VoiceScope(UUID id, Set<UUID> speakers) { this(id, speakers, false); }
         VoiceScope { speakers = Set.copyOf(speakers); }
         boolean allows(UUID sourceScope, UUID player) {
-            return Objects.equals(id, sourceScope) && (id == null || speakers.contains(player));
+            return sourceScope == null && hearProximity || Objects.equals(id, sourceScope) && (id == null || speakers.contains(player));
         }
     }
 
     private static final int MAX_SOURCES = 256;
+    private static final int MAX_MTU = 5_000;
+    private static final String PROXIMITY_PERMISSION = "pv.activation.proximity";
     private static final long SECOND = 1_000_000_000L;
     private static final String AUDIO_CIPHER = "AES/CBC/PKCS5Padding";
     private final Consumer<byte[]> tcp;
@@ -78,6 +82,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     private volatile boolean closed, ready, microphoneDisabled, deafened;
     private volatile UUID localPlayer;
     private volatile boolean serverMuted;
+    private volatile boolean proximityAvailable = true, proximityPermitted = true;
     private volatile VoiceScope voiceScope = new VoiceScope(null, Set.of());
     private UUID lastActivation = PlasmoPackets.proximityActivationId();
     private KeyPair keyPair;
@@ -112,10 +117,15 @@ public final class PlasmoVoiceClient implements AutoCloseable {
 
     public boolean ready() { return ready && !closed; }
     public void setLocalPlayer(UUID id) { localPlayer = id; }
-    public boolean serverMuted() { return serverMuted; }
+    public boolean serverMuted() {
+        return serverMuted || voiceScope.id() == null && (!proximityAvailable || !proximityPermitted);
+    }
     public long droppedPackets() { return dropped.get(); }
     public void setConversationScope(UUID scopeId, Set<UUID> speakers) {
-        var next = new VoiceScope(scopeId, scopeId == null ? Set.of() : speakers);
+        setConversationScope(scopeId, speakers, false);
+    }
+    public void setConversationScope(UUID scopeId, Set<UUID> speakers, boolean hearProximity) {
+        var next = new VoiceScope(scopeId, scopeId == null ? Set.of() : speakers, hearProximity);
         if (next.equals(voiceScope)) return;
         voiceScope = next;
         submit(() -> {
@@ -127,12 +137,12 @@ public final class PlasmoVoiceClient implements AutoCloseable {
 
     /** Accepts a single mono 48 kHz/20 ms Opus frame. Returns whether it was queued, not delivered. */
     public boolean sendAudio(byte[] opus) {
-        if (!ready() || microphoneDisabled || deafened || opus == null || opus.length < 1 || opus.length > 4096)
+        if (!ready() || serverMuted() || microphoneDisabled || deafened || opus == null || opus.length < 1 || opus.length > 4096)
             return false;
         byte[] copy = opus.clone();
         VoiceScope capturedScope = voiceScope;
         return submit(() -> {
-            if (!ready || microphoneDisabled || deafened || !capturedScope.equals(voiceScope)) return;
+            if (!ready || serverMuted() || microphoneDisabled || deafened || !capturedScope.equals(voiceScope)) return;
             try {
                 UUID activation = capturedScope.id() == null ? PlasmoPackets.proximityActivationId() : capturedScope.id();
                 sendUdp(new PlayerAudioPacket(++sequence, encrypt(copy),
@@ -160,7 +170,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     }
 
     private void run() {
-        byte[] buffer = new byte[1401];
+        byte[] buffer = new byte[MAX_MTU + 1];
         try {
             while (!closed) {
                 if (socket == null) {
@@ -235,6 +245,16 @@ public final class PlasmoVoiceClient implements AutoCloseable {
                 sendUdp(new PingPacket(address.getHostString(), address.getPort()));
             } else if (packet instanceof ConfigPacket config) {
                 configure(config);
+            } else if (packet instanceof ConfigPlayerInfoPacket info) {
+                updatePermissions(info.getPermissions());
+            } else if (packet instanceof ActivationRegisterPacket register) {
+                if (PlasmoPackets.proximityActivationId().equals(register.getActivation().getId()))
+                    updateProximity(register.getActivation());
+            } else if (packet instanceof ActivationUnregisterPacket unregister) {
+                if (PlasmoPackets.proximityActivationId().equals(unregister.getActivationId())) {
+                    proximityAvailable = false;
+                    finishTransmission();
+                }
             } else if (packet instanceof PlayerListPacket list) {
                 for (VoicePlayerInfo player : list.getPlayers()) updateLocalState(player);
             } else if (packet instanceof PlayerInfoUpdatePacket update) {
@@ -242,13 +262,20 @@ public final class PlasmoVoiceClient implements AutoCloseable {
             } else if (packet instanceof SourceInfoPacket info) {
                 if (!(info.getSourceInfo() instanceof PlayerSourceInfo player)
                         || player.isStereo()
-                        || player.getDecoderInfo() == null || !"opus".equals(player.getDecoderInfo().getName())) return;
+                        || player.getDecoderInfo() == null || !"opus".equals(player.getDecoderInfo().getName())) {
+                    forgetSource(info.getSourceInfo().getId());
+                    return;
+                }
                 UUID sourceId = player.getId();
                 UUID playerId = player.getPlayerInfo().getPlayerId();
                 UUID scope = PlasmoPackets.proximityLineId().equals(player.getLineId()) ? null : player.getLineId();
-                if (!voiceScope.allows(scope, playerId)) return;
+                if (!voiceScope.allows(scope, playerId)) {
+                    forgetSource(sourceId);
+                    return;
+                }
                 Source existing = sources.get(sourceId);
                 if (existing == null || !existing.player.equals(playerId) || !Objects.equals(existing.scope, scope)) {
+                    if (existing != null) notifyEnd(existing, existing.sequence);
                     if (sources.size() >= MAX_SOURCES) {
                         Iterator<Source> oldest = sources.values().iterator();
                         Source removed = oldest.next(); oldest.remove();
@@ -279,13 +306,16 @@ public final class PlasmoVoiceClient implements AutoCloseable {
 
     private void configure(ConfigPacket config) throws GeneralSecurityException {
         if (keyPair == null || socket == null) return;
+        // A rejected replacement must not leave the previous transport marked ready.
+        ready = false;
+        configured = false;
+        audioKey = null;
         var capture = config.getCaptureInfo();
         var activation = config.getActivations().stream()
                 .filter(value -> value.getId().equals(PlasmoPackets.proximityActivationId())).findFirst();
         if (capture.getSampleRate() != PlasmoPackets.SAMPLE_RATE || capture.getMtuSize() < 512
-                || capture.getMtuSize() > 1400 || capture.getEncoderInfo() == null
-                || !"opus".equals(capture.getEncoderInfo().getName()) || activation.isEmpty()
-                || activation.get().getDefaultDistance() < 1 || activation.get().getDefaultDistance() > 128)
+                || capture.getMtuSize() > MAX_MTU || capture.getEncoderInfo() == null
+                || !"opus".equals(capture.getEncoderInfo().getName()))
             throw new GeneralSecurityException("Unsupported live voice configuration");
         var encryption = config.getEncryption();
         if (encryption == null || !AUDIO_CIPHER.equals(encryption.getAlgorithm()))
@@ -298,13 +328,35 @@ public final class PlasmoVoiceClient implements AutoCloseable {
         audioKey = new SecretKeySpec(raw, "AES");
         Arrays.fill(raw, (byte) 0);
         mtu = capture.getMtuSize();
-        distance = (short) activation.get().getDefaultDistance();
+        // Native PV filters activations by permission. No proximity activation still allows listening.
+        proximityAvailable = false;
+        proximityPermitted = true;
+        if (activation.isPresent()) updateProximity(activation.get());
+        updatePermissions(config.getPermissions());
         configured = true;
         ready = udpConfirmed;
     }
 
+    private void updateProximity(VoiceActivation activation) {
+        int requestedDistance = activation.getDefaultDistance();
+        proximityAvailable = requestedDistance >= 1 && requestedDistance <= Short.MAX_VALUE
+                && activation.getEncoderInfo().map(codec -> "opus".equals(codec.getName())).orElse(true);
+        if (proximityAvailable) distance = (short) requestedDistance;
+        else finishTransmission();
+    }
+
+    private void updatePermissions(Map<String, Boolean> permissions) {
+        // Native ConfigPlayerInfo packets are partial updates, not replacement snapshots.
+        if (permissions.containsKey(PROXIMITY_PERMISSION))
+            proximityPermitted = Boolean.TRUE.equals(permissions.get(PROXIMITY_PERMISSION));
+        if (serverMuted()) finishTransmission();
+    }
+
     private void updateLocalState(VoicePlayerInfo info) {
-        if (info.getPlayerId().equals(localPlayer)) serverMuted = info.isMuted();
+        if (info.getPlayerId().equals(localPlayer)) {
+            serverMuted = info.isMuted();
+            if (serverMuted) finishTransmission();
+        }
     }
 
     private void processUdp(byte[] payload) throws IOException, GeneralSecurityException {
@@ -320,7 +372,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
             return;
         }
         if (!ready || deafened || !(value instanceof SourceAudioPacket frame) || frame.getDistance() < 1
-                || frame.getDistance() > 128 || frame.getSequenceNumber() < 0) return;
+                || frame.getSequenceNumber() < 0) return;
         Source source = sources.get(frame.getSourceId());
         if (source == null) {
             long now = System.nanoTime();
@@ -401,8 +453,15 @@ public final class PlasmoVoiceClient implements AutoCloseable {
         }
     }
 
+    private void forgetSource(UUID id) {
+        Source removed = sources.remove(id);
+        requests.remove(id);
+        if (removed != null) notifyEnd(removed, removed.sequence);
+    }
+
     private void resetTransport() {
         serverMuted = false;
+        proximityAvailable = true; proximityPermitted = true;
         ready = false; configured = false; udpConfirmed = false; transmitting = false;
         DatagramSocket old = socket; socket = null;
         if (old != null) old.close();

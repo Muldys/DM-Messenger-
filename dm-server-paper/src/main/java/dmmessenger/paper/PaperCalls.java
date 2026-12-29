@@ -7,6 +7,9 @@ import dmmessenger.voice.LiveVoiceHub;
 import dmmessenger.voice.LiveVoiceSession;
 import dmmessenger.voice.call.*;
 import dmmessenger.voice.plasmo.PlasmoVoiceServer;
+import dmmessenger.voice.group.VoiceGroupControl;
+import dmmessenger.voice.group.VoiceGroupIds;
+import dmmessenger.groups.GroupNames;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import java.util.*;
@@ -45,6 +48,11 @@ final class PaperCalls implements AutoCloseable {
     private Set<UUID> privateAllowed = Set.of(), groupsAllowed = Set.of();
     private Map<UUID, CallSessionService.PlayerAccess> access = Map.of();
     private Map<UUID, CallSessionService.Invitation> previousInvitations = Map.of();
+    private Map<Long, Set<UUID>> previousVoiceMembers = Map.of();
+    private record LifecycleIntent(UUID owner, UUID replacement) { }
+    private final Map<Long, LifecycleIntent> lifecycleIntents = new HashMap<>();
+    private final Set<Long> lifecycleWriting = new HashSet<>();
+    private final Map<Long, Long> lifecycleRetry = new HashMap<>();
     private boolean closed;
     private int tick;
 
@@ -107,9 +115,11 @@ final class PaperCalls implements AutoCloseable {
                 }, () -> { if (sameAction(actor, session, revision)) sendCurrent(id, "UNAVAILABLE"); });
             }
             case JOIN_ROOM -> {
+                if (lifecycleIntents.containsKey(action.groupId())) { sendCurrent(id, "UNAVAILABLE"); return; }
                 if (!runtime.allowed(actor, "dmmessenger.groups.use")) { sendCurrent(id, "FORBIDDEN"); return; }
                 loadGroup(action.groupId(), () -> {
                     if (!sameAction(actor, session, revision)) return;
+                    if (lifecycleIntents.containsKey(action.groupId())) { sendCurrent(id, "UNAVAILABLE"); return; }
                     publish(); result(id, coordinator.joinGroup(id, session, action.groupId()));
                 }, () -> { if (sameAction(actor, session, revision)) sendCurrent(id, "UNAVAILABLE"); });
             }
@@ -199,17 +209,18 @@ final class PaperCalls implements AutoCloseable {
             var local = flags.getOrDefault(id, new Flags(false, false));
             Player player = Bukkit.getPlayer(id);
             boolean present = runtime.current(player);
-            boolean privatePermission = present && runtime.allowed(player, "dmmessenger.private.send");
+            boolean dmClient = runtime.callCapability(id);
+            boolean privatePermission = present && dmClient && runtime.allowed(player, "dmmessenger.private.send");
             boolean groupPermission = present && runtime.allowed(player, "dmmessenger.groups.use");
             if (privatePermission) privatePermissions.add(id);
             if (groupPermission) groupPermissions.add(id);
             boolean sharedPermission = false;
             for (var channel : channelPermissions.entrySet()) {
-                var permissions = present ? SharedVoicePolicy.permissions(config, channel.getKey(), game.world(),
+                var permissions = present && dmClient ? SharedVoicePolicy.permissions(config, channel.getKey(), game.world(),
                         node -> runtime.allowed(player, node)) : new CallSessionService.ChannelPermissions(false, false);
                 channel.getValue().put(id, permissions); sharedPermission |= permissions.accessible();
             }
-            boolean ready = runtime.current(player) && runtime.callCapability(id)
+            boolean ready = runtime.current(player)
                     && voiceReady.test(id, game.sessionId());
             facts.put(id, new CallSessionService.PlayerAccess(id, game.sessionId(), ready,
                     present && (privatePermission || groupPermission || sharedPermission)
@@ -226,11 +237,12 @@ final class PaperCalls implements AutoCloseable {
         var roles = new HashMap<UUID, CallSessionService.Role>();
         for (var member : group.members()) if (groupsAllowed.contains(member.playerUuid())) roles.put(member.playerUuid(), group.ownerUuid().equals(member.playerUuid())
                 ? CallSessionService.Role.OWNER : member.moderator() ? CallSessionService.Role.MODERATOR : CallSessionService.Role.MEMBER);
-        return new CallSessionService.GroupAccess(group.id(), group.voiceEnabled(), roles);
+        return new CallSessionService.GroupAccess(group.id(), group.voiceEnabled(), roles, group.voiceMode());
     }
 
     private void flush(Map<UUID, String> reasons) {
         var active = coordinator.snapshot(); var invitations = coordinator.snapshotInvitations();
+        reconcileVoiceGroups(active);
         var establishedPairs = new HashSet<Pair>();
         for (var conversation : active.values()) if (conversation.kind() == VoiceConversation.Kind.PRIVATE) {
             UUID member = conversation.participants().keySet().iterator().next();
@@ -254,6 +266,55 @@ final class PaperCalls implements AutoCloseable {
         }
         sent.keySet().retainAll(online.keySet()); terminalReasons.clear(); previousInvitations = invitations;
     }
+    private void reconcileVoiceGroups(Map<UUID, VoiceConversation> active) {
+        if (closed) return;
+        var current = new HashMap<Long, Set<UUID>>();
+        for (var call : active.values()) if (call.kind() == VoiceConversation.Kind.GROUP)
+            current.put(call.groupId(), Set.copyOf(call.participants().keySet()));
+        for (var entry : previousVoiceMembers.entrySet()) {
+            long id = entry.getKey(); var group = groups.get(id);
+            if (group == null || lifecycleIntents.containsKey(id)) continue;
+            var remaining = current.getOrDefault(id, Set.of());
+            if (remaining.isEmpty()) lifecycleIntents.put(id, new LifecycleIntent(group.ownerUuid(), null));
+            else if (entry.getValue().contains(group.ownerUuid()) && !remaining.contains(group.ownerUuid())) {
+                UUID next = coordinator.groupJoinOrder(id).stream().filter(remaining::contains).findFirst().orElse(null);
+                if (next != null) lifecycleIntents.put(id, new LifecycleIntent(group.ownerUuid(), next));
+            }
+        }
+        previousVoiceMembers = Map.copyOf(current);
+        long now = System.nanoTime();
+        for (var entry : List.copyOf(lifecycleIntents.entrySet())) {
+            long id = entry.getKey(); var intent = entry.getValue();
+            if (lifecycleWriting.contains(id) || now < lifecycleRetry.getOrDefault(id, 0L)) continue;
+            var group = groups.get(id);
+            if (group == null || !group.ownerUuid().equals(intent.owner())) { lifecycleIntents.remove(id); continue; }
+            var order = coordinator.groupJoinOrder(id);
+            UUID replacement = order.isEmpty() ? null : order.getFirst();
+            lifecycleWriting.add(id);
+            runtime.groups().finishVoiceParticipation(id, intent.owner(), replacement).whenComplete((result, error) -> runtime.execute(() -> {
+                lifecycleWriting.remove(id);
+                if (closed) return;
+                if (error == null && result != null && result.ok()) {
+                    lifecycleIntents.remove(id); lifecycleRetry.remove(id);
+                    // Participants may have left while the database was transferring ownership.
+                    // Reconcile against the new owner, not the pre-write participant snapshot.
+                    if (result.details() != null) {
+                        var freshOrder = coordinator.groupJoinOrder(id);
+                        UUID freshOwner = result.details().ownerUuid();
+                        var plan = dmmessenger.groups.VoiceGroupLifecyclePlan.afterOwnershipWrite(freshOwner, freshOrder);
+                        if (plan.needed()) lifecycleIntents.put(id, new LifecycleIntent(freshOwner, plan.replacement()));
+                    }
+                    runtime.groupChanged(id, result.details());
+                    for (UUID member : result.affectedPlayers()) runtime.syncTabs(member);
+                } else {
+                    lifecycleRetry.put(id, System.nanoTime() + 1_000_000_000L);
+                    if (error != null) runtime.logFailure("Cannot reconcile voice group ownership", error);
+                    loadGroup(id, () -> { });
+                }
+            }));
+        }
+    }
+
     private CallMessages.CallSnapshot view(UUID id, UUID session, Map<UUID, VoiceConversation> active,
             Map<UUID, CallSessionService.Invitation> invitations, String reason) {
         return CallSnapshots.forPlayer(id, session, active, invitations, access,
@@ -274,6 +335,51 @@ final class PaperCalls implements AutoCloseable {
     }
     private static boolean owns(VoiceConversation call, UUID id, UUID session) {
         var self = call.participants().get(id); return self != null && self.sessionId().equals(session);
+    }
+
+    VoiceConversation activeGroup(UUID player, UUID session) {
+        return coordinator.snapshot().values().stream().filter(call -> call.kind() == VoiceConversation.Kind.GROUP
+                && owns(call, player, session)).findFirst().orElse(null);
+    }
+
+    CallSessionService.Result joinExternalGroup(Player actor, UUID session, GroupRepository.GroupDetails details) {
+        if (lifecycleIntents.containsKey(details.id())) return new CallSessionService.Result(CallSessionService.Code.UNAVAILABLE, null);
+        UUID id = actor.getUniqueId(); var current = online.get(id);
+        if (!runtime.current(actor) || current == null || !current.session().sessionId().equals(session)
+                || !runtime.allowed(actor, "dmmessenger.groups.use"))
+            return new CallSessionService.Result(CallSessionService.Code.FORBIDDEN, null);
+        groupChanged(details.id(), details);
+        for (var call : coordinator.snapshot().values()) if (owns(call, id, session)) {
+            if (call.kind() != VoiceConversation.Kind.GROUP)
+                return new CallSessionService.Result(CallSessionService.Code.BUSY, call.id());
+            if (call.groupId() == details.id()) return new CallSessionService.Result(CallSessionService.Code.OK, call.id());
+            coordinator.leave(id, session);
+        }
+        publish(); var result = coordinator.joinGroup(id, session, details.id()); flush(Map.of()); return result;
+    }
+
+    CallSessionService.Result leaveExternalGroup(Player actor, UUID session) {
+        if (activeGroup(actor.getUniqueId(), session) == null)
+            return new CallSessionService.Result(CallSessionService.Code.OK, null);
+        var result = coordinator.leave(actor.getUniqueId(), session); flush(Map.of()); return result;
+    }
+
+    Map<Long, VoiceGroupControl.Group> nativeGroups() {
+        var result = new HashMap<Long, VoiceGroupControl.Group>();
+        for (var call : coordinator.snapshot().values()) {
+            if (call.kind() != VoiceConversation.Kind.GROUP) continue;
+            var group = groups.get(call.groupId()); if (group == null) continue;
+            var members = call.participants().values().stream().map(member -> {
+                var onlinePlayer = online.get(member.playerId());
+                boolean moderator = group.ownerUuid().equals(member.playerId()) || group.members().stream()
+                        .anyMatch(m -> m.playerUuid().equals(member.playerId()) && m.moderator());
+                return new VoiceGroupControl.Member(member.playerId(), onlinePlayer == null ? member.playerId().toString() : onlinePlayer.name(),
+                        moderator, !member.canSend(), !member.canReceive());
+            }).sorted(Comparator.comparing(VoiceGroupControl.Member::name)).toList();
+            result.put(group.id(), new VoiceGroupControl.Group(VoiceGroupIds.fromDmId(group.id()), GroupNames.plainName(group.name()),
+                    group.hasPassword(), group.ownerUuid(), group.ownerName(), members, group.voiceMode()));
+        }
+        return Map.copyOf(result);
     }
 
     void groupChanged(long id, GroupRepository.GroupDetails details) {

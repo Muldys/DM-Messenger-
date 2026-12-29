@@ -3,10 +3,10 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C push payload when a new private message arrives or a dialog is marked read.
@@ -17,10 +17,10 @@ public record MessengerEventPayload(
         String peerPrefix,
         boolean online,
         MessengerHistoryPayload.MessageEntry message
-) implements CustomPayload {
-    public static final Id<MessengerEventPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "messenger_event"));
+) implements CustomPacketPayload {
+    public static final Type<MessengerEventPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "messenger_event"));
 
-    public static final PacketCodec<RegistryByteBuf, MessengerEventPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, MessengerEventPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.MESSENGER_EVENT, MessengerEventPayload::toProtocol, MessengerEventPayload::fromProtocol
     );
 
@@ -34,7 +34,7 @@ public record MessengerEventPayload(
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

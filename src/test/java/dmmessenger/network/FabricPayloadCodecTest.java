@@ -2,14 +2,14 @@ package dmmessenger.network;
 
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
-import net.minecraft.Bootstrap;
 import net.minecraft.SharedConstants;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
-import net.minecraft.registry.DynamicRegistryManager;
-import net.minecraft.text.Text;
-import net.minecraft.text.TextCodecs;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.server.Bootstrap;
 import org.junit.jupiter.api.Test;
 
 import java.util.function.BiConsumer;
@@ -21,26 +21,26 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class FabricPayloadCodecTest {
     @Test
     void formattedTabMessagePreservesTheOriginalTextCodec() {
-        SharedConstants.createGameVersion();
-        Bootstrap.initialize();
-        PacketCodec<RegistryByteBuf, TabMessagePayload> legacy = PacketCodec.tuple(
-                PacketCodecs.STRING, TabMessagePayload::tabId,
-                TextCodecs.PACKET_CODEC, TabMessagePayload::message,
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        StreamCodec<RegistryFriendlyByteBuf, TabMessagePayload> legacy = StreamCodec.composite(
+                ByteBufCodecs.STRING_UTF8, TabMessagePayload::tabId,
+                ComponentSerialization.TRUSTED_CONTEXT_FREE_STREAM_CODEC, TabMessagePayload::message,
                 TabMessagePayload::new
         );
-        Text message = Text.literal("Группа").styled(style -> style.withColor(0x680CC3).withBold(true))
-                .append(Text.literal(" 😀").styled(style -> style.withItalic(true)));
+        Component message = Component.literal("Группа").withStyle(style -> style.withColor(0x680CC3).withBold(true))
+                .append(Component.literal(" 😀").withStyle(style -> style.withItalic(true)));
         assertCompatible(legacy, TabMessagePayload.CODEC, new TabMessagePayload("group:7", message),
                 (expected, actual) -> assertEquals(expected, actual));
     }
 
     @Test
     void messengerActionPreservesV4FieldOrderAndSignedCursor() {
-        PacketCodec<RegistryByteBuf, MessengerActionPayload> legacy = PacketCodec.tuple(
-                PacketCodecs.string(32), MessengerActionPayload::action,
-                PacketCodecs.string(64), MessengerActionPayload::targetUuid,
-                PacketCodecs.VAR_LONG, MessengerActionPayload::beforeId,
-                PacketCodecs.string(2000), MessengerActionPayload::text,
+        StreamCodec<RegistryFriendlyByteBuf, MessengerActionPayload> legacy = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(32), MessengerActionPayload::action,
+                ByteBufCodecs.stringUtf8(64), MessengerActionPayload::targetUuid,
+                ByteBufCodecs.VAR_LONG, MessengerActionPayload::beforeId,
+                ByteBufCodecs.stringUtf8(2000), MessengerActionPayload::text,
                 MessengerActionPayload::new
         );
         var action = new MessengerActionPayload("SEND_TEXT", "channel:global", -1, "Привет 😀");
@@ -49,10 +49,10 @@ class FabricPayloadCodecTest {
 
     @Test
     void voiceUploadPreservesV4BlobEncoding() {
-        PacketCodec<RegistryByteBuf, VoiceSendPayload> legacy = PacketCodec.tuple(
-                PacketCodecs.string(64), VoiceSendPayload::targetUuid,
-                PacketCodecs.VAR_INT, VoiceSendPayload::durationMs,
-                PacketCodecs.byteArray(1_048_576), VoiceSendPayload::audioData,
+        StreamCodec<RegistryFriendlyByteBuf, VoiceSendPayload> legacy = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(64), VoiceSendPayload::targetUuid,
+                ByteBufCodecs.VAR_INT, VoiceSendPayload::durationMs,
+                ByteBufCodecs.byteArray(1_048_576), VoiceSendPayload::audioData,
                 VoiceSendPayload::new
         );
         byte[] audio = new byte[128];
@@ -66,24 +66,24 @@ class FabricPayloadCodecTest {
     }
 
     @Test void serverboundPayloadRejectsTrailingBytesAndOversizedDeclaredAudioBeforeAllocation() {
-        var buffer = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             HelloPayload.CODEC.encode(buffer, new HelloPayload(4, 0));
             buffer.writeByte(0);
             assertThrows(io.netty.handler.codec.DecoderException.class, () -> HelloPayload.CODEC.decode(buffer));
             buffer.clear();
-            buffer.writeString("general:local");
+            buffer.writeUtf("general:local");
             buffer.writeVarInt(1000);
             buffer.writeVarInt(Integer.MAX_VALUE);
             assertThrows(io.netty.handler.codec.DecoderException.class, () -> VoiceSendPayload.CODEC.decode(buffer));
         } finally { buffer.release(); }
     }
 
-    private static <T> void assertCompatible(PacketCodec<RegistryByteBuf, T> legacy,
-                                             PacketCodec<RegistryByteBuf, T> current, T payload,
+    private static <T> void assertCompatible(StreamCodec<RegistryFriendlyByteBuf, T> legacy,
+                                             StreamCodec<RegistryFriendlyByteBuf, T> current, T payload,
                                              BiConsumer<T, T> assertPayloadEquals) {
-        var oldBytes = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
-        var newBytes = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+        var oldBytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var newBytes = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
             legacy.encode(oldBytes, payload);
             current.encode(newBytes, payload);

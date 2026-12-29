@@ -5,6 +5,8 @@ import su.plo.voice.proto.data.audio.capture.VoiceActivation;
 import su.plo.voice.proto.data.audio.codec.CodecInfo;
 import su.plo.voice.proto.data.audio.line.VoiceSourceLine;
 import su.plo.voice.proto.data.audio.source.PlayerSourceInfo;
+import su.plo.voice.proto.data.audio.source.DirectSourceInfo;
+import su.plo.slib.api.entity.player.McGameProfile;
 import su.plo.voice.proto.data.config.PlayerIconConfig;
 import su.plo.voice.proto.data.encryption.EncryptionInfo;
 import su.plo.voice.proto.data.player.VoicePlayerInfo;
@@ -22,12 +24,23 @@ public final class PlasmoPackets {
     public static final String CHANNEL = "plasmo:voice/v2";
     public static final String FLAG_CHANNEL = "plasmo:voice/v2/installed";
     public static final String CLIENT_VERSION = "2.2.2";
-    public static final String MINECRAFT_VERSION = "1.21.1";
+    public static final String MINECRAFT_VERSION = "26.3";
     public static final int SAMPLE_RATE = 48_000;
     public static final int BITRATE = 48_000;
     public static final int MTU_SIZE = 1_024;
 
     private PlasmoPackets() { }
+
+    public static String groupName(UUID scope) { return "groups"; }
+    public static UUID groupActivationId(UUID scope) { return VoiceActivation.generateId(groupName(scope)); }
+    public static UUID groupLineId(UUID scope) { return VoiceSourceLine.generateId(groupName(scope)); }
+    public static VoiceActivation groupActivation(UUID scope, int distance) {
+        return new VoiceActivation(groupName(scope), "pv.activation.groups", "plasmovoice:textures/icons/microphone_group.png",
+                List.of(distance), distance, false, false, true, null, 2);
+    }
+    public static VoiceSourceLine groupLine(UUID scope) {
+        return new VoiceSourceLine(groupName(scope), "pv.activation.groups", "plasmovoice:textures/icons/speaker_group.png", 1, 2, null);
+    }
 
     public static UUID proximityActivationId() {
         return VoiceActivation.PROXIMITY_ID;
@@ -65,6 +78,11 @@ public final class PlasmoPackets {
 
     public static SourceInfoPacket playerSource(UUID sourceId, VoicePlayerInfo info) {
         return playerSource(sourceId, info, proximityLineId());
+    }
+    public static SourceInfoPacket groupSource(UUID sourceId, VoicePlayerInfo info) {
+        return new SourceInfoPacket(new DirectSourceInfo("dm_messenger", sourceId, groupLineId(null), null,
+                (byte)0, new CodecInfo("opus", Map.of()), false, true, 0,
+                new McGameProfile(info.getPlayerId(), info.getPlayerNick(), List.of()), null, null, true));
     }
     public static SourceInfoPacket playerSource(UUID sourceId, VoicePlayerInfo info, UUID lineId) {
         return new SourceInfoPacket(new PlayerSourceInfo("dm_messenger",

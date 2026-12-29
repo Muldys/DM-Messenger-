@@ -1,21 +1,23 @@
 package dmmessenger.client.ui;
 
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.input.MouseButtonEvent;
 import dmmessenger.client.LiveVoiceClientController;
 import dmmessenger.client.audio.VoiceAudioEngine;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.PlayerSkinDrawer;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.client.network.PlayerListEntry;
-import net.minecraft.client.sound.PositionedSoundInstance;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.Text;
-
+import dmmessenger.client.ui.MessengerScreen.ThemePalette;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
 
 import static dmmessenger.client.ui.ModText.tr;
 
@@ -23,8 +25,8 @@ import static dmmessenger.client.ui.ModText.tr;
 public final class PlayerVolumesScreen extends Screen {
     private static final int ROW_HEIGHT = 46;
     private final List<RowHit> rows = new ArrayList<>();
-    private List<PlayerListEntry> players = List.of();
-    private TextFieldWidget search;
+    private List<PlayerInfo> players = List.of();
+    private EditBox search;
     private int refreshTicks, scroll, scrollMax;
     private UUID dragging;
     private int dragX, dragWidth;
@@ -38,7 +40,7 @@ public final class PlayerVolumesScreen extends Screen {
         }
     }
 
-    public PlayerVolumesScreen() { super(Text.literal(tr("Громкость игроков", "Player volume"))); }
+    public PlayerVolumesScreen() { super(Component.literal(tr("Громкость игроков", "Player volume"))); }
 
     private int panelW() { return Math.min(480, this.width - 24); }
     private int panelH() { return Math.min(300, this.height - 24); }
@@ -48,15 +50,15 @@ public final class PlayerVolumesScreen extends Screen {
     private int listBottom() { return panelY() + panelH() - 38; }
 
     @Override protected void init() {
-        String query = search == null ? "" : search.getText();
-        search = new TextFieldWidget(textRenderer, panelX() + 17, panelY() + 46,
-                panelW() - 34, 16, Text.literal(tr("Поиск игрока", "Search player")));
-        search.setDrawsBackground(false);
-        search.setPlaceholder(Text.literal(tr("Поиск игрока...", "Search player...")));
+        String query = search == null ? "" : search.getValue();
+        search = new EditBox(font, panelX() + 17, panelY() + 46,
+                panelW() - 34, 16, Component.literal(tr("Поиск игрока", "Search player")));
+        search.setBordered(false);
+        search.setHint(Component.literal(tr("Поиск игрока...", "Search player...")));
         search.setMaxLength(32);
-        search.setText(query);
-        search.setChangedListener(value -> scroll = 0);
-        addDrawableChild(search);
+        search.setValue(query);
+        search.setResponder(value -> scroll = 0);
+        addRenderableWidget(search);
         refreshPlayers();
     }
 
@@ -65,12 +67,12 @@ public final class PlayerVolumesScreen extends Screen {
     }
 
     private void refreshPlayers() {
-        players = client == null || client.getNetworkHandler() == null ? List.of()
-                : client.getNetworkHandler().getPlayerList().stream()
-                .filter(entry -> client.player == null || !entry.getProfile().getId().equals(client.player.getUuid()))
-                .sorted(Comparator.comparing(entry -> entry.getProfile().getName(), String.CASE_INSENSITIVE_ORDER))
+        players = minecraft == null || minecraft.getConnection() == null ? List.of()
+                : minecraft.getConnection().getOnlinePlayers().stream()
+                .filter(entry -> minecraft.player == null || !entry.getProfile().id().equals(minecraft.player.getUUID()))
+                .sorted(Comparator.comparing(entry -> entry.getProfile().name(), String.CASE_INSENSITIVE_ORDER))
                 .toList();
-        if (dragging != null && players.stream().noneMatch(entry -> entry.getProfile().getId().equals(dragging))) {
+        if (dragging != null && players.stream().noneMatch(entry -> entry.getProfile().id().equals(dragging))) {
             finishDragging();
         }
     }
@@ -79,11 +81,11 @@ public final class PlayerVolumesScreen extends Screen {
         return MessengerScreen.background(color, VoiceAudioEngine.get().messengerBackgroundTransparency());
     }
 
-    private void fill(DrawContext ctx, int x, int y, int w, int h, int color) {
+    private void fill(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
         ChatUiRenderer.fillRoundedRect(ctx, x, y, w, h, background(color));
     }
 
-    @Override public void renderBackground(DrawContext ctx, int mouseX, int mouseY, float delta) {
+    @Override public void extractBackground(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
         int x = panelX(), y = panelY(), w = panelW(), h = panelH(), dim = 0x70080C12;
         ctx.fill(0, 0, width, y, dim);
         ctx.fill(0, y + h, width, height, dim);
@@ -91,24 +93,24 @@ public final class PlayerVolumesScreen extends Screen {
         ctx.fill(x + w, y, width, y + h, dim);
     }
 
-    @Override public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+    @Override public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
         var theme = MessengerScreen.theme();
         int x = panelX(), y = panelY(), w = panelW(), h = panelH();
         ChatUiRenderer.drawDropShadow(ctx, x, y, w, h, 5);
         fill(ctx, x, y, w, h, theme.bgDark());
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, w, h, theme.divider());
-        ctx.drawText(textRenderer, title, x + 16, y + 12, theme.text(), theme.shadowText());
-        ctx.drawText(textRenderer, tr("Живой голос · настройки только для вас", "Live voice · only affects your listening"),
+        ctx.text(font, title, x + 16, y + 12, theme.text(), theme.shadowText());
+        ctx.text(font, tr("Живой голос · настройки только для вас", "Live voice · only affects your listening"),
                 x + 16, y + 27, theme.muted(), theme.shadowText());
         ChatUiRenderer.renderCloseButton(ctx, theme, x + w - 27, y + 9, mouseX, mouseY,
                 VoiceAudioEngine.get().messengerBackgroundTransparency());
         fill(ctx, x + 14, y + 43, w - 28, 22, theme.bubbleIn());
         ChatUiRenderer.drawRoundedBorder(ctx, x + 14, y + 43, w - 28, 22,
                 search.isFocused() ? theme.accent() : theme.divider());
-        search.setEditableColor(theme.text());
+        search.setTextColor(theme.text());
 
-        String query = search.getText().trim().toLowerCase(Locale.ROOT);
-        var visible = players.stream().filter(entry -> entry.getProfile().getName().toLowerCase(Locale.ROOT).contains(query)).toList();
+        String query = search.getValue().trim().toLowerCase(Locale.ROOT);
+        var visible = players.stream().filter(entry -> entry.getProfile().name().toLowerCase(Locale.ROOT).contains(query)).toList();
         int top = listTop(), bottom = listBottom();
         scrollMax = Math.max(0, visible.size() * ROW_HEIGHT - (bottom - top));
         scroll = Math.max(0, Math.min(scroll, scrollMax));
@@ -117,7 +119,7 @@ public final class PlayerVolumesScreen extends Screen {
         if (visible.isEmpty()) {
             String empty = players.isEmpty() ? tr("Других игроков нет", "No other players")
                     : tr("Игрок не найден", "Player not found");
-            ctx.drawText(textRenderer, empty, x + (w - textRenderer.getWidth(empty)) / 2,
+            ctx.text(font, empty, x + (w - font.width(empty)) / 2,
                     top + 18, theme.muted(), theme.shadowText());
         }
         for (int i = 0; i < visible.size(); i++) {
@@ -137,25 +139,25 @@ public final class PlayerVolumesScreen extends Screen {
         ChatUiRenderer.drawRoundedBorder(ctx, x + w - 114, y + h - 29, 100, 20,
                 doneHover ? theme.accent() : theme.divider());
         String done = tr("Готово", "Done");
-        ctx.drawText(textRenderer, done, x + w - 64 - textRenderer.getWidth(done) / 2,
+        ctx.text(font, done, x + w - 64 - font.width(done) / 2,
                 y + h - 23, theme.text(), theme.shadowText());
-        super.render(ctx, mouseX, mouseY, delta);
+        super.extractRenderState(ctx, mouseX, mouseY, delta);
     }
 
-    private void renderRow(DrawContext ctx, MessengerScreen.ThemePalette theme, PlayerListEntry entry,
+    private void renderRow(GuiGraphicsExtractor ctx, MessengerScreen.ThemePalette theme, PlayerInfo entry,
                            int x, int y, int w, int mouseX, int mouseY) {
-        UUID id = entry.getProfile().getId();
+        UUID id = entry.getProfile().id();
         int volume = LiveVoiceClientController.playerVolume(id);
         boolean hovered = contains(mouseX, mouseY, x, Math.max(y, listTop()), w,
                 Math.min(y + ROW_HEIGHT - 3, listBottom()) - Math.max(y, listTop()));
         fill(ctx, x, y, w, ROW_HEIGHT - 3, hovered ? theme.dialogHover() : theme.panelBar());
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, w, ROW_HEIGHT - 3, theme.divider());
-        PlayerSkinDrawer.draw(ctx, entry.getSkinTextures(), x + 8, y + 9, 24);
+        PlayerFaceExtractor.extractRenderState(ctx, entry.getSkin(), x + 8, y + 9, 24);
         int sliderX = x + 40, sliderWidth = w - 144;
         String percent = volume + "%";
-        ctx.drawText(textRenderer, ChatUiRenderer.clipText(textRenderer, Text.literal(entry.getProfile().getName()),
+        ctx.text(font, ChatUiRenderer.clipText(font, Component.literal(entry.getProfile().name()),
                         sliderWidth - 35), sliderX, y + 7, theme.text(), theme.shadowText());
-        ctx.drawText(textRenderer, percent, sliderX + sliderWidth - textRenderer.getWidth(percent), y + 7,
+        ctx.text(font, percent, sliderX + sliderWidth - font.width(percent), y + 7,
                 volume == 0 ? theme.muted() : theme.text(), theme.shadowText());
         var hit = new RowHit(id, x, y, w, sliderX, sliderWidth);
         rows.add(hit);
@@ -173,7 +175,7 @@ public final class PlayerVolumesScreen extends Screen {
         ChatUiRenderer.drawRoundedBorder(ctx, x + w - 92, y + 13, 84, 20,
                 muteHover ? theme.accent() : theme.divider());
         String mute = volume == 0 ? tr("Включить", "Unmute") : tr("Заглушить", "Mute");
-        ctx.drawText(textRenderer, mute, x + w - 50 - textRenderer.getWidth(mute) / 2, y + 19,
+        ctx.text(font, mute, x + w - 50 - font.width(mute) / 2, y + 19,
                 volume == 0 ? theme.muted() : theme.text(), theme.shadowText());
     }
 
@@ -182,14 +184,16 @@ public final class PlayerVolumesScreen extends Screen {
     }
 
     private void clickSound() {
-        if (client != null) client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1F));
+        if (minecraft != null) minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1F));
     }
 
-    @Override public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0) {
+    @Override public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        double mouseX = event.x(), mouseY = event.y();
+        int button = event.button();
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
             if (ChatUiRenderer.closeButtonContains(panelX() + panelW() - 27, panelY() + 9, mouseX, mouseY)
                     || contains(mouseX, mouseY, panelX() + panelW() - 114, panelY() + panelH() - 29, 100, 20)) {
-                clickSound(); close(); return true;
+                clickSound(); onClose(); return true;
             }
             if (mouseY >= listTop() && mouseY < listBottom()) for (RowHit row : rows) {
                 if (row.muteContains(mouseX, mouseY)) {
@@ -201,7 +205,7 @@ public final class PlayerVolumesScreen extends Screen {
                 }
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return super.mouseClicked(event, doubleClick);
     }
 
     private void updateVolume(double mouseX) {
@@ -209,14 +213,18 @@ public final class PlayerVolumesScreen extends Screen {
         LiveVoiceClientController.playerVolume(dragging, percent);
     }
 
-    @Override public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
-        if (button == 0 && dragging != null) { updateVolume(mouseX); return true; }
-        return super.mouseDragged(mouseX, mouseY, button, dx, dy);
+    @Override public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        double mouseX = event.x(), mouseY = event.y();
+        int button = event.button();
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && dragging != null) { updateVolume(mouseX); return true; }
+        return super.mouseDragged(event, dx, dy);
     }
 
-    @Override public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (button == 0 && dragging != null) { finishDragging(); return true; }
-        return super.mouseReleased(mouseX, mouseY, button);
+    @Override public boolean mouseReleased(MouseButtonEvent event) {
+        double mouseX = event.x(), mouseY = event.y();
+        int button = event.button();
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && dragging != null) { finishDragging(); return true; }
+        return super.mouseReleased(event);
     }
 
     private void finishDragging() {
@@ -233,5 +241,5 @@ public final class PlayerVolumesScreen extends Screen {
     }
 
     @Override public void removed() { finishDragging(); super.removed(); }
-    @Override public boolean shouldPause() { return false; }
+    @Override public boolean isPauseScreen() { return false; }
 }

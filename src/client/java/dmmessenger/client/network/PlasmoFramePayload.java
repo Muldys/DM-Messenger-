@@ -1,14 +1,14 @@
 package dmmessenger.client.network;
 
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /** Raw Plasmo control bytes; existing DM messenger frames keep their own transport. */
-public record PlasmoFramePayload(byte[] bytes) implements CustomPayload {
-    public static final Id<PlasmoFramePayload> ID = new Id<>(Identifier.of("plasmo:voice/v2"));
-    public static final PacketCodec<RegistryByteBuf, PlasmoFramePayload> CODEC = PacketCodec.ofStatic(
+public record PlasmoFramePayload(byte[] bytes) implements CustomPacketPayload {
+    public static final Type<PlasmoFramePayload> ID = new Type<>(Identifier.parse("plasmo:voice/v2"));
+    public static final StreamCodec<RegistryFriendlyByteBuf, PlasmoFramePayload> CODEC = StreamCodec.of(
             (buffer, payload) -> buffer.writeBytes(payload.bytes),
             buffer -> {
                 int size = buffer.readableBytes();
@@ -20,5 +20,5 @@ public record PlasmoFramePayload(byte[] bytes) implements CustomPayload {
                 buffer.readBytes(bytes);
                 return new PlasmoFramePayload(bytes);
             });
-    @Override public Id<PlasmoFramePayload> getId() { return ID; }
+    @Override public Type<PlasmoFramePayload> type() { return ID; }
 }

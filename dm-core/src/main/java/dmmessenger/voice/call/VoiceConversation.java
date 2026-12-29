@@ -5,11 +5,15 @@ import java.util.Objects;
 import java.util.UUID;
 
 /** Server-side routing authority, not a client-discoverable room directory. */
-public record VoiceConversation(UUID id, Kind kind, long groupId, Map<UUID, Participant> participants, String channelKey) {
+public record VoiceConversation(UUID id, Kind kind, long groupId, Map<UUID, Participant> participants, String channelKey,
+                                dmmessenger.groups.GroupVoiceMode voiceMode) {
     public static final int MAX_PARTICIPANTS = 64;
     public enum Kind { PRIVATE, GROUP, CHANNEL }
     public VoiceConversation(UUID id, Kind kind, long groupId, Map<UUID, Participant> participants) {
         this(id, kind, groupId, participants, "");
+    }
+    public VoiceConversation(UUID id, Kind kind, long groupId, Map<UUID, Participant> participants, String channelKey) {
+        this(id, kind, groupId, participants, channelKey, dmmessenger.groups.GroupVoiceMode.ISOLATED);
     }
     public static boolean sharedChannel(String key) { return "general".equals(key) || "admin".equals(key); }
     public record Participant(UUID playerId, UUID sessionId, boolean canSend, boolean canReceive) {
@@ -21,6 +25,7 @@ public record VoiceConversation(UUID id, Kind kind, long groupId, Map<UUID, Part
     public VoiceConversation {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(kind, "kind");
+        Objects.requireNonNull(voiceMode, "voiceMode");
         Objects.requireNonNull(channelKey, "channelKey");
         if (kind == Kind.CHANNEL ? !sharedChannel(channelKey) : !channelKey.isEmpty())
             throw new IllegalArgumentException("Invalid shared channel key");

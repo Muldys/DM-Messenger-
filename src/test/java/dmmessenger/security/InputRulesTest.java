@@ -2,8 +2,8 @@ package dmmessenger.security;
 
 import dmmessenger.network.TabChatSendPayload;
 import io.netty.buffer.Unpooled;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,10 +18,10 @@ class InputRulesTest {
         assertTrue(InputRules.text("", 128, true));
     }
     @Test void decoderRejectsOversizeFieldsBeforeDispatch() {
-        var buf = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
         try {
-            buf.writeString("a".repeat(65));
-            buf.writeString("message");
+            buf.writeUtf("a".repeat(65));
+            buf.writeUtf("message");
             assertThrows(io.netty.handler.codec.DecoderException.class, () -> TabChatSendPayload.CODEC.decode(buf));
         } finally { buf.release(); }
     }

@@ -67,7 +67,9 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
             case "msgt" -> runtime.privateMessages.toggleMessages(player.getUniqueId());
             case "ignore" -> { if (args.length != 1) runtime.notice(player, "/ignore <игрок>"); else runtime.toggleIgnore(player, args[0]); }
             case "messenger" -> runtime.messengerActions.open(player, args.length == 0 ? null : args[0]);
-            case "groups" -> { if (args.length == 0) runtime.groupActions.open(player); else runtime.groupActions.command(player, args); }
+            case "groups" -> { if (!runtime.voiceGroupCommand(player, args)) {
+                if (args.length == 0) runtime.groupActions.open(player); else runtime.groupActions.command(player, args);
+            } }
             case "report", "reports", "myreports" -> runtime.reports.command(player, name, args);
             case "customnickname" -> { if (args.length == 0) runtime.notice(player, "/customnickname <имя|reset>"); else runtime.nickname(player, tail(args, 0)); }
             default -> { }

@@ -3,18 +3,18 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.packet.CustomPayload;
-import net.minecraft.util.Identifier;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
 
 /**
  * S2C payload instructing the client to open the Groups main menu.
  */
-public record OpenGroupsGuiPayload(int nonce) implements CustomPayload {
-    public static final Id<OpenGroupsGuiPayload> ID = new Id<>(Identifier.of(DMMessenger.MOD_ID, "open_groups_gui"));
+public record OpenGroupsGuiPayload(int nonce) implements CustomPacketPayload {
+    public static final Type<OpenGroupsGuiPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "open_groups_gui"));
 
-    public static final PacketCodec<RegistryByteBuf, OpenGroupsGuiPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<RegistryFriendlyByteBuf, OpenGroupsGuiPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.OPEN_GROUPS_GUI, OpenGroupsGuiPayload::toProtocol, OpenGroupsGuiPayload::fromProtocol
     );
 
@@ -27,7 +27,7 @@ public record OpenGroupsGuiPayload(int nonce) implements CustomPayload {
     }
 
     @Override
-    public Id<? extends CustomPayload> getId() {
+    public Type<? extends CustomPacketPayload> type() {
         return ID;
     }
 }

@@ -1,34 +1,34 @@
 package dmmessenger.reports;
 
-import com.mojang.authlib.GameProfile;
-import com.mojang.authlib.properties.PropertyMap;
-import net.minecraft.component.DataComponentTypes;
-import net.minecraft.component.type.LoreComponent;
-import net.minecraft.component.type.ProfileComponent;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.entity.player.PlayerInventory;
-import net.minecraft.inventory.Inventory;
-import net.minecraft.inventory.SimpleInventory;
-import net.minecraft.item.Item;
-import net.minecraft.item.ItemStack;
-import net.minecraft.item.Items;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.screen.GenericContainerScreenHandler;
-import net.minecraft.screen.NamedScreenHandlerFactory;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.screen.ScreenHandlerType;
-import net.minecraft.screen.slot.SlotActionType;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.sound.SoundEvents;
-import net.minecraft.text.MutableText;
-import net.minecraft.text.Style;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
-import net.minecraft.world.World;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.Container;
+import net.minecraft.world.MenuProvider;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.ResolvableProfile;
 import dmmessenger.database.SqliteStore;
 import dmmessenger.format.ChatFormatter;
 import dmmessenger.permissions.PermissionService;
@@ -40,7 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -69,20 +69,20 @@ public final class ReportsGui {
     public record SavedPosition(Identifier dimension, double x, double y, double z) { }
 
     public static void open(
-            ServerPlayerEntity player, SqliteStore store, PermissionService permissions,
+            ServerPlayer player, SqliteStore store, PermissionService permissions,
             UUID authorFilter, boolean readOnly, BooleanSupplier runtimeOpen, Predicate<Action> allowRequest,
             Function<UUID, CompletableFuture<SavedPosition>> loadSavedPosition) {
         ReportsView view = new ReportsView(player, store, permissions, authorFilter, readOnly, runtimeOpen,
                 allowRequest, loadSavedPosition);
-        openPage(view, player.currentScreenHandler, "OPEN", true, 0);
+        openPage(view, player.containerMenu, "OPEN", true, 0);
     }
 
-    private static void openPage(ReportsView view, ScreenHandler previous, String statusFilter,
+    private static void openPage(ReportsView view, AbstractContainerMenu previous, String statusFilter,
                                  boolean newestFirst, int page) {
         if (!view.isCurrent(previous) || !view.canView() || !view.allowRequest().test(Action.READ)) return;
-        ServerPlayerEntity player = view.player();
+        ServerPlayer player = view.player();
         view.store().listReports(view.authorFilter(), 250).whenComplete((all, error) ->
-                player.getServer().execute(() -> {
+                player.level().getServer().execute(() -> {
                     if (!view.isCurrent(previous) || !view.canView()) return;
                     if (error != null) {
                         view.sendError("Не удалось загрузить список репортов.");
@@ -105,7 +105,7 @@ public final class ReportsGui {
                     int safePage = Math.max(0, Math.min(page, totalPages - 1));
                     String titleStatus = statusTitle(statusFilter);
 
-                    SimpleInventory inv = new SimpleInventory(54);
+                    SimpleContainer inv = new SimpleContainer(54);
                     int start = safePage * PAGE_SIZE;
                     List<SqliteStore.ReportSummary> pageItems =
                             filtered.subList(start, Math.min(filtered.size(), start + PAGE_SIZE));
@@ -113,34 +113,34 @@ public final class ReportsGui {
                     boolean canManageStatus = view.canManageStatus();
                     boolean canTeleport = view.canTeleport();
                     for (int i = 0; i < pageItems.size(); i++) {
-                        inv.setStack(i, buildReportHead(player.getServer(), pageItems.get(i), canManageStatus, canTeleport));
+                        inv.setItem(i, buildReportHead(player.level().getServer(), pageItems.get(i), canManageStatus, canTeleport));
                     }
 
                     ItemStack filler = fillerPane();
-                    inv.setStack(46, filler);
-                    inv.setStack(52, filler);
+                    inv.setItem(46, filler);
+                    inv.setItem(52, filler);
 
-                    inv.setStack(45, pageButton(safePage > 0, "◀ Назад",
+                    inv.setItem(45, pageButton(safePage > 0, "◀ Назад",
                             safePage > 0 ? "К странице " + safePage : "Вы на первой странице"));
-                    inv.setStack(47, filterItem(Items.WRITABLE_BOOK, "Открытые", COLOR_GOLD,
+                    inv.setItem(47, filterItem(Items.WRITABLE_BOOK, "Открытые", COLOR_GOLD,
                             openCount, "OPEN".equals(statusFilter)));
-                    inv.setStack(48, filterItem(Items.CLOCK, "В работе", COLOR_CYAN,
+                    inv.setItem(48, filterItem(Items.CLOCK, "В работе", COLOR_CYAN,
                             inProgressCount, "IN_PROGRESS".equals(statusFilter)));
-                    inv.setStack(49, refreshItem(safePage + 1, totalPages, filtered.size()));
-                    inv.setStack(50, filterItem(Items.EMERALD, "Решённые", COLOR_GREEN,
+                    inv.setItem(49, refreshItem(safePage + 1, totalPages, filtered.size()));
+                    inv.setItem(50, filterItem(Items.EMERALD, "Решённые", COLOR_GREEN,
                             resolvedCount, "RESOLVED".equals(statusFilter)));
-                    inv.setStack(51, sortItem(newestFirst));
-                    inv.setStack(53, pageButton(safePage + 1 < totalPages, "Далее ▶",
+                    inv.setItem(51, sortItem(newestFirst));
+                    inv.setItem(53, pageButton(safePage + 1 < totalPages, "Далее ▶",
                             safePage + 1 < totalPages ? "К странице " + (safePage + 2) : "Вы на последней странице"));
 
-                    player.openHandledScreen(new NamedScreenHandlerFactory() {
+                    player.openMenu(new MenuProvider() {
                         @Override
-                        public Text getDisplayName() {
-                            return Text.literal("Обращения » " + titleStatus);
+                        public Component getDisplayName() {
+                            return Component.literal("Обращения » " + titleStatus);
                         }
 
                         @Override
-                        public ScreenHandler createMenu(int syncId, PlayerInventory playerInv, PlayerEntity p) {
+                        public AbstractContainerMenu createMenu(int syncId, Inventory playerInv, Player p) {
                             return new ReportsContainerHandler(syncId, playerInv, inv, view,
                                     statusFilter, newestFirst, safePage, totalPages, pageItems);
                         }
@@ -151,28 +151,28 @@ public final class ReportsGui {
     private static ItemStack buildReportHead(
             MinecraftServer server, SqliteStore.ReportSummary r, boolean canManageStatus, boolean canTeleport) {
         ItemStack head = new ItemStack(Items.PLAYER_HEAD);
-        head.set(DataComponentTypes.PROFILE, resolveProfile(server, r));
+        head.set(DataComponents.PROFILE, resolveProfile(server, r));
 
         String statusLabel = statusTitle(r.status());
         int statusColor = statusColor(r.status());
 
-        MutableText name = Text.literal(String.format("#%04d ", r.id())).setStyle(italicFalse(COLOR_GOLD))
-                .append(Text.literal("• ").setStyle(italicFalse(COLOR_MUTED)))
-                .append(Text.literal(r.authorName()).setStyle(italicFalse(COLOR_TEXT).withBold(true)))
-                .append(Text.literal("  [" + statusLabel + "]").setStyle(italicFalse(statusColor)));
-        head.set(DataComponentTypes.CUSTOM_NAME, name);
+        MutableComponent name = Component.literal(String.format("#%04d ", r.id())).setStyle(italicFalse(COLOR_GOLD))
+                .append(Component.literal("• ").setStyle(italicFalse(COLOR_MUTED)))
+                .append(Component.literal(r.authorName()).setStyle(italicFalse(COLOR_TEXT).withBold(true)))
+                .append(Component.literal("  [" + statusLabel + "]").setStyle(italicFalse(statusColor)));
+        head.set(DataComponents.CUSTOM_NAME, name);
 
-        List<Text> lore = new ArrayList<>();
-        lore.add(Text.empty());
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.empty());
         boolean hasTarget = r.targetUuid() != null;
         lore.add(kvLine("Тип", hasTarget ? "На игрока" : "На сервер"));
         if (hasTarget && r.targetName() != null) {
             lore.add(kvLine("Игрок", r.targetName()));
         }
         for (String line : wrapText(r.body(), 38)) {
-            lore.add(Text.literal(line).setStyle(italicFalse(COLOR_TEXT)));
+            lore.add(Component.literal(line).setStyle(italicFalse(COLOR_TEXT)));
         }
-        lore.add(Text.empty());
+        lore.add(Component.empty());
         lore.add(kvLine("Дата", DATE_FMT.format(Instant.ofEpochMilli(r.createdAt()))));
         lore.add(kvLine("Мир", friendlyDimension(r.dimensionId())));
         lore.add(kvLine("Координаты", String.format("%.0f, %.0f, %.0f", r.x(), r.y(), r.z())));
@@ -184,103 +184,103 @@ public final class ReportsGui {
         }
 
         if (canManageStatus || canTeleport) {
-            lore.add(Text.empty());
+            lore.add(Component.empty());
             if (canManageStatus) {
                 String next = statusTitle(nextStatus(r.status()));
-                lore.add(Text.literal("⚡ ЛКМ").setStyle(italicFalse(COLOR_GOLD))
-                        .append(Text.literal(" — перевести в «" + next + "»").setStyle(italicFalse(COLOR_HINT))));
+                lore.add(Component.literal("⚡ ЛКМ").setStyle(italicFalse(COLOR_GOLD))
+                        .append(Component.literal(" — перевести в «" + next + "»").setStyle(italicFalse(COLOR_HINT))));
             }
             if (canTeleport) {
-                lore.add(Text.literal("✦ ПКМ").setStyle(italicFalse(COLOR_CYAN))
-                        .append(Text.literal(hasTarget ? " — телепорт к игроку" : " — телепорт к месту")
+                lore.add(Component.literal("✦ ПКМ").setStyle(italicFalse(COLOR_CYAN))
+                        .append(Component.literal(hasTarget ? " — телепорт к игроку" : " — телепорт к месту")
                                 .setStyle(italicFalse(COLOR_HINT))));
-                lore.add(Text.literal("✦ Shift+ПКМ").setStyle(italicFalse(COLOR_CYAN))
-                        .append(Text.literal(" — телепорт к автору").setStyle(italicFalse(COLOR_HINT))));
+                lore.add(Component.literal("✦ Shift+ПКМ").setStyle(italicFalse(COLOR_CYAN))
+                        .append(Component.literal(" — телепорт к автору").setStyle(italicFalse(COLOR_HINT))));
             }
         }
-        head.set(DataComponentTypes.LORE, new LoreComponent(lore));
+        head.set(DataComponents.LORE, new ItemLore(lore));
         return head;
     }
 
-    private static ProfileComponent resolveProfile(MinecraftServer server, SqliteStore.ReportSummary r) {
+    private static ResolvableProfile resolveProfile(MinecraftServer server, SqliteStore.ReportSummary r) {
         try {
             UUID uuid = UUID.fromString(r.authorUuid());
-            ServerPlayerEntity online = server.getPlayerManager().getPlayer(uuid);
+            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
             if (online != null) {
-                return new ProfileComponent(online.getGameProfile());
+                return ResolvableProfile.createResolved(online.getGameProfile());
             }
-            if (server.getUserCache() != null) {
-                Optional<GameProfile> cached = server.getUserCache().getByUuid(uuid);
-                if (cached.isPresent()) {
-                    return new ProfileComponent(cached.get());
-                }
-            }
-            return new ProfileComponent(Optional.of(r.authorName()), Optional.of(uuid), new PropertyMap());
+            // The component resolves through the skin cache asynchronously; never block menu opening on an account lookup.
+            return ResolvableProfile.createUnresolved(uuid);
         } catch (IllegalArgumentException ignored) {
-            return new ProfileComponent(Optional.of(r.authorName()), Optional.empty(), new PropertyMap());
+            return ResolvableProfile.createUnresolved(r.authorName());
         }
     }
 
+    private static void playNotifySound(ServerPlayer player, SoundEvent sound, float volume, float pitch) {
+        player.connection.send(new ClientboundSoundPacket(Holder.direct(sound), SoundSource.MASTER,
+                player.getX(), player.getY(), player.getZ(), volume, pitch, player.getRandom().nextLong()));
+    }
+
     private static ItemStack fillerPane() {
-        ItemStack pane = new ItemStack(Items.GRAY_STAINED_GLASS_PANE);
-        pane.set(DataComponentTypes.CUSTOM_NAME, Text.literal(" ").setStyle(italicFalse(COLOR_MUTED)));
+        ItemStack pane = new ItemStack(Items.STAINED_GLASS_PANE.gray());
+        pane.set(DataComponents.CUSTOM_NAME, Component.literal(" ").setStyle(italicFalse(COLOR_MUTED)));
         return pane;
     }
 
     private static ItemStack pageButton(boolean active, String label, String hint) {
-        ItemStack stack = new ItemStack(active ? Items.ARROW : Items.LIGHT_GRAY_STAINED_GLASS_PANE);
-        stack.set(DataComponentTypes.CUSTOM_NAME,
-                Text.literal(label).setStyle(italicFalse(active ? COLOR_GOLD : COLOR_MUTED).withBold(active)));
-        stack.set(DataComponentTypes.LORE, new LoreComponent(List.of(
-                Text.literal(hint).setStyle(italicFalse(COLOR_HINT))
+        ItemStack stack = new ItemStack(active ? Items.ARROW : Items.STAINED_GLASS_PANE.lightGray());
+        stack.set(DataComponents.CUSTOM_NAME,
+                Component.literal(label).setStyle(italicFalse(active ? COLOR_GOLD : COLOR_MUTED).withBold(active)));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal(hint).setStyle(italicFalse(COLOR_HINT))
         )));
         return stack;
     }
 
     private static ItemStack filterItem(Item item, String title, int color, long count, boolean selected) {
         ItemStack stack = new ItemStack(item);
-        MutableText name = Text.literal((selected ? "▶ " : "") + title)
+        MutableComponent name = Component.literal((selected ? "▶ " : "") + title)
                 .setStyle(italicFalse(color).withBold(selected))
-                .append(Text.literal(" (" + count + ")").setStyle(italicFalse(COLOR_MUTED).withBold(false)));
-        stack.set(DataComponentTypes.CUSTOM_NAME, name);
-        stack.set(DataComponentTypes.LORE, new LoreComponent(List.of(
-                Text.literal(selected ? "✔ Выбрана эта категория" : "Нажмите, чтобы отфильтровать")
+                .append(Component.literal(" (" + count + ")").setStyle(italicFalse(COLOR_MUTED).withBold(false)));
+        stack.set(DataComponents.CUSTOM_NAME, name);
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal(selected ? "✔ Выбрана эта категория" : "Нажмите, чтобы отфильтровать")
                         .setStyle(italicFalse(selected ? COLOR_GREEN : COLOR_HINT))
         )));
         if (selected) {
-            stack.set(DataComponentTypes.ENCHANTMENT_GLINT_OVERRIDE, Boolean.TRUE);
+            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, Boolean.TRUE);
         }
         return stack;
     }
 
     private static ItemStack refreshItem(int page, int totalPages, int count) {
         ItemStack stack = new ItemStack(Items.COMPASS);
-        stack.set(DataComponentTypes.CUSTOM_NAME,
-                Text.literal("Обновить список").setStyle(italicFalse(COLOR_TEXT).withBold(true)));
-        stack.set(DataComponentTypes.LORE, new LoreComponent(List.of(
+        stack.set(DataComponents.CUSTOM_NAME,
+                Component.literal("Обновить список").setStyle(italicFalse(COLOR_TEXT).withBold(true)));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
                 kvLine("Страница", page + " / " + totalPages),
                 kvLine("В категории", Integer.toString(count)),
-                Text.empty(),
-                Text.literal("Нажмите для обновления").setStyle(italicFalse(COLOR_HINT))
+                Component.empty(),
+                Component.literal("Нажмите для обновления").setStyle(italicFalse(COLOR_HINT))
         )));
         return stack;
     }
 
     private static ItemStack sortItem(boolean newestFirst) {
         ItemStack stack = new ItemStack(Items.HOPPER);
-        stack.set(DataComponentTypes.CUSTOM_NAME,
-                Text.literal("Сортировка").setStyle(italicFalse(COLOR_CYAN).withBold(true)));
-        stack.set(DataComponentTypes.LORE, new LoreComponent(List.of(
+        stack.set(DataComponents.CUSTOM_NAME,
+                Component.literal("Сортировка").setStyle(italicFalse(COLOR_CYAN).withBold(true)));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
                 kvLine("Порядок", newestFirst ? "Сначала новые" : "Сначала старые"),
-                Text.empty(),
-                Text.literal("Нажмите, чтобы переключить").setStyle(italicFalse(COLOR_HINT))
+                Component.empty(),
+                Component.literal("Нажмите, чтобы переключить").setStyle(italicFalse(COLOR_HINT))
         )));
         return stack;
     }
 
-    private static Text kvLine(String key, String value) {
-        return Text.literal("▸ " + key + ": ").setStyle(italicFalse(COLOR_MUTED))
-                .append(Text.literal(value).setStyle(italicFalse(COLOR_TEXT)));
+    private static Component kvLine(String key, String value) {
+        return Component.literal("▸ " + key + ": ").setStyle(italicFalse(COLOR_MUTED))
+                .append(Component.literal(value).setStyle(italicFalse(COLOR_TEXT)));
     }
 
     private static Style italicFalse(int rgb) {
@@ -338,17 +338,17 @@ public final class ReportsGui {
         return lines;
     }
 
-    private record ReportsView(ServerPlayerEntity player, SqliteStore store, PermissionService permissions,
+    private record ReportsView(ServerPlayer player, SqliteStore store, PermissionService permissions,
                                UUID authorFilter, boolean readOnly, BooleanSupplier runtimeOpen,
                                Predicate<Action> allowRequest,
                                Function<UUID, CompletableFuture<SavedPosition>> loadSavedPosition) {
-        private boolean isCurrent(ScreenHandler screen) {
-            return player.currentScreenHandler == screen && isConnected();
+        private boolean isCurrent(AbstractContainerMenu screen) {
+            return player.containerMenu == screen && isConnected();
         }
 
         private boolean isConnected() {
-            return runtimeOpen.getAsBoolean() && !player.isDisconnected()
-                    && player.getServer().getPlayerManager().getPlayer(player.getUuid()) == player;
+            return runtimeOpen.getAsBoolean() && !player.hasDisconnected()
+                    && player.level().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
         }
 
         private boolean canView() {
@@ -365,11 +365,11 @@ public final class ReportsGui {
         }
 
         private void sendError(String message) {
-            player.sendMessage(ChatFormatter.notice("§c[DM] " + message), false);
+            player.sendSystemMessage(ChatFormatter.notice("§c[DM] " + message));
         }
     }
 
-    private static final class ReportsContainerHandler extends GenericContainerScreenHandler {
+    private static final class ReportsContainerHandler extends ChestMenu {
         private final ReportsView view;
         private final String statusFilter;
         private final boolean newestFirst;
@@ -379,10 +379,10 @@ public final class ReportsGui {
         private boolean statusUpdatePending;
 
         ReportsContainerHandler(
-                int syncId, PlayerInventory playerInventory, Inventory inventory, ReportsView view,
+                int syncId, Inventory playerInventory, Container inventory, ReportsView view,
                 String statusFilter, boolean newestFirst, int page, int totalPages,
                 List<SqliteStore.ReportSummary> pageReports) {
-            super(ScreenHandlerType.GENERIC_9X6, syncId, playerInventory, inventory, 6);
+            super(MenuType.GENERIC_9x6, syncId, playerInventory, inventory, 6);
             this.view = view;
             this.statusFilter = statusFilter;
             this.newestFirst = newestFirst;
@@ -392,19 +392,19 @@ public final class ReportsGui {
         }
 
         @Override
-        public void onSlotClick(int slotIndex, int button, SlotActionType actionType, PlayerEntity player) {
+        public void clicked(int slotIndex, int button, ContainerInput actionType, Player player) {
             if (slotIndex < 0 || slotIndex >= 54) return;
             if (player != view.player() || !view.isCurrent(this) || !view.canView()) return;
             if (slotIndex < pageReports.size()) {
                 SqliteStore.ReportSummary report = pageReports.get(slotIndex);
-                if (button == 1 && (actionType == SlotActionType.PICKUP || actionType == SlotActionType.QUICK_MOVE)) {
-                    if (view.canTeleport()) teleportToReport(report, actionType == SlotActionType.QUICK_MOVE);
-                } else if (button == 0 && actionType == SlotActionType.PICKUP && view.canManageStatus()) {
+                if (button == 1 && (actionType == ContainerInput.PICKUP || actionType == ContainerInput.QUICK_MOVE)) {
+                    if (view.canTeleport()) teleportToReport(report, actionType == ContainerInput.QUICK_MOVE);
+                } else if (button == 0 && actionType == ContainerInput.PICKUP && view.canManageStatus()) {
                     changeStatus(report);
                 }
                 return;
             }
-            if (actionType != SlotActionType.PICKUP) return;
+            if (actionType != ContainerInput.PICKUP) return;
             if (slotIndex == 45 && page > 0) {
                 navigate(statusFilter, newestFirst, page - 1);
             } else if (slotIndex == 47) {
@@ -425,10 +425,10 @@ public final class ReportsGui {
         private void changeStatus(SqliteStore.ReportSummary report) {
             if (statusUpdatePending || !view.allowRequest().test(Action.GROUP_WRITE)) return;
             statusUpdatePending = true;
-            ServerPlayerEntity viewer = view.player();
-            view.store().updateReportStatus(report.id(), viewer.getUuid(), viewer.getGameProfile().getName(),
+            ServerPlayer viewer = view.player();
+            view.store().updateReportStatus(report.id(), viewer.getUUID(), viewer.getGameProfile().name(),
                             nextStatus(report.status()), report.status())
-                    .whenComplete((updated, error) -> viewer.getServer().execute(() -> {
+                    .whenComplete((updated, error) -> viewer.level().getServer().execute(() -> {
                         statusUpdatePending = false;
                         if (!view.isCurrent(this) || !view.canView() || !view.canManageStatus()) return;
                         if (error != null) {
@@ -436,7 +436,7 @@ public final class ReportsGui {
                             return;
                         }
                         if (Boolean.TRUE.equals(updated)) {
-                            viewer.playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.2F);
+                            playNotifySound(viewer, SoundEvents.UI_BUTTON_CLICK.value(), 0.5F, 1.2F);
                         } else {
                             view.sendError("Статус репорта уже изменён другим модератором.");
                         }
@@ -451,7 +451,7 @@ public final class ReportsGui {
                 return;
             }
             Identifier dimension = report.dimensionId() == null ? null : Identifier.tryParse(report.dimensionId());
-            ServerWorld world = findWorld(dimension);
+            ServerLevel world = findWorld(dimension);
             if (world == null) {
                 view.sendError("Мир репорта недоступен.");
                 return;
@@ -468,11 +468,11 @@ public final class ReportsGui {
                 return;
             }
             if (teleportToOnlinePlayer(uuid)) return;
-            MinecraftServer server = view.player().getServer();
+            MinecraftServer server = view.player().level().getServer();
             view.loadSavedPosition().apply(uuid).whenComplete((saved, error) -> server.execute(() -> {
                 if (!view.isCurrent(this) || !view.canView() || !view.canTeleport()) return;
                 if (teleportToOnlinePlayer(uuid)) return;
-                ServerWorld world = saved == null ? null : findWorld(saved.dimension());
+                ServerLevel world = saved == null ? null : findWorld(saved.dimension());
                 if (error != null || world == null) {
                     view.sendError(unavailable);
                     return;
@@ -492,39 +492,39 @@ public final class ReportsGui {
         }
 
         private boolean teleportToOnlinePlayer(UUID uuid) {
-            ServerPlayerEntity destination = view.player().getServer().getPlayerManager().getPlayer(uuid);
-            if (destination == null || destination.isDisconnected()) return false;
-            teleport(destination.getServerWorld(), destination.getX(), destination.getY(), destination.getZ());
+            ServerPlayer destination = view.player().level().getServer().getPlayerList().getPlayer(uuid);
+            if (destination == null || destination.hasDisconnected()) return false;
+            teleport(destination.level(), destination.getX(), destination.getY(), destination.getZ());
             return true;
         }
 
-        private ServerWorld findWorld(Identifier dimension) {
-            return dimension == null ? null : view.player().getServer().getWorld(RegistryKey.of(RegistryKeys.WORLD, dimension));
+        private ServerLevel findWorld(Identifier dimension) {
+            return dimension == null ? null : view.player().level().getServer().getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
         }
 
-        private void teleport(ServerWorld world, double x, double y, double z) {
+        private void teleport(ServerLevel world, double x, double y, double z) {
             if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
                 view.sendError("Координаты телепортации недоступны.");
                 return;
             }
-            ServerPlayerEntity viewer = view.player();
-            viewer.closeHandledScreen();
-            viewer.teleport(world, x, y, z, viewer.getYaw(), viewer.getPitch());
-            viewer.playSoundToPlayer(SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.MASTER, 0.7F, 1.0F);
+            ServerPlayer viewer = view.player();
+            viewer.closeContainer();
+            viewer.teleportTo(world, x, y, z, Set.of(), viewer.getYRot(), viewer.getXRot(), true);
+            playNotifySound(viewer, SoundEvents.ENDERMAN_TELEPORT, 0.7F, 1.0F);
         }
 
         private void navigate(String status, boolean newestFirst, int page) {
-            view.player().playSoundToPlayer(SoundEvents.UI_BUTTON_CLICK.value(), SoundCategory.MASTER, 0.5F, 1.0F);
+            playNotifySound(view.player(), SoundEvents.UI_BUTTON_CLICK.value(), 0.5F, 1.0F);
             openPage(view, this, status, newestFirst, page);
         }
 
         @Override
-        public ItemStack quickMove(PlayerEntity player, int slot) {
+        public ItemStack quickMoveStack(Player player, int slot) {
             return ItemStack.EMPTY;
         }
 
         @Override
-        public boolean canUse(PlayerEntity player) {
+        public boolean stillValid(Player player) {
             return player == view.player() && view.isConnected() && view.canView();
         }
     }
