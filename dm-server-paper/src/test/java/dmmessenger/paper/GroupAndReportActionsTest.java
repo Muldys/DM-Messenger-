@@ -38,7 +38,27 @@ class GroupAndReportActionsTest {
         f.online = false;
         f.mutation.complete(GroupRepository.ActionResult.success("left", null, List.of(f.uuid, remaining)));
         f.drain();
-        assertEquals(List.of(f.uuid, remaining), f.synced);
+        assertEquals(List.of(remaining), f.synced);
+        assertEquals(List.of(7L), f.changedGroups);
+        assertTrue(f.notices.isEmpty());
+    }
+
+    @Test void groupCompletionAfterActorReauthorizationOnlyUpdatesOtherAffectedMembers() {
+        Fixture f = new Fixture();
+        f.permissions.add("dmmessenger.groups.use");
+        new GroupActions(f).handle(f.player, new Messages.GroupAction("RENAME", 7, "Renamed", ""));
+        assertEquals(List.of("renameGroup"), f.calls);
+        UUID remaining = UUID.randomUUID();
+        // The same Player can be online again after account logout + login,
+        // while this result still belongs to the old admission epoch.
+        f.session++;
+        var details = new GroupRepository.GroupDetails(7, "Renamed", f.uuid, "actor", false, true, 0xffffff,
+                List.of(new GroupRepository.GroupMember(f.uuid, "actor", 0, false),
+                        new GroupRepository.GroupMember(remaining, "remaining", 1, false)));
+        f.mutation.complete(GroupRepository.ActionResult.success("renamed", details, List.of(f.uuid, remaining)));
+        f.drain();
+        assertEquals(List.of(remaining), f.synced);
+        assertEquals(List.of(remaining), f.sentPlayers);
         assertEquals(List.of(7L), f.changedGroups);
         assertTrue(f.notices.isEmpty());
     }
@@ -181,6 +201,7 @@ class GroupAndReportActionsTest {
         final Set<String> permissions = new HashSet<>();
         final List<String> calls = new ArrayList<>(), notices = new ArrayList<>();
         final List<Object> sent = new ArrayList<>();
+        final List<UUID> sentPlayers = new ArrayList<>();
         final List<UUID> synced = new ArrayList<>();
         final List<Long> changedGroups = new ArrayList<>();
         final List<Runnable> callbacks = new ArrayList<>();
@@ -189,12 +210,13 @@ class GroupAndReportActionsTest {
         final CompletableFuture<ModerationRepository.ReportSummary> report = new CompletableFuture<>();
         final CompletableFuture<Boolean> updated = new CompletableFuture<>();
         boolean online = true;
+        long session = 1;
         UUID listFilter;
         String updatedStatus;
         final GroupRepository groups = (GroupRepository) Proxy.newProxyInstance(GroupRepository.class.getClassLoader(),
                 new Class<?>[]{GroupRepository.class}, (proxy, method, args) -> {
                     calls.add(method.getName());
-                    return switch (method.getName()) { case "getGroupDetails" -> group; case "leaveGroup", "createGroup" -> mutation;
+                    return switch (method.getName()) { case "getGroupDetails" -> group; case "leaveGroup", "createGroup", "renameGroup" -> mutation;
                         default -> throw new UnsupportedOperationException(method.getName()); };
                 });
         final ModerationRepository moderation = (ModerationRepository) Proxy.newProxyInstance(ModerationRepository.class.getClassLoader(),
@@ -220,13 +242,14 @@ class GroupAndReportActionsTest {
         @Override public boolean allowed(Player player, String permission) { return permissions.contains(permission); }
         @Override public void execute(Runnable task) { callbacks.add(task); }
         @Override public boolean current(Player candidate) { return online && candidate == player; }
+        @Override public long session(Player candidate) { return current(candidate) ? session : 0L; }
         @Override public void notice(Player player, String text) { notices.add(text); }
         @Override public void groupChanged(long group, GroupRepository.GroupDetails details) { changedGroups.add(group); }
         @Override public void syncTabs(UUID player) {
             assertFalse(changedGroups.isEmpty(), "Voice authority must be revoked before asynchronous tab/group reload");
             synced.add(player);
         }
-        @Override public void send(UUID player, Object message) { sent.add(message); }
+        @Override public void send(UUID player, Object message) { sentPlayers.add(player); sent.add(message); }
         @Override public boolean hasClient(UUID player) { return true; }
         @Override public void groupChat(Player player, long groupId, String message) { throw new UnsupportedOperationException(); }
         @Override public void notifyReports(String text) { throw new UnsupportedOperationException(); }

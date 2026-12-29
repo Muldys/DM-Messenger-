@@ -52,6 +52,7 @@ public final class ForgeNetwork {
         clientbound(VoiceDataPayload.ID, VoiceDataPayload.CODEC);
         clientbound(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
         clientbound(HudPolicyPayload.ID, HudPolicyPayload.CODEC);
+        clientbound(CreatorProfilePayload.ID, CreatorProfilePayload.CODEC);
     }
 
     @FunctionalInterface

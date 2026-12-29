@@ -33,6 +33,7 @@ public final class DMMessengerClient {
     public static void initialize(ClientPlatform hooks) {
         platform = java.util.Objects.requireNonNull(hooks);
         ClientHudSettings.initialize(hooks);
+        ClientCreatorStore.initialize(hooks);
         ClientTransport.initialize(hooks, DMMessengerClient::receive, DMMessengerClient::reset);
         ClientFallbackMessenger.initialize(hooks);
         LiveVoiceClientController.initialize(hooks);

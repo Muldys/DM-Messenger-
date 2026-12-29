@@ -43,21 +43,22 @@ final class PaperVoice {
                 || !canUpload(sender, upload)
                 || !runtime.guard().allow(sender.getUniqueId(), RequestGuard.Action.VOICE_UPLOAD)
                 || !runtime.guard().reserveVoice(sender.getUniqueId(), options.voiceCooldownSeconds()) || runtime.muted(sender)) return;
+        long session = runtime.session(sender);
         // UPLOAD_BYTES is charged by transport before fragment allocation.
         runtime.file(() -> VoiceMessageCodec.isValid(upload.audioData(), options.maxVoiceSeconds() * 1000)
                         && VoiceMessageCodec.durationMs(upload.audioData()) == upload.durationMs())
                 .whenComplete((valid, error) -> runtime.execute(() -> {
-                    if (error != null || !Boolean.TRUE.equals(valid) || !canUpload(sender, upload) || runtime.muted(sender)) return;
-                    if (VoiceRoutingPolicy.isChannelTarget(upload.targetUuid())) route(sender, upload, upload.targetUuid(), selected -> {
+                    if (error != null || !Boolean.TRUE.equals(valid) || !runtime.current(sender, session) || !canUpload(sender, upload) || runtime.muted(sender)) return;
+                    if (VoiceRoutingPolicy.isChannelTarget(upload.targetUuid())) route(sender, session, upload, upload.targetUuid(), selected -> {
                         if (selected == null) return;
                         if (selected.denial() != null) { denied(sender, selected); return; }
-                        persistChannel(sender, upload, selected);
+                        persistChannel(sender, session, upload, selected);
                     });
                     else {
                         UUID peer = PaperMessenger.uuid(upload.targetUuid());
                         if (peer == null) return;
                         runtime.privateMessages.sendVoice(sender.getUniqueId(), peer, peer.toString(), "Voice message",
-                                upload.durationMs(), () -> canUpload(sender, upload), () -> saveVoice(sender, upload));
+                                upload.durationMs(), () -> runtime.current(sender, session) && canUpload(sender, upload), () -> saveVoice(sender, upload));
                     }
                 }));
     }
@@ -77,13 +78,13 @@ final class PaperVoice {
         return Bukkit.getOnlinePlayers().stream().map(runtime::snapshot).filter(Objects::nonNull).toList();
     }
     private boolean allowed(UUID id, String node) { Player player = Bukkit.getPlayer(id); return runtime.current(player) && runtime.allowed(player, node); }
-    private void route(Player sender, Messages.VoiceSend upload, String target, Consumer<VoiceRoutingPolicy.Route> result) {
-        if (!canUpload(sender, upload) || runtime.muted(sender)) { result.accept(null); return; }
+    private void route(Player sender, long session, Messages.VoiceSend upload, String target, Consumer<VoiceRoutingPolicy.Route> result) {
+        if (!runtime.current(sender, session) || !canUpload(sender, upload) || runtime.muted(sender)) { result.accept(null); return; }
         if (target.startsWith("group:")) {
             long id;
             try { id = Long.parseLong(target.substring(6)); } catch (NumberFormatException invalid) { result.accept(null); return; }
             runtime.groups().getGroupDetails(id).whenComplete((details, error) -> runtime.execute(() -> {
-                if (error != null || details == null || !canUpload(sender, upload) || runtime.muted(sender)) { result.accept(null); return; }
+                if (error != null || details == null || !runtime.current(sender, session) || !canUpload(sender, upload) || runtime.muted(sender)) { result.accept(null); return; }
                 result.accept(VoiceRoutingPolicy.group(runtime.config(), details, runtime.snapshot(sender), players(), runtime::hasClient));
             }));
         } else result.accept(VoiceRoutingPolicy.channel(runtime.config(), target, runtime.globalDefault(sender.getUniqueId()),
@@ -99,20 +100,20 @@ final class PaperVoice {
         }).thenCompose(file -> runtime.messenger.saveVoiceNote(id, file, upload.durationMs(), upload.audioData().length));
     }
 
-    private void persistChannel(Player sender, Messages.VoiceSend upload, VoiceRoutingPolicy.Route initial) {
+    private void persistChannel(Player sender, long session, Messages.VoiceSend upload, VoiceRoutingPolicy.Route initial) {
         UUID senderId = sender.getUniqueId();
         String senderName = sender.getName();
         String target = VoiceRoutingPolicy.target(initial);
         saveVoice(sender, upload).whenComplete((voiceId, error) -> runtime.execute(() -> {
             if (error != null) { runtime.logFailure("Cannot save voice", error); return; }
-            route(sender, upload, target, beforeSave -> {
+            route(sender, session, upload, target, beforeSave -> {
                 if (beforeSave == null || beforeSave.denial() != null) return;
                 List<UUID> viewers = VoiceRoutingPolicy.retainedRecipients(initial, beforeSave).stream().map(PlayerSnapshot::uuid).toList();
                 runtime.messenger.saveChannelVoice(initial.channelType(), initial.channelKey(), initial.subType(), senderId, senderName,
                         voiceId, upload.durationMs(), viewers).whenComplete((recording, saveError) -> runtime.execute(() -> {
                     if (saveError != null) { runtime.logFailure("Cannot save channel voice", saveError); return; }
                     if (recording == null) return;
-                    route(sender, upload, target, current -> {
+                    route(sender, session, upload, target, current -> {
                         if (current == null || current.denial() != null) return;
                         var saved = recording.message();
                         Set<UUID> recordedViewers = Set.copyOf(recording.viewers());
@@ -144,6 +145,7 @@ final class PaperVoice {
     void download(Player player, long id) {
         if (!canDownload(player) || id <= 0
                 || !runtime.guard().allow(player.getUniqueId(), RequestGuard.Action.VOICE_DOWNLOAD)) return;
+        long session = runtime.session(player);
         var security = runtime.config().security();
         var lease = downloads.acquire(player.getUniqueId(), id, security.concurrentDownloads(), security.globalConcurrentDownloads());
         if (lease == null) return;
@@ -151,7 +153,7 @@ final class PaperVoice {
         runtime.messenger.getAuthorizedVoiceNote(id, player.getUniqueId()).whenComplete((meta, error) -> {
             if (!runtime.active()) { lease.close(); return; }
             runtime.execute(() -> {
-                if (error != null || meta == null || !canDownload(player) || !canRead(player, meta)) { lease.close(); return; }
+                if (error != null || meta == null || !runtime.current(player, session) || !canDownload(player) || !canRead(player, meta)) { lease.close(); return; }
                 runtime.file(() -> {
                     try { return storage(directory).load(meta.fileName()); }
                     catch (Exception failure) { throw new java.util.concurrent.CompletionException(failure); }
@@ -161,7 +163,7 @@ final class PaperVoice {
                             if (!runtime.active()) { lease.close(); return; }
                             runtime.execute(() -> {
                                 try {
-                                    if (failure != null || !meta.equals(download.meta()) || !canDownload(player) || !canRead(player, meta)
+                                    if (failure != null || !meta.equals(download.meta()) || !runtime.current(player, session) || !canDownload(player) || !canRead(player, meta)
                                             || !directory.equals(runtime.config().messenger().voiceStorageDir())
                                             || download.bytes().length > runtime.config().security().limits().maxVoiceBytes()
                                             || !runtime.guard().allow(player.getUniqueId(), RequestGuard.Action.DOWNLOAD_BYTES, download.bytes().length)) return;

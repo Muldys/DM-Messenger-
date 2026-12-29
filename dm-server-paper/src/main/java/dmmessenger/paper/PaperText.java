@@ -1,6 +1,7 @@
 package dmmessenger.paper;
 
 import dmmessenger.format.ChatTemplate;
+import dmmessenger.creators.CreatorProfile;
 import dmmessenger.format.NoticeText;
 import dmmessenger.format.StyledText;
 import dmmessenger.format.TextFormatter;
@@ -49,27 +50,47 @@ public final class PaperText {
     }
 
     public static Component format(String template, ChatTemplate.Context context, Component channel, Component body) {
-        return render(ChatTemplate.format(template, context, channel != null, body != null,
-                Clock.systemDefaultZone()), channel, body);
+        return format(template, context, channel, body, null);
     }
 
-    private static Component render(ChatTemplate.Part part, Component channel, Component body) {
+    public static Component format(String template, ChatTemplate.Context context, Component channel, Component body, CreatorProfile profile) {
+        return render(ChatTemplate.format(template, context, channel != null, body != null,
+                Clock.systemDefaultZone()), channel, body, profile);
+    }
+
+    private static Component render(ChatTemplate.Part part, Component channel, Component body, CreatorProfile profile) {
         return switch (part) {
             case ChatTemplate.Group group -> {
                 Component result = Component.empty();
-                for (ChatTemplate.Part child : group.parts()) result = result.append(render(child, channel, body));
+                for (ChatTemplate.Part child : group.parts()) result = result.append(render(child, channel, body, profile));
                 yield result;
             }
             case ChatTemplate.Styled styled -> render(styled.text());
+            case ChatTemplate.PrefixPart prefix -> Component.empty()
+                    .clickEvent(ClickEvent.suggestCommand("/msg " + prefix.clickName() + " "))
+                    .append(render(prefix.text()));
             case ChatTemplate.Player player -> Component.empty()
                     .clickEvent(ClickEvent.suggestCommand("/msg " + player.clickName() + " "))
-                    .append(render(player.text()));
+                    .append(render(player.text())).append(liveBadge(profile));
             case ChatTemplate.Display display -> display == ChatTemplate.Display.CHANNEL ? channel : body;
         };
     }
 
+    static Component liveBadge(CreatorProfile profile) {
+        if (profile == null) return Component.empty();
+        boolean youtube = profile.youtubeLive() && !profile.youtubeUrl().isBlank();
+        boolean twitch = profile.twitchLive() && !profile.twitchUrl().isBlank();
+        if (!youtube && !twitch) return Component.empty();
+        return Component.text(" ● LIVE", TextColor.color(youtube && twitch ? 0x2F80ED : youtube ? 0xFF3B30 : 0x9146FF));
+    }
+
     public static Component privateLine(boolean outgoing, String other, String body) {
-        Component name = parse(other).clickEvent(ClickEvent.suggestCommand("/msg " + other + " "));
+        return privateLine(outgoing, other, body, null);
+    }
+
+    public static Component privateLine(boolean outgoing, String other, String body, CreatorProfile profile) {
+        Component name = parse(other).append(liveBadge(profile))
+                .clickEvent(ClickEvent.suggestCommand("/msg " + other + " "));
         return Component.text("[", TextColor.color(0x9AA0B0))
                 .append(outgoing ? Component.text("я", TextColor.color(0xE887FF)) : name)
                 .append(Component.text(" > "))

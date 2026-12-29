@@ -51,21 +51,24 @@ public final class ChatService<T> {
     }
 
     public void handleTabChat(UUID sender, String tabId, String message) {
+        handleTabChat(sender, tabId, message, ignored -> true);
+    }
+
+    /** Native viewers only narrow the selected channel and its recorded recipients. */
+    public void handleTabChat(UUID sender, String tabId, String message, Predicate<UUID> audience) {
         if (!InputRules.text(tabId, InputRules.MAX_TARGET, false) || !validMessage(message)) return;
         if ("admin".equals(tabId)) {
             handleAdminCommand(sender, message, p -> platform.allowed(sender, p),
-                    error -> platform.notice(sender, error));
+                    error -> platform.notice(sender, error), audience);
         } else if (tabId.startsWith("group:")) {
             try {
-                sendGroupMessage(sender, Long.parseLong(tabId.substring(6)), message);
-            } catch (NumberFormatException ignored) {
-                handleChatMessage(sender, message);
-            }
-        } else if ("general".equals(tabId)) handleChatMessage(sender, message);
+                sendGroupMessage(sender, Long.parseLong(tabId.substring(6)), message, audience);
+            } catch (NumberFormatException ignored) { /* An invalid group must never become public chat. */ }
+        } else if ("general".equals(tabId)) handleChatMessage(sender, message, audience);
         else {
             var tab = config.get().tabs().stream().filter(value -> value.id().equals(tabId)).findFirst().orElse(null);
             if (tab == null || !platform.allowed(sender, tab.permission())) return;
-            sendChannel(sender, config.get().channels().get(tab.defaultChannel()), message, ignored -> true);
+            sendChannel(sender, config.get().channels().get(tab.defaultChannel()), message, audience);
         }
     }
 
@@ -90,12 +93,16 @@ public final class ChatService<T> {
     }
 
     public void handleGeneralChatMessage(UUID senderId, String rawMessage, boolean selectedGlobal) {
+        handleGeneralChatMessage(senderId, rawMessage, selectedGlobal, ignored -> true);
+    }
+
+    public void handleGeneralChatMessage(UUID senderId, String rawMessage, boolean selectedGlobal, Predicate<UUID> audience) {
         ConfigSnapshot snapshot = config.get();
         ChannelDefinition global = snapshot.channels().get("global");
         GeneralChatMessage routed = GeneralChatMessage.resolve(rawMessage, selectedGlobal,
                 global != null && global.enabled() ? global.globalSymbol() : null);
         ChannelDefinition channel = routed.global() ? global : snapshot.channels().get("local");
-        sendChannel(senderId, channel, routed.text(), ignored -> true);
+        sendChannel(senderId, channel, routed.text(), audience);
     }
 
     private boolean canSend(UUID senderId, ChannelDefinition channel) {
@@ -144,11 +151,13 @@ public final class ChatService<T> {
         emit(tab, channel.id(), sender, body, recipients);
     }
 
-    private void sendGroupMessage(UUID senderId, long groupId, String message) {
+    private void sendGroupMessage(UUID senderId, long groupId, String message, Predicate<UUID> audience) {
         if (!accept(senderId, message) || muted(senderId)) return;
         PlayerSnapshot original = platform.player(senderId);
         if (original == null) return;
         String body = EmojiCatalog.replaceAliases(message);
+        java.util.Set<UUID> connectedAtSubmit = platform.players().stream().map(PlayerSnapshot::uuid)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
         groups.getGroupDetails(groupId).whenComplete((details, error) -> platform.execute(() -> {
             PlayerSnapshot sender = platform.player(senderId);
             if (error != null || details == null || sender == null || sender.sessionId() != original.sessionId()) return;
@@ -162,7 +171,9 @@ public final class ChatService<T> {
             if (!unique(senderId, body)) return;
             String tabId = "group:" + groupId;
             T formatted = platform.format(sender, tabId, config.get().groupChatFormat(), body, details);
-            List<UUID> recipients = details.members().stream().map(GroupRepository.GroupMember::playerUuid).toList();
+            // Offline members retain group history; connected members removed by a native filter do not.
+            List<UUID> recipients = details.members().stream().map(GroupRepository.GroupMember::playerUuid)
+                    .filter(id -> (!connectedAtSubmit.contains(id) && platform.player(id) == null) || audience.test(id)).toList();
             for (UUID member : recipients) {
                 if (platform.player(member) != null) platform.deliver(member, tabId, formatted);
             }
@@ -173,6 +184,11 @@ public final class ChatService<T> {
 
     public int handleAdminCommand(UUID senderId, String message, Predicate<String> sourcePermission,
                                   Consumer<String> sourceError) {
+        return handleAdminCommand(senderId, message, sourcePermission, sourceError, ignored -> true);
+    }
+
+    private int handleAdminCommand(UUID senderId, String message, Predicate<String> sourcePermission,
+                                   Consumer<String> sourceError, Predicate<UUID> audience) {
         if (!validMessage(message) || (senderId != null && !accept(senderId, message))) return 0;
         ConfigSnapshot snapshot = config.get();
         ChannelDefinition admin = snapshot.channels().get("admin");
@@ -189,7 +205,7 @@ public final class ChatService<T> {
         T formatted = platform.format(sender, admin.id(), admin.format(), body, null);
         List<UUID> recipients = new ArrayList<>();
         for (PlayerSnapshot player : platform.players()) {
-            if (!platform.allowed(player.uuid(), admin.readPermission())) continue;
+            if (!audience.test(player.uuid()) || !platform.allowed(player.uuid(), admin.readPermission())) continue;
             if (!admin.allowsWorld(player.world())) continue;
             // History retains all authorized readers, including vanilla clients.
             recipients.add(player.uuid());

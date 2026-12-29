@@ -33,6 +33,18 @@ public final class ChatRouter {
     private final Function<UUID, String> customNicknameLookup;
     private final ChatFormatter formatter = new ChatFormatter();
     private final ChatService<Component> service;
+    private Predicate<ServerPlayer> access = player -> true;
+    private java.util.function.ToIntFunction<ServerPlayer> session = ServerPlayer::getId;
+    private Function<UUID, dmmessenger.creators.CreatorProfile> creatorLookup = ignored -> null;
+
+    public void setCreatorLookup(Function<UUID, dmmessenger.creators.CreatorProfile> lookup) {
+        creatorLookup = java.util.Objects.requireNonNull(lookup, "lookup");
+    }
+
+    public void setAccess(Predicate<ServerPlayer> access) { this.access = java.util.Objects.requireNonNull(access); }
+    public void setSession(java.util.function.ToIntFunction<ServerPlayer> session) {
+        this.session = java.util.Objects.requireNonNull(session);
+    }
 
     @FunctionalInterface
     public interface ChannelMessageListener {
@@ -77,12 +89,12 @@ public final class ChatRouter {
     public void notifyAdminSystem(String message) { service.notifyAdminSystem(message); }
     private PlayerSnapshot snapshot(ServerPlayer player) {
         return new PlayerSnapshot(player.getUUID(), player.getName().getString(),
-                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), player.getId());
+                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), session.applyAsInt(player));
     }
     private final class MinecraftChatPlatform implements ChatPlatform<Component> {
         private ServerPlayer online(UUID uuid) {
             ServerPlayer player = server.getPlayerList().getPlayer(uuid);
-            return player == null || player.hasDisconnected() ? null : player;
+            return player == null || player.hasDisconnected() || !access.test(player) ? null : player;
         }
         @Override public PlayerSnapshot player(UUID uuid) {
             ServerPlayer player = online(uuid);
@@ -90,7 +102,7 @@ public final class ChatRouter {
         }
         @Override public List<PlayerSnapshot> players() {
             return server.getPlayerList().getPlayers().stream()
-                    .filter(player -> !player.hasDisconnected()).map(ChatRouter.this::snapshot).toList();
+                    .filter(player -> !player.hasDisconnected() && access.test(player)).map(ChatRouter.this::snapshot).toList();
         }
         @Override public boolean allowed(UUID uuid, String permission) {
             ServerPlayer player = online(uuid);
@@ -104,7 +116,7 @@ public final class ChatRouter {
                     "Console", "00000000-0000-0000-0000-000000000000", "", "",
                     "server", channelId, "", body, true, true, true));
             ServerPlayer player = online(sender.uuid());
-            if (player == null || player.getId() != sender.sessionId()) return Component.empty();
+            if (player == null || session.applyAsInt(player) != sender.sessionId()) return Component.empty();
             Component groupName = group == null ? null
                     : dmmessenger.groups.GroupAppearance.renderName(group.name(), group.chatColor());
             return formatChannelMessage(player, channelId, template, body, groupName);
@@ -148,8 +160,10 @@ public final class ChatRouter {
         String receiverName = receiver.getName().getString();
         Component body = ChatFormatter.parseLegacy(message, true, true, true, true);
 
-        Component toSender = buildPrivateLine(true, displayName(receiver), receiverName, body);
-        Component toReceiver = buildPrivateLine(false, displayName(sender), senderName, body);
+        Component toSender = buildPrivateLine(true, displayName(receiver), receiverName, body,
+                creatorLookup.apply(receiver.getUUID()));
+        Component toReceiver = buildPrivateLine(false, displayName(sender), senderName, body,
+                creatorLookup.apply(sender.getUUID()));
 
         deliver(sender, "general", toSender);
         deliver(receiver, "general", toReceiver);
@@ -170,12 +184,19 @@ public final class ChatRouter {
     }
 
     public static Component buildPrivateLine(boolean outgoing, String otherDisplay, String otherRealName, Component body) {
+        return buildPrivateLine(outgoing, otherDisplay, otherRealName, body, null);
+    }
+
+    public static Component buildPrivateLine(boolean outgoing, String otherDisplay, String otherRealName, Component body,
+                                            dmmessenger.creators.CreatorProfile profile) {
         var gray = net.minecraft.network.chat.Style.EMPTY.withColor(0x9AA0B0);
         var selfStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xE887FF);
         var clickStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xFFFFFF)
                 .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand( "/msg " + otherRealName + " "));
+        var context = new ChatFormatter.Context(otherDisplay, otherRealName, "", "", "", "", "", "", "",
+                true, true, true, true);
         var otherText = Component.empty().setStyle(clickStyle)
-                .append(ChatFormatter.parseLegacy(otherDisplay, true, true, true, true));
+                .append(new ChatFormatter().format("{player}", context, null, null, profile));
         var bodyStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xF5F7FA);
 
         var root = Component.literal("[").setStyle(gray);
@@ -198,6 +219,7 @@ public final class ChatRouter {
     }
 
     private void deliver(ServerPlayer player, String tabId, Component formatted) {
+        if (!access.test(player)) return;
         if (hasModClient.test(player.getUUID()) && platform.canSend(player, TabMessagePayload.ID)) {
             platform.send(player, new TabMessagePayload(tabId, formatted));
         } else {
@@ -237,6 +259,6 @@ public final class ChatRouter {
                 message,
                 true, true, true, true
         );
-        return formatter.format(template, ctx, channelDisplay, messageDisplay);
+        return formatter.format(template, ctx, channelDisplay, messageDisplay, creatorLookup.apply(sender.getUUID()));
     }
 }

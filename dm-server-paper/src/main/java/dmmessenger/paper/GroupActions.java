@@ -20,13 +20,12 @@ public final class GroupActions {
     private static final String USE = "dmmessenger.groups.use";
     private static final String ADMIN = "dmmessenger.group.admin.delete";
 
-    public interface Context {
+    public interface Context extends PaperAccess {
         ConfigSnapshot config();
         GroupRepository groups();
         RequestGuard guard();
         boolean allowed(Player player, String permission);
         void execute(Runnable task);
-        boolean current(Player player);
         void notice(Player player, String text);
         void syncTabs(UUID player);
         void send(UUID player, Object message);
@@ -59,6 +58,7 @@ public final class GroupActions {
             return;
         }
         if (!budget(player, GroupActionService.budget(action))) return;
+        long session = context.session(player);
         if (GroupActionService.privileged(action) && !context.allowed(player, ADMIN)) {
             denied(player);
             return;
@@ -73,7 +73,7 @@ public final class GroupActions {
                     "SEARCH".equals(action));
             case "GET_DETAILS" -> context.groups().getGroupDetails(request.groupId()).whenComplete((details, error) ->
                     context.execute(() -> {
-                        if (!active(player)) return;
+                        if (!active(player, session)) return;
                         if (error != null) { failure(player); return; }
                         if (details == null || !member(details, player.getUniqueId())) {
                             context.notice(player, "§c[DM] Группа недоступна.");
@@ -85,23 +85,24 @@ public final class GroupActions {
                     }));
             default -> GroupActionService.mutate(context.groups(), player.getUniqueId(), player.getName(), action,
                             request.groupId(), arg1, arg2)
-                    .whenComplete((result, error) -> context.execute(() -> finish(player, request, result, error, command)));
+                    .whenComplete((result, error) -> context.execute(() -> finish(player, session, request, result, error, command)));
         }
     }
 
-    private void finish(Player actor, Messages.GroupAction request, GroupRepository.ActionResult result,
+    private void finish(Player actor, long session, Messages.GroupAction request, GroupRepository.ActionResult result,
             Throwable error, boolean command) {
         if (error == null && result != null && result.ok()) {
             long groupId = result.details() != null ? result.details().id() : request.groupId();
             if (groupId > 0) context.groupChanged(groupId,
                     "DELETE".equals(request.action()) || "ADMIN_DELETE".equals(request.action()) ? null : result.details());
             for (UUID id : result.affectedPlayers()) {
+                if (id.equals(actor.getUniqueId()) && !context.current(actor, session)) continue;
                 context.syncTabs(id);
                 if (GroupActionService.sendsDetails(request.action()) && result.details() != null && member(result.details(), id))
                     details(id, result.details());
             }
         }
-        if (!active(actor)) return;
+        if (!active(actor, session)) return;
         if (error != null || result == null) { failure(actor); return; }
         if (command || !context.hasClient(actor.getUniqueId()))
             context.notice(actor, (result.ok() ? "§6[DM] §f" : "§c[DM] ") + result.message());
@@ -110,10 +111,11 @@ public final class GroupActions {
     }
 
     private void snapshot(Player player, String query, String status, boolean error, boolean command, boolean search) {
+        long session = context.session(player);
         var own = context.groups().listPlayerGroups(player.getUniqueId());
         var found = context.groups().searchGroups(player.getUniqueId(), query, 40);
         CompletableFuture.allOf(own, found).whenComplete((unused, failure) -> context.execute(() -> {
-            if (!active(player)) return;
+            if (!active(player, session)) return;
             if (failure != null) { failure(player); return; }
             if (context.hasClient(player.getUniqueId())) context.send(player.getUniqueId(), new Messages.GroupsSnapshot(
                     context.config().maxGroupsPerPlayer(), own.join().stream().map(GroupActions::entry).toList(),
@@ -196,8 +198,9 @@ public final class GroupActions {
         UUID uuid = GroupActionService.uuid(target);
         if (uuid != null) { dispatch(player, new Messages.GroupAction(action, groupId, uuid.toString(), flag), true); return; }
         if (!budget(player, RequestGuard.Action.READ)) return;
+        long session = context.session(player);
         context.groups().getGroupDetails(groupId).whenComplete((group, error) -> context.execute(() -> {
-            if (!active(player)) return;
+            if (!active(player, session)) return;
             if (error != null) { failure(player); return; }
             if (group == null || !member(group, player.getUniqueId())) { context.notice(player, "§c[DM] Группа недоступна."); return; }
             var match = group.members().stream().filter(m -> m.playerName().equalsIgnoreCase(target)).findFirst();
@@ -211,7 +214,7 @@ public final class GroupActions {
         if (!context.allowed(player, USE)) { denied(player); return false; }
         return true;
     }
-    private boolean active(Player player) { return context.current(player) && context.allowed(player, USE); }
+    private boolean active(Player player, long session) { return context.current(player, session) && context.allowed(player, USE); }
     private boolean budget(Player player, RequestGuard.Action action) {
         if (context.guard().allow(player.getUniqueId(), action)) return true;
         if (context.guard().shouldNotify(player.getUniqueId())) context.notice(player, "§c[DM] Слишком много запросов. Попробуйте позже.");

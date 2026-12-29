@@ -19,6 +19,14 @@ concurrent_downloads: 2  # Simultaneous voice downloads per player; 1..128.
 # Maximum voice downloads awaiting completion across the server, 1..128.
 global_concurrent_downloads: 12  # Simultaneous voice downloads server-wide; 1..128.
 
+# Optional server authentication integration; this does not detect arbitrary login plugins or mods.
+authentication:  # Server-owned access to DM functions before account authentication.
+  mode: disabled  # disabled, permission, or session; leave disabled on servers without a login plugin.
+  permission: dmmessenger.authenticated  # In permission mode, the login plugin grants this for the current session only.
+# In session mode the login plugin must allow/block DM access after login/logout.
+# Session restoration/automatic login must also run dmmessenger auth allow <player> for the new connection.
+# Never grant this permission permanently, to a default group, or through a wildcard.
+
 # Timers used by request accounting and throttling notifications.
 timing:  # Tracking, warning and cooldown timers.
   # Inactive UUID retention in seconds, 30..86400. Reconnecting does not reset this state.

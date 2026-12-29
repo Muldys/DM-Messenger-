@@ -16,7 +16,7 @@ import java.util.Locale;
 
 /** Pooled MySQL connections with a schema-scoped operation lock for mutations. */
 final class MySqlBackend implements AutoCloseable {
-    private static final String[] MIGRATIONS = {"/db/mysql/V001__initial.sql", "/db/mysql/V002__group_names.sql", "/db/mysql/V003__group_voice_mode.sql"};
+    private static final String[] MIGRATIONS = {"/db/mysql/V001__initial.sql", "/db/mysql/V002__group_names.sql", "/db/mysql/V003__group_voice_mode.sql", "/db/mysql/V004__creator_profiles.sql"};
     private final HikariDataSource pool;
     private final String lockName;
     private final int lockTimeoutSeconds;

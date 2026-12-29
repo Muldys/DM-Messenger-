@@ -4,7 +4,6 @@ import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
@@ -33,8 +32,6 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> controller.registerCommands(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> controller.tick());
-        ServerMessageEvents.ALLOW_CHAT_MESSAGE.register((message, sender, params) ->
-                controller.onChat(sender, message.decoratedContent().getString()));
         ServerPlayNetworking.registerGlobalReceiver(HelloPayload.ID, (payload, context) ->
                 controller.receive(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(TabChatSendPayload.ID, (payload, context) ->
@@ -48,7 +45,7 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(VoiceRequestPayload.ID, (payload, context) ->
                 controller.receive(context.player(), payload));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> controller.join(handler.player));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> controller.disconnect(handler.player.getUUID()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> controller.disconnect(handler.player));
         DMMessenger.LOGGER.info("DM Messenger: адаптер Fabric зарегистрирован; протокол {}", HelloPayload.PROTOCOL);
     }
 }

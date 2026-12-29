@@ -3,6 +3,9 @@ package dmmessenger.database;
 import dmmessenger.config.DatabaseOptions;
 import dmmessenger.groups.GroupStore;
 import dmmessenger.messenger.MessengerStore;
+import dmmessenger.creators.CreatorPlatform;
+import dmmessenger.creators.CreatorService;
+import dmmessenger.creators.SqlCreatorStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -102,16 +105,16 @@ class MysqlRepositoryIntegrationTest {
         try (var mysql = open(); var sqlite = new SqliteStore(directory.resolve("parity.db"), 5000, 64)) {
             await(sqlite.initialize());
             assertEquals("MySQL", mysql.backendName());
-            assertEquals("V003", mysql.schemaVersion());
+            assertEquals("V004", mysql.schemaVersion());
             assertEquals("MySQL " + mysql.engineVersion(), mysql.engineDescription());
             assertEquals("SQLite", sqlite.backendName());
-            assertEquals("V012", sqlite.schemaVersion());
+            assertEquals("V013", sqlite.schemaVersion());
             assertEquals("SQLite " + sqlite.engineVersion(), sqlite.engineDescription());
             migrations = versions(mysql, "dm_schema_migrations");
-            assertEquals(List.of("1", "2", "3"), migrations);
-            assertEquals(12, versions(sqlite, "schema_migrations").size());
+            assertEquals(List.of("1", "2", "3", "4"), migrations);
+            assertEquals(13, versions(sqlite, "schema_migrations").size());
             for (String table : List.of("reports", "chat_groups", "chat_group_members", "private_messages",
-                    "channel_messages", "voice_notes", "messenger_dialog_state"))
+                    "channel_messages", "voice_notes", "messenger_dialog_state", "creator_profiles", "creator_link_requests"))
                 assertEquals(columns(sqlite, table), columns(mysql, table), table);
             report = await(mysql.createReport(author, "Author", "Unicode: Привет \uD83C\uDF0D",
                     "minecraft:overworld", 1.5, 64, -2.25));
@@ -135,6 +138,12 @@ class MysqlRepositoryIntegrationTest {
             await(source.toggleIgnore(member, outsider));
             await(source.createMute(outsider, "Outsider", author, "Author", "preserved", null));
             await(source.setCustomNickname(member, "Member", "Preserved nickname"));
+            var creators = new SqlCreatorStore(source);
+            await(creators.setPrefix(member, "Member", "<red>[Creator]</red>"));
+            await(creators.requestLink(member, "Member", CreatorPlatform.TWITCH, "https://twitch.tv/imported_creator"));
+            await(creators.confirmLink(CreatorPlatform.TWITCH, "Member"));
+            await(creators.setLive(member, "Member", CreatorPlatform.TWITCH, true));
+            await(creators.requestLink(member, "Member", CreatorPlatform.YOUTUBE, "https://youtube.com/@PendingCreator"));
             group = await(groups.createGroup(author, "Author", "Imported", "")).details().id();
             assertTrue(await(groups.joinGroup(group, member, "Member", "")).ok());
             var messages = new MessengerStore(source);
@@ -146,12 +155,18 @@ class MysqlRepositoryIntegrationTest {
         byte[] sourceBefore = Files.readAllBytes(sourceFile);
         try (var target = open(); var groups = new GroupStore(target)) {
             var imported = DatabaseImport.copy(sourceFile, target);
-            assertEquals(16, imported.size());
+            assertEquals(18, imported.size());
             assertEquals(1L, imported.get("reports"));
             assertEquals(1L, imported.get("private_messages"));
             assertEquals(2L, imported.get("chat_group_members"));
             assertEquals("Preserved report", await(target.getReport(report)).body());
             assertEquals("Preserved nickname", await(target.loadCustomNicknames()).get(member));
+            var creators = new SqlCreatorStore(target);
+            var importedCreator = await(creators.loadProfiles()).get(member);
+            assertEquals("<red>[Creator]</red>", importedCreator.customPrefix());
+            assertEquals("https://www.twitch.tv/imported_creator", importedCreator.twitchUrl());
+            assertTrue(importedCreator.twitchLive());
+            assertEquals("https://www.youtube.com/@PendingCreator", await(creators.pending(CreatorPlatform.YOUTUBE)).getFirst().url());
             assertTrue(await(target.loadActiveMutes()).containsKey(outsider));
             assertTrue(await(target.isIgnored(member, outsider)));
             assertEquals(Set.of(author, member), Set.copyOf(await(groups.getGroupMemberUuids(group))));
@@ -376,6 +391,38 @@ class MysqlRepositoryIntegrationTest {
             db.close();
         }
         try (var reopened = open()) { assertEquals(2, count(reopened, "reports")); }
+    }
+
+    @Test
+    void creatorApprovalsRequestsLiveAndPrefixPersistAcrossPooledReopen() throws Exception {
+        UUID player = UUID.randomUUID();
+        try (var db = open()) {
+            var creators = new CreatorService(new SqlCreatorStore(db)); await(creators.load());
+            await(creators.setPrefix(player, "Example", "<gradient:#FF0000:#0000FF>Creator</gradient>"));
+            await(creators.requestLink(player, "Example", CreatorPlatform.TWITCH, "https://twitch.tv/old_creator"));
+            await(creators.confirmLink(CreatorPlatform.TWITCH, "example"));
+            await(creators.setLive(player, "Example", CreatorPlatform.TWITCH, true));
+            var writes = new ArrayList<CompletableFuture<?>>();
+            for (int i = 0; i < 10; i++) writes.add(creators.requestLink(player, "Example", CreatorPlatform.TWITCH,
+                    "https://twitch.tv/creator_" + i));
+            await(CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)));
+            assertEquals("https://www.twitch.tv/old_creator", creators.profile(player).twitchUrl());
+        }
+        try (var db = open()) {
+            var creators = new CreatorService(new SqlCreatorStore(db)); await(creators.load());
+            assertEquals("https://www.twitch.tv/creator_9", await(creators.pending(CreatorPlatform.TWITCH)).getFirst().url());
+            assertTrue(creators.profile(player).twitchLive());
+            assertNotNull(creators.profile(player).customPrefix());
+            var approved = await(creators.confirmLink(CreatorPlatform.TWITCH, "EXAMPLE"));
+            assertEquals("https://www.twitch.tv/creator_9", approved.twitchUrl());
+            assertTrue(await(creators.pending(CreatorPlatform.TWITCH)).isEmpty());
+            await(creators.setPrefix(player, "Example", null));
+            await(creators.setLive(player, "Example", CreatorPlatform.TWITCH, false));
+        }
+        try (var db = open()) {
+            var profile = await(new SqlCreatorStore(db).loadProfiles()).get(player);
+            assertNull(profile.customPrefix()); assertFalse(profile.twitchLive());
+        }
     }
 
     private SqliteStore open() throws Exception { return open(options); }

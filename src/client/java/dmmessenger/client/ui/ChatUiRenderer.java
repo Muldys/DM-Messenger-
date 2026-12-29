@@ -64,7 +64,7 @@ public final class ChatUiRenderer {
     public static final int MENU_PADDING = 5;
 
     public enum IconKind {
-        MSG, MESSENGER, IGNORE, MUTE, KICK, BAN
+        MSG, MESSENGER, IGNORE, MUTE, KICK, BAN, TWITCH, YOUTUBE
     }
 
     public record MenuOption(String label, String command, int textColor, int accentColor, IconKind icon) {
@@ -314,6 +314,10 @@ public final class ChatUiRenderer {
         }
         options.add(new MenuOption(tr("Написать в ЛС", "Send PM"), "/msg " + targetPlayer + " ", 0xFFF0F2F7, 0xFF5FA3FF, IconKind.MSG));
         options.add(new MenuOption(tr("Открыть диалог", "Open dialog"), "__open_messenger:" + targetPlayer, 0xFFEAF3FF, 0xFF5288C1, IconKind.MESSENGER));
+        if (dmmessenger.client.ClientCreatorStore.channel(targetPlayer, false) != null)
+            options.add(new MenuOption("Twitch", "__creator_twitch:" + targetPlayer, 0xFFE6D7FF, 0xFF9146FF, IconKind.TWITCH));
+        if (dmmessenger.client.ClientCreatorStore.channel(targetPlayer, true) != null)
+            options.add(new MenuOption("YouTube", "__creator_youtube:" + targetPlayer, 0xFFFFDDDD, 0xFFFF3B30, IconKind.YOUTUBE));
         options.add(new MenuOption(tr("Игнорировать", "Ignore"), "/ignore " + targetPlayer, 0xFFE4E7EE, 0xFF9BA3B5, IconKind.IGNORE));
         boolean isStaff = ClientTabStore.get().tabs().stream().anyMatch(t -> "admin".equals(t.id()));
         if (isStaff) {
@@ -397,6 +401,29 @@ public final class ChatUiRenderer {
 
     private static void drawIcon(GuiGraphicsExtractor ctx, int x, int y, IconKind kind, int color) {
         switch (kind) {
+            case TWITCH -> {
+                int left = x - 3, top = y - 3;
+                int purple = 0xFF9146FF;
+                // Glitch: bevelled purple silhouette, white face and two vertical eyes.
+                ctx.fill(left + 2, top, left + 14, top + 9, purple);
+                ctx.fill(left + 1, top + 1, left + 14, top + 10, purple);
+                ctx.fill(left, top + 2, left + 12, top + 12, purple);
+                ctx.fill(left + 3, top + 12, left + 5, top + 14, purple);
+                ctx.fill(left + 5, top + 11, left + 7, top + 13, purple);
+                ctx.fill(left + 3, top + 1, left + 13, top + 8, 0xFFFFFFFF);
+                ctx.fill(left + 3, top + 8, left + 12, top + 9, 0xFFFFFFFF);
+                ctx.fill(left + 3, top + 9, left + 11, top + 10, 0xFFFFFFFF);
+                ctx.fill(left + 5, top + 10, left + 7, top + 11, 0xFFFFFFFF);
+                ctx.fill(left + 6, top + 3, left + 7, top + 7, purple);
+                ctx.fill(left + 10, top + 3, left + 11, top + 7, purple);
+            }
+            case YOUTUBE -> {
+                int left = x - 3, top = y - 1;
+                fillRoundedRect(ctx, left, top, 14, 10, 0xFFFF0033);
+                ctx.fill(left + 5, top + 2, left + 6, top + 8, 0xFFFFFFFF);
+                ctx.fill(left + 6, top + 3, left + 8, top + 7, 0xFFFFFFFF);
+                ctx.fill(left + 8, top + 4, left + 10, top + 6, 0xFFFFFFFF);
+            }
             case MSG -> {
                 ctx.fill(x, y + 1, x + 8, y + 6, color);
                 ctx.fill(x + 1, y, x + 7, y + 1, color);

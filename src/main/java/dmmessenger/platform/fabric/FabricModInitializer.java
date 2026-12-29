@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import dmmessenger.network.GroupActionPayload;
+import dmmessenger.network.CreatorProfilePayload;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
 import dmmessenger.network.HelloPayload;
@@ -47,5 +48,6 @@ public final class FabricModInitializer implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(VoiceDataPayload.ID, VoiceDataPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(VoiceAvailabilityPayload.ID, VoiceAvailabilityPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(dmmessenger.network.HudPolicyPayload.ID, dmmessenger.network.HudPolicyPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(CreatorProfilePayload.ID, CreatorProfilePayload.CODEC);
     }
 }

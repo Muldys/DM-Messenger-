@@ -39,7 +39,7 @@ class FormattingPermissionsTest {
 
     @Test void nameTagsAndLegacyCodesCannotBypassIndependentNamePermissions() {
         var messageRights = Set.of("dmmessenger.format.color", "dmmessenger.format.gradient", "dmmessenger.format.style");
-        for (Scope scope : new Scope[]{Scope.NICKNAME, Scope.GROUP}) {
+        for (Scope scope : new Scope[]{Scope.NICKNAME, Scope.PREFIX, Scope.GROUP}) {
             for (String text : new String[]{"<red>Nick</red>", "<color:#680CC3>Nick</color>", "<#680CC3>Nick</#680CC3>"})
                 assertEquals(scope.permission("color"), missing(text, scope, messageRights::contains));
             assertEquals(scope.permission("gradient"), missing(GRADIENT, scope, messageRights::contains));
@@ -87,5 +87,18 @@ class FormattingPermissionsTest {
         rights.remove("dmmessenger.customnickname");
         assertEquals("Alex", nickname("Plain", "Alex", rights::contains));
         assertEquals("Alex", nickname("Plain", "Alex", rights::contains, "#"));
+    }
+
+    @Test void customPrefixReplacesTrustedFallbackOnlyWhileItsOwnRightsRemainGranted() {
+        var rights = new java.util.HashSet<>(Set.of("dmmessenger.customprefix", "dmmessenger.customprefix.gradient"));
+        assertEquals(GRADIENT + " ", prefix(GRADIENT, "[VIP]", rights::contains));
+        assertEquals("[VIP]", prefix(null, "[VIP]", rights::contains));
+        rights.remove("dmmessenger.customprefix.gradient");
+        assertEquals("[VIP]", prefix(GRADIENT, "[VIP]", rights::contains));
+        assertEquals("Plain ", prefix("Plain", "[VIP]", rights::contains));
+        assertEquals("Plain ", prefix("Plain ", "[VIP]", rights::contains));
+        rights.remove("dmmessenger.customprefix");
+        assertEquals("[VIP]", prefix("Plain", "[VIP]", rights::contains));
+        assertEquals("", prefix(null, null, rights::contains));
     }
 }

@@ -7,7 +7,8 @@ import java.util.Set;
 public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
         int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads,
         Timing timing, Limits limits, int fileQueueCapacity, PasswordPolicy passwords,
-        Map<String, Budget> rateLimits, Transport transport, RepeatText repeatText, NativeChat nativeChat) {
+        Map<String, Budget> rateLimits, Transport transport, RepeatText repeatText, NativeChat nativeChat,
+        AuthenticationOptions authentication) {
     public record Timing(int stateTtlSeconds, int cleanupIntervalSeconds, int warningIntervalSeconds,
                          int minimumVoiceCooldownSeconds) { }
     public record Limits(int maxTextLength, int maxSearchLength, int maxGroupNameRawLength, int maxVoiceBytes) { }
@@ -26,6 +27,7 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
     public static final SecurityOptions DEFAULTS = new SecurityOptions(100, 100, 4096, 2);
 
     public SecurityOptions {
+        java.util.Objects.requireNonNull(authentication, "authentication");
         if (!rateLimits.keySet().containsAll(TRANSPORT_ACTIONS)) {
             Map<String, Budget> budgets = new LinkedHashMap<>(rateLimits);
             Map<String, Budget> defaults = defaultBudgets();
@@ -33,6 +35,14 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
             rateLimits = budgets;
         }
         rateLimits = Map.copyOf(rateLimits);
+    }
+    public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
+            int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
+            Limits limits, int fileQueueCapacity, PasswordPolicy passwords, Map<String, Budget> rateLimits,
+            Transport transport, RepeatText repeatText, NativeChat nativeChat) {
+        this(playerBudgetPercent, serverBudgetPercent, maxTrackedPlayers, concurrentDownloads, rateLimitsEnabled,
+                globalConcurrentDownloads, timing, limits, fileQueueCapacity, passwords, rateLimits, transport,
+                repeatText, nativeChat, AuthenticationOptions.DEFAULTS);
     }
     public SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, int maxTrackedPlayers,
             int concurrentDownloads, boolean rateLimitsEnabled, int globalConcurrentDownloads, Timing timing,
@@ -126,7 +136,8 @@ public record SecurityOptions(int playerBudgetPercent, int serverBudgetPercent, 
                         maxRecentMessages),
                 new NativeChat(nativeQueueCapacity, integer(nativeChat, "per_player_pending",
                                 d.nativeChat.perPlayerPending, 1, Math.min(128, nativeQueueCapacity)),
-                        integer(nativeChat, "messages_per_tick", d.nativeChat.messagesPerTick, 1, 256)));
+                        integer(nativeChat, "messages_per_tick", d.nativeChat.messagesPerTick, 1, 256)),
+                AuthenticationOptions.parse(section(raw, "authentication")));
     }
     @SuppressWarnings("unchecked")
     private static Map<String, Object> section(Map<String, Object> map, String key) {

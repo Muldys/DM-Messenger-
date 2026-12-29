@@ -44,3 +44,9 @@ commands:
     description: Unmute player
   customnickname:
     description: Set formatted nickname
+  customprefix:
+    description: Set a personal formatted prefix or reset to the LuckPerms prefix
+  youtube:
+    description: Request an approved YouTube channel link and toggle LIVE
+  twitch:
+    description: Request an approved Twitch channel link and toggle LIVE

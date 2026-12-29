@@ -6,6 +6,9 @@ import dmmessenger.chat.PlayerSnapshot;
 import dmmessenger.config.ConfigLoader;
 import dmmessenger.config.ConfigSnapshot;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.creators.CreatorProfile;
+import dmmessenger.creators.CreatorService;
+import dmmessenger.creators.SqlCreatorStore;
 import dmmessenger.format.ChatTemplate;
 import dmmessenger.format.TextFormatter;
 import dmmessenger.format.FormattingPermissions;
@@ -24,6 +27,7 @@ import dmmessenger.permissions.PermissionPolicy;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.CallMessages;
 import dmmessenger.protocol.V5Protocol;
+import dmmessenger.protocol.CreatorProfileWire;
 import dmmessenger.security.InputRules;
 import dmmessenger.security.RequestGuard;
 import net.kyori.adventure.text.Component;
@@ -51,7 +55,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /** Paper-specific players, permissions, scheduling and service composition. */
-public final class PaperRuntime implements AutoCloseable, GroupActions.Context, ReportActions.Context {
+public final class PaperRuntime implements AutoCloseable, GroupActions.Context, ReportActions.Context, PaperCreators.Context {
     final JavaPlugin plugin;
     final Path directory;
     private final ConfigLoader loader;
@@ -69,13 +73,17 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     final GroupActions groupActions;
     final ReportActions reports;
     final PaperReportsMenu reportsMenu;
+    final PaperCreators creatorCommands;
+    private final CreatorService creatorService;
     private final PaperTransport transport;
+    private final dmmessenger.security.ConnectionAuthentication<Player> authentication;
+    private java.util.function.BiConsumer<Player, Messages.TabChatSend> nativeChat;
     private PaperLiveVoice liveVoice;
-    private final Map<UUID, Long> sessions = new HashMap<>();
+    private final Map<Player, Long> chatSessions = java.util.Collections.synchronizedMap(new java.util.IdentityHashMap<>());
     private final Map<UUID, ModerationRepository.ActiveMute> mutes = new HashMap<>();
     private final Map<UUID, String> nicknames = new HashMap<>();
+    private final PaperPlayerList playerList = new PaperPlayerList();
     private final Set<UUID> globalDefaults = new HashSet<>();
-    private long nextSession;
     private volatile boolean closed;
     private final ThreadPoolExecutor files = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(256), task -> new Thread(task, "dmmessenger-paper-files"));
@@ -88,12 +96,18 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         loader = new ConfigLoader(directory);
         ConfigSnapshot snapshot = CompletableFuture.supplyAsync(loader::load).join();
         configuration = new AtomicReference<>(snapshot);
+        authentication = new dmmessenger.security.ConnectionAuthentication<>(() -> config().security().authentication(),
+                (player, permission) -> player.isPermissionSet(permission) && player.hasPermission(permission));
         guard = new RequestGuard(snapshot.security());
         database = new SqliteStore(directory.resolve(snapshot.database().file()),
                 snapshot.database(),
                 path -> org.sqlite.JDBC.createConnection("jdbc:sqlite:" + path, new java.util.Properties()));
         try {
             database.initialize().join();
+            creatorService = new CreatorService(new SqlCreatorStore(database));
+            creatorService.load().join();
+            creatorCommands = new PaperCreators(this);
+            plugin.getServer().getMessenger().registerOutgoingPluginChannel(plugin, CreatorProfileWire.CHANNEL);
             groups = new GroupStore(database);
             groups.configurePasswords(snapshot.security().passwords());
             messenger = new MessengerStore(database);
@@ -111,7 +125,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             reportsMenu = new PaperReportsMenu(this, reports, new PaperReportsInventory(plugin));
             transport = new PaperTransport(plugin, this::ready, this::message,
                     player -> guard.allow(player.getUniqueId(), RequestGuard.Action.HELLO),
-                    (player, bytes) -> bytes <= config().security().limits().maxVoiceBytes()
+                    (player, bytes) -> current(player) && bytes <= config().security().limits().maxVoiceBytes()
                             && guard.allow(player.getUniqueId(), RequestGuard.Action.UPLOAD_BYTES, bytes),
                     new PacketIngressGuard(guard, () -> config().security()), () -> config().security());
             transport.configureCallSupport(() -> liveVoice != null && liveVoice.callsAvailable());
@@ -129,6 +143,10 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     public ModerationRepository moderation() { return database; }
     public RequestGuard guard() { return guard; }
     public ChatService<Component> chat() { return chat; }
+    @Override public CreatorService creatorService() { return creatorService; }
+    @Override public java.util.Collection<? extends Player> players() { return Bukkit.getOnlinePlayers(); }
+    @Override public void notifyAdmin(Player admin, Component message) { if (current(admin)) admin.sendMessage(message); }
+    @Override public void failure(String description, Throwable error) { logFailure(description, error); }
     Set<String> readableTypes(Player player) {
         return dmmessenger.chat.ChannelAccess.readableTypes(config(), snapshot(player),
                 player != null && hasClient(player.getUniqueId()), node -> allowed(player, node));
@@ -139,8 +157,98 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         if (enabled) globalDefaults.add(id); else globalDefaults.remove(id);
     }
 
-    public boolean current(Player player) {
+    public boolean connected(Player player) {
         return !closed && player != null && player.isOnline() && Bukkit.getPlayer(player.getUniqueId()) == player;
+    }
+
+    public boolean current(Player player) {
+        if (!connected(player)) return false;
+        boolean allowed = authentication.allowed(player);
+        chatSessions.put(player, allowed ? authentication.revision(player) : 0L);
+        return allowed;
+    }
+
+    public long session(Player player) { return current(player) ? authentication.revision(player) : 0L; }
+    public boolean current(Player player, long expected) { return expected > 0 && session(player) == expected; }
+
+    // Paper can begin chat processing off-thread; never query Bukkit permissions there.
+    long chatSession(Player player) {
+        return Bukkit.isPrimaryThread() ? session(player) : chatSessions.getOrDefault(player, 0L);
+    }
+
+    void nativeChat(java.util.function.BiConsumer<Player, Messages.TabChatSend> submit) {
+        nativeChat = java.util.Objects.requireNonNull(submit);
+    }
+
+    void nativeChat(Player player, Messages.TabChatSend message) {
+        if (connected(player) && nativeChat != null) nativeChat.accept(player, message);
+    }
+
+    void authenticationNotice(Player player) {
+        if (connected(player)) player.sendMessage(PaperText.notice("[DM] Сначала пройдите авторизацию на сервере."));
+    }
+
+    void authenticationCommand(CommandSender source, String[] args) {
+        if (source instanceof Player || !(source instanceof org.bukkit.command.ConsoleCommandSender
+                || source instanceof org.bukkit.command.RemoteConsoleCommandSender)) {
+            source.sendMessage(PaperText.notice("[DM] Управление авторизацией доступно только консоли сервера."));
+            return;
+        }
+        if (args.length != 3 || !(args[1].equals("allow") || args[1].equals("block"))) {
+            notice(source, "/dmmessenger auth allow|block <игрок>");
+            return;
+        }
+        Player player = Bukkit.getPlayerExact(args[2]);
+        if (!connected(player)) { notice(source, "[DM] Игрок не в сети."); return; }
+        // Auto-login can confirm the connection before our PlayerJoinEvent handler runs.
+        if (config().security().authentication().mode() == dmmessenger.config.AuthenticationOptions.Mode.SESSION)
+            authentication.join(player);
+        if (!authentication.setSession(player, args[1].equals("allow"))) {
+            notice(source, "[DM] Для этой команды нужен authentication.mode: session в security.yml.");
+            return;
+        }
+        authenticationTick();
+        notice(source, "[DM] Доступ " + player.getName() + ": " + args[1] + " (текущая сессия).");
+    }
+
+    void authenticationTick() {
+        if (closed) return;
+        for (var change : authentication.changes()) {
+            Player player = change.player();
+            if (!connected(player)) continue;
+            chatSessions.put(player, change.allowed() ? authentication.revision(player) : 0L);
+            if (change.allowed()) {
+                if (transport.hasClient(player)) ready(player);
+                unreadNotice(player);
+                creatorCommands.notifyPending(player);
+                creatorChanged(creatorService.profile(player.getUniqueId()));
+            } else {
+                reportsMenu.revoke(player);
+                globalDefaults.remove(player.getUniqueId());
+                // Clear server-provided tabs/availability without releasing any private data.
+                if (transport.hasClient(player)) {
+                    transport.send(player, new Messages.TabsSync(List.of()));
+                    transport.send(player, new Messages.MessengerDialogs(List.of(), List.of()));
+                    transport.send(player, new Messages.VoiceAvailability(false, false, false, false));
+                }
+                sendCreatorPacket(player, CreatorProfileWire.Profile.clearAll(), false);
+                broadcastCreatorPacket(clearCreator(player));
+            }
+            refreshPlayerList(player);
+        }
+    }
+
+    void refreshPlayerList() {
+        if (!closed) for (Player player : Bukkit.getOnlinePlayers()) refreshPlayerList(player);
+    }
+
+    private void refreshPlayerList(Player player) {
+        if (!connected(player)) return;
+        if (!current(player)) { playerList.update(player, null); return; }
+        String real = player.getName();
+        String nickname = FormattingPermissions.nickname(nicknames.get(player.getUniqueId()), real,
+                node -> allowed(player, node), config().customNicknamePrefix());
+        playerList.update(player, PaperPlayerList.name(real, nickname, prefix(player), suffix(player), creatorProfile(player)));
     }
 
     public void execute(Runnable action) {
@@ -150,13 +258,14 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     }
 
     public boolean allowed(Player player, String node) {
+        if (!current(player)) return false;
         if (node == null || node.isBlank()) return true;
         var result = luckPerms.getPlayerAdapter(Player.class).getPermissionData(player).checkPermission(node);
         return PermissionPolicy.allowed(node, result == Tristate.UNDEFINED ? null : result == Tristate.TRUE,
                 config().permissionDefaults());
     }
 
-    boolean allowed(CommandSender source, String node) {
+    public boolean allowed(CommandSender source, String node) {
         return source instanceof Player player ? allowed(player, node)
                 : source instanceof org.bukkit.command.ConsoleCommandSender
                     || source instanceof org.bukkit.command.RemoteConsoleCommandSender;
@@ -165,7 +274,9 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     String prefix(Player player) {
         if (player == null) return "";
         String value = luckPerms.getPlayerAdapter(Player.class).getMetaData(player).getPrefix();
-        return value == null ? "" : value;
+        CreatorProfile profile = creatorService.profile(player.getUniqueId());
+        return FormattingPermissions.prefix(profile == null ? null : profile.customPrefix(), value,
+                node -> allowed(player, node));
     }
 
     private String suffix(Player player) {
@@ -177,22 +288,32 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         if (!current(player)) return null;
         var location = player.getLocation();
         return new PlayerSnapshot(player.getUniqueId(), player.getName(), player.getWorld().getKey().asString(),
-                location.getX(), location.getZ(), sessions.getOrDefault(player.getUniqueId(), 0L).intValue());
+                location.getX(), location.getZ(), (int) authentication.revision(player));
     }
 
     public void join(Player player) {
-        sessions.put(player.getUniqueId(), ++nextSession);
+        authentication.join(player);
+        current(player);
+        refreshPlayerList(player);
         messenger.rememberPlayer(player.getUniqueId(), player.getName()).exceptionally(error -> {
             logFailure("Cannot remember connected player", error); return null;
         });
+    }
+
+    private void unreadNotice(Player player) {
+        long session = session(player);
         if (config().messenger().noticeOnJoin()) messenger.countTotalUnread(player.getUniqueId())
                 .whenComplete((count, error) -> execute(() -> {
-                    if (current(player) && error == null && count != null && count > 0)
+                    if (current(player, session) && error == null && count != null && count > 0)
                         notice(player, "[DM] Непрочитанных сообщений: " + count + ". /messenger");
                 }));
     }
 
-    public void quit(Player player) { reportsMenu.quit(player); sessions.remove(player.getUniqueId()); globalDefaults.remove(player.getUniqueId()); }
+    public void quit(Player player) {
+        playerList.quit(player);
+        reportsMenu.quit(player); authentication.quit(player); chatSessions.remove(player); globalDefaults.remove(player.getUniqueId());
+        broadcastCreatorPacket(clearCreator(player));
+    }
 
     @Override public void openReports(Player player, boolean ownOnly) { reportsMenu.open(player, ownOnly); }
 
@@ -226,18 +347,24 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     }
 
     private void ready(Player player) {
-        if (!current(player)) return;
+        if (!current(player)) { authenticationNotice(player); return; }
         syncTabs(player.getUniqueId());
+        syncCreatorProfiles(player);
         if (liveVoice != null) liveVoice.callReady(player);
         plugin.getLogger().info("DM Paper client ready: " + player.getName());
     }
 
     private void message(Player player, V5Protocol.Message<?> message) {
-        if (!current(player) || !hasClient(player.getUniqueId())) return;
+        if (!connected(player) || !transport.hasClient(player)) return;
+        // Password-in-chat must reach the authentication plugin even before DM access is granted.
+        if (message.value() instanceof Messages.TabChatSend action) {
+            nativeChat(player, action);
+            return;
+        }
+        if (!current(player)) return;
         switch (message.value()) {
             case Messages.GroupAction action -> groupActions.handle(player, action);
             case Messages.MessengerAction action -> messengerActions.handle(player, action);
-            case Messages.TabChatSend action -> chat.handleTabChat(player.getUniqueId(), action.tabId(), action.message());
             case Messages.VoiceSend action -> voice.upload(player, action);
             case Messages.VoiceRequest action -> voice.download(player, action.voiceId());
             case CallMessages.CallAction action -> {
@@ -258,7 +385,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     }
 
     public void notice(Player player, String text) { if (current(player)) player.sendMessage(PaperText.notice(text)); }
-    void notice(CommandSender source, String text) {
+    public void notice(CommandSender source, String text) {
         if (!(source instanceof Player player) || current(player)) source.sendMessage(PaperText.notice(text));
     }
 
@@ -266,19 +393,20 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         syncVoiceAvailability(id);
         Player player = Bukkit.getPlayer(id);
         if (!hasClient(id)) return;
+        long session = session(player);
         transport.sendHudPolicy(player, config().messenger().locatorHeads());
         List<Messages.TabEntry> tabs = new ArrayList<>();
         for (var tab : config().tabs()) if (allowed(player, tab.permission()))
             tabs.add(new Messages.TabEntry(tab.id(), tab.displayName(), tab.defaultChannel(), tab.unreadCounter(), 0x55FFFF));
         groups.listPlayerGroups(id).whenComplete((list, error) -> execute(() -> {
-            if (!current(player) || !hasClient(id) || error != null) return;
+            if (!current(player, session) || !hasClient(id) || error != null) return;
             for (var group : list) tabs.add(new Messages.TabEntry("group:" + group.id(), group.name(),
                     "group:" + group.id(), true, group.chatColor()));
             send(id, new Messages.TabsSync(tabs));
         }));
     }
 
-    public void groupChat(Player player, long id, String body) { chat.handleTabChat(player.getUniqueId(), "group:" + id, body); }
+    public void groupChat(Player player, long id, String body) { nativeChat(player, new Messages.TabChatSend("group:" + id, body)); }
     public void notifyReports(String text) { chat.notifyAdminSystem(text); }
 
     ModerationRepository.ActiveMute activeMute(UUID id) {
@@ -309,7 +437,58 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
                 player == null ? "" : player.getWorld().getKey().asString(), id, "", body, true, true, true, true);
         Component channel = group == null ? null : PaperText.render(TextFormatter.parseDecoratedName(group.name()))
                 .colorIfAbsent(TextColor.color(group.chatColor()));
-        return PaperText.format(placeholders.expand(player, template), context, channel, display);
+        return PaperText.format(placeholders.expand(player, template), context, channel, display, creatorProfile(player));
+    }
+
+    private CreatorProfile creatorProfile(Player player) {
+        if (!current(player)) return null;
+        CreatorProfile profile = creatorService.profile(player.getUniqueId());
+        if (profile == null) return null;
+        return new CreatorProfile(profile.playerUuid(), player.getName(), profile.customPrefix(), profile.youtubeUrl(), profile.twitchUrl(),
+                profile.youtubeLive() && allowed(player, "dmmessenger.youtube.live"),
+                profile.twitchLive() && allowed(player, "dmmessenger.twitch.live"));
+    }
+
+    @Override public void creatorChanged(CreatorProfile profile) {
+        if (profile == null) return;
+        Player player = Bukkit.getPlayer(profile.playerUuid());
+        refreshPlayerList(player);
+        CreatorProfile visible = creatorProfile(player);
+        broadcastCreatorPacket(visible == null
+                ? new CreatorProfileWire.Profile(profile.playerUuid().toString(), profile.playerName(), "", "", false, false)
+                : creatorPacket(visible));
+    }
+
+    void creatorChannelRegistered(Player player, String channel) {
+        if (CreatorProfileWire.CHANNEL.equals(channel) && current(player)) syncCreatorProfiles(player);
+    }
+
+    private void syncCreatorProfiles(Player recipient) {
+        if (!current(recipient)) return;
+        sendCreatorPacket(recipient, CreatorProfileWire.Profile.clearAll(), true);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            CreatorProfile profile = creatorProfile(player);
+            if (profile != null && profile.hasChannels()) sendCreatorPacket(recipient, creatorPacket(profile), true);
+        }
+    }
+
+    private static CreatorProfileWire.Profile creatorPacket(CreatorProfile profile) {
+        return new CreatorProfileWire.Profile(profile.playerUuid().toString(), profile.playerName(), profile.youtubeUrl(), profile.twitchUrl(),
+                profile.youtubeLive(), profile.twitchLive());
+    }
+
+    private static CreatorProfileWire.Profile clearCreator(Player player) {
+        return new CreatorProfileWire.Profile(player.getUniqueId().toString(), player.getName(), "", "", false, false);
+    }
+
+    private void broadcastCreatorPacket(CreatorProfileWire.Profile profile) {
+        for (Player recipient : Bukkit.getOnlinePlayers()) sendCreatorPacket(recipient, profile, true);
+    }
+
+    private void sendCreatorPacket(Player recipient, CreatorProfileWire.Profile profile, boolean requireAuthorization) {
+        if (!(requireAuthorization ? current(recipient) : connected(recipient))
+                || !recipient.getListeningPluginChannels().contains(CreatorProfileWire.CHANNEL)) return;
+        recipient.sendPluginMessage(plugin, CreatorProfileWire.CHANNEL, CreatorProfileWire.encode(profile));
     }
 
     CompletableFuture<MessengerRepository.KnownPlayer> identity(UUID id) {
@@ -336,6 +515,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             else {
                 configuration.set(next); guard.configure(next.security()); groups.configurePasswords(next.security().passwords());
                 for (Player player : Bukkit.getOnlinePlayers()) syncTabs(player.getUniqueId());
+                refreshPlayerList();
                 notice(source, next.message("command.reload.ok"));
             }
         }));
@@ -389,7 +569,11 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         database.setCustomNickname(player.getUniqueId(), player.getName(), value).whenComplete((ignored, error) -> execute(() -> {
             if (!current(player)) return;
             if (error != null) notice(player, "[DM] Не удалось сохранить имя.");
-            else { if (value == null) nicknames.remove(player.getUniqueId()); else nicknames.put(player.getUniqueId(), value); notice(player, "[DM] Имя обновлено."); }
+            else {
+                if (value == null) nicknames.remove(player.getUniqueId()); else nicknames.put(player.getUniqueId(), value);
+                refreshPlayerList(player);
+                notice(player, "[DM] Имя обновлено.");
+            }
         }));
     }
 
@@ -438,18 +622,20 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     @Override public void close() {
         if (closed) return;
         if (liveVoice != null) { liveVoice.close(); liveVoice = null; }
+        playerList.close();
         reportsMenu.close();
         closed = true;
         transport.close();
+        plugin.getServer().getMessenger().unregisterOutgoingPluginChannel(plugin, CreatorProfileWire.CHANNEL);
         files.shutdown();
         try { if (!files.awaitTermination(5, TimeUnit.SECONDS)) files.shutdownNow(); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); files.shutdownNow(); }
-        groups.close(); database.close(); sessions.clear();
+        groups.close(); database.close(); authentication.clear(); chatSessions.clear();
     }
 
     private final class Platform implements ChatPlatform<Component> {
         public PlayerSnapshot player(UUID id) { return snapshot(Bukkit.getPlayer(id)); }
-        public List<PlayerSnapshot> players() { return Bukkit.getOnlinePlayers().stream().map(PaperRuntime.this::snapshot).toList(); }
+        public List<PlayerSnapshot> players() { return Bukkit.getOnlinePlayers().stream().map(PaperRuntime.this::snapshot).filter(java.util.Objects::nonNull).toList(); }
         public boolean allowed(UUID id, String permission) { Player player = Bukkit.getPlayer(id); return current(player) && PaperRuntime.this.allowed(player, permission); }
         public boolean hasModClient(UUID id) { return hasClient(id); }
         public void execute(Runnable action) { PaperRuntime.this.execute(action); }
@@ -468,7 +654,7 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
     private final class PrivatePlatform implements PrivateMessagePlatform {
         public Session player(UUID id) {
             Player player = Bukkit.getPlayer(id);
-            return current(player) ? new Session(id, player.getName(), sessions.getOrDefault(id, 0L)) : null;
+            return current(player) ? new Session(id, player.getName(), authentication.revision(player)) : null;
         }
         public Session onlinePlayer(String name) { Player player = Bukkit.getPlayerExact(name); return player == null ? null : player(player.getUniqueId()); }
         public MessengerRepository.KnownPlayer cachedPlayer(String name) {
@@ -508,10 +694,10 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
         public void delivered(Session sender, Session receiver, MessengerRepository.SavedMessage message, boolean fromGui) {
             Player from = Bukkit.getPlayer(sender.uuid());
             Player to = receiver == null ? null : Bukkit.getPlayer(receiver.uuid());
-            Component outgoing = PaperText.privateLine(true, message.receiverName(), message.body());
+            Component outgoing = PaperText.privateLine(true, message.receiverName(), message.body(), creatorProfile(to));
             if (!current(to)) outgoing = outgoing.append(Component.text(" (офлайн)", TextColor.color(0x9AA0B0)));
             deliver(from, "general", outgoing);
-            if (current(to)) deliver(to, "general", PaperText.privateLine(false, message.senderName(), message.body()));
+            if (current(to)) deliver(to, "general", PaperText.privateLine(false, message.senderName(), message.body(), creatorProfile(from)));
             messengerActions.privateEvent(from, message.receiverUuid(), message.receiverName(), message, true);
             if (current(to)) messengerActions.privateEvent(to, sender.uuid(), sender.name(), message, false);
             messengerActions.dialogs(from, "");

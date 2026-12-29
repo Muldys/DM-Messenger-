@@ -6,7 +6,7 @@ import java.util.function.Predicate;
 /** Server-side admission policy for user formatting, independent of trusted server templates. */
 public final class FormattingPermissions {
     public enum Scope {
-        MESSAGE("dmmessenger.format"), NICKNAME("dmmessenger.customnickname"), GROUP("dmmessenger.groups");
+        MESSAGE("dmmessenger.format"), NICKNAME("dmmessenger.customnickname"), PREFIX("dmmessenger.customprefix"), GROUP("dmmessenger.groups");
 
         private final String prefix;
         Scope(String prefix) { this.prefix = prefix; }
@@ -29,6 +29,13 @@ public final class FormattingPermissions {
         if (stored == null || stored.isBlank() || !allowed.test("dmmessenger.customnickname")
                 || missing(stored, Scope.NICKNAME, allowed) != null) return realName;
         return marker + stored;
+    }
+
+    /** A reset or revoked custom-prefix right restores the trusted permissions-plugin prefix. */
+    public static String prefix(String stored, String fallback, Predicate<String> allowed) {
+        if (stored == null || stored.isBlank() || !allowed.test("dmmessenger.customprefix")
+                || missing(stored, Scope.PREFIX, allowed) != null) return fallback == null ? "" : fallback;
+        return Character.isWhitespace(stored.charAt(stored.length() - 1)) ? stored : stored + " ";
     }
 
     /** Returns the first missing permission, or null. Gradient endpoints do not require solid-color rights. */

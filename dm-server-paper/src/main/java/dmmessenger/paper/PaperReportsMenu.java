@@ -53,12 +53,14 @@ final class PaperReportsMenu implements Listener, AutoCloseable {
         final Player player;
         final boolean ownOnly;
         final boolean all;
+        final long admission;
         Inventory inventory;
         Page page;
         boolean pending;
         long request;
-        Session(Player player, boolean ownOnly, boolean all, Inventory inventory) {
+        Session(Player player, boolean ownOnly, boolean all, Inventory inventory, long admission) {
             this.player = player; this.ownOnly = ownOnly; this.all = all; this.inventory = inventory;
+            this.admission = admission;
         }
     }
 
@@ -77,13 +79,13 @@ final class PaperReportsMenu implements Listener, AutoCloseable {
         if (!all && !context.allowed(player, OWN)) {
             context.notice(player, context.config().message("command.no_permission")); return;
         }
-        Session session = new Session(player, ownOnly, all, view.top(player));
+        Session session = new Session(player, ownOnly, all, view.top(player), context.session(player));
         sessions.put(player.getUniqueId(), session);
         load(session, "OPEN", true, 0);
     }
 
     private boolean active(Session session) {
-        return sessions.get(session.player.getUniqueId()) == session && context.current(session.player)
+        return sessions.get(session.player.getUniqueId()) == session && context.current(session.player, session.admission)
                 && view.top(session.player) == session.inventory
                 && context.allowed(session.player, session.all ? ALL : OWN);
     }
@@ -182,6 +184,13 @@ final class PaperReportsMenu implements Listener, AutoCloseable {
     void quit(Player player) {
         Session session = sessions.get(player.getUniqueId());
         if (session != null && session.player == player) sessions.remove(player.getUniqueId(), session);
+    }
+
+    void revoke(Player player) {
+        Session session = sessions.get(player.getUniqueId());
+        if (session == null || session.player != player) return;
+        sessions.remove(player.getUniqueId(), session);
+        if (session.page != null && view.top(player) == session.inventory) view.close(player);
     }
 
     @Override public void close() {

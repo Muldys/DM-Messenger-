@@ -5,7 +5,6 @@ import dmmessenger.server.ServerController;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.RegisterCommandsEvent;
-import net.minecraftforge.event.ServerChatEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -24,7 +23,6 @@ public final class ForgeServerBootstrap {
         ServerStoppingEvent.BUS.addListener(this::stopping);
         RegisterCommandsEvent.BUS.addListener(this::commands);
         TickEvent.ServerTickEvent.Post.BUS.addListener(this::tick);
-        ServerChatEvent.BUS.addListener(this::chat);
         // Establish the DM permission session after other player lifecycle hooks.
         PlayerEvent.PlayerLoggedInEvent.BUS.addListener(Priority.LOWEST, this::joined);
         PlayerEvent.Clone.BUS.addListener(Priority.LOWEST, this::cloned);
@@ -54,10 +52,6 @@ public final class ForgeServerBootstrap {
         if (event.server().isDedicatedServer()) controller.tick();
     }
 
-    private boolean chat(ServerChatEvent event) {
-        return !controller.onChat(event.getPlayer(), event.getRawText());
-    }
-
     private void joined(PlayerEvent.PlayerLoggedInEvent event) {
         if (controller.runtime() == null || !(event.getEntity() instanceof ServerPlayer player)
                 || player.hasDisconnected()) return;
@@ -70,8 +64,10 @@ public final class ForgeServerBootstrap {
     }
 
     private void disconnected(PlayerEvent.PlayerLoggedOutEvent event) {
-        if (event.getEntity() instanceof ServerPlayer player) platform.permissionsDisconnected(player);
-        controller.disconnect(event.getEntity().getUUID());
+        if (event.getEntity() instanceof ServerPlayer player) {
+            platform.permissionsDisconnected(player);
+            controller.disconnect(player);
+        }
     }
 
     private void cloned(PlayerEvent.Clone event) {

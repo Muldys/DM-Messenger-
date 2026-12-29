@@ -20,9 +20,12 @@ class ChatTemplateTest {
                 "{time} {prefix}{player}: {message}", context(payload), false, false, CLOCK);
 
         ChatTemplate.Group header = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().getFirst());
-        assertEquals(3, header.parts().size());
-        assertEquals("04:05 [VIP]", assertInstanceOf(ChatTemplate.Styled.class, header.parts().get(0)).text().plainText());
-        ChatTemplate.Player player = assertInstanceOf(ChatTemplate.Player.class, header.parts().get(1));
+        assertEquals(4, header.parts().size());
+        assertEquals("04:05 ", assertInstanceOf(ChatTemplate.Styled.class, header.parts().get(0)).text().plainText());
+        var prefix = assertInstanceOf(ChatTemplate.PrefixPart.class, header.parts().get(1));
+        assertEquals("[VIP]", prefix.text().plainText());
+        assertEquals("RealPlayer", prefix.clickName());
+        ChatTemplate.Player player = assertInstanceOf(ChatTemplate.Player.class, header.parts().get(2));
         assertEquals("Display name", player.text().plainText());
         assertEquals("RealPlayer", player.clickName());
         assertEquals(payload, assertInstanceOf(ChatTemplate.Styled.class, rendered.parts().getLast()).text().plainText());

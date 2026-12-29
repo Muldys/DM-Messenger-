@@ -66,6 +66,11 @@ public final class ReportsGui {
     private ReportsGui() {
     }
 
+    /** Revoke only our menu, leaving authentication plugins' own inventories intact. */
+    public static void closeIfOpen(ServerPlayer player) {
+        if (player.containerMenu instanceof ReportsContainerHandler) player.closeContainer();
+    }
+
     public record SavedPosition(Identifier dimension, double x, double y, double z) { }
 
     public static void open(

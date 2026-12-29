@@ -9,6 +9,10 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ForgeServerPlatform implements ServerPlatform {
+    @Override public net.minecraft.network.chat.Component prepareChat(ServerPlayer player, String text) {
+        return net.minecraftforge.common.ForgeHooks.onServerChatSubmittedEvent(player,
+                net.minecraft.network.chat.Component.literal(text));
+    }
     private final Map<UUID, ServerPlayer> permissionPlayers = new ConcurrentHashMap<>();
 
     @Override

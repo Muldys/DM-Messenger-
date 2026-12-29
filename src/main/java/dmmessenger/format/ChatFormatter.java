@@ -51,21 +51,27 @@ public final class ChatFormatter {
 
     /** Keeps structured message content, including voice playback clicks, inside the channel template. */
     public Component format(String template, Context ctx, Component channelDisplay, Component messageDisplay) {
+        return format(template, ctx, channelDisplay, messageDisplay, null);
+    }
+
+    public Component format(String template, Context ctx, Component channelDisplay, Component messageDisplay,
+                            dmmessenger.creators.CreatorProfile profile) {
         ChatTemplate.Context context = ctx == null ? null : new ChatTemplate.Context(
                 ctx.player(), ctx.clickPlayer(), ctx.uuid(), ctx.prefix(), ctx.suffix(), ctx.world(),
                 ctx.channel(), ctx.receiver(), ctx.message(),
                 ctx.allowColor(), ctx.allowHex(), ctx.allowStyle(), ctx.allowGradient());
         ChatTemplate.Part result = ChatTemplate.format(
                 template, context, channelDisplay != null, messageDisplay != null, Clock.systemDefaultZone());
-        return renderTemplate(result, channelDisplay, messageDisplay);
+        return renderTemplate(result, channelDisplay, messageDisplay, profile);
     }
 
-    private static Component renderTemplate(ChatTemplate.Part part, Component channelDisplay, Component messageDisplay) {
+    private static Component renderTemplate(ChatTemplate.Part part, Component channelDisplay, Component messageDisplay,
+                                            dmmessenger.creators.CreatorProfile profile) {
         return switch (part) {
             case ChatTemplate.Group group -> {
                 MutableComponent result = Component.empty();
                 for (ChatTemplate.Part child : group.parts()) {
-                    result.append(renderTemplate(child, channelDisplay, messageDisplay));
+                    result.append(renderTemplate(child, channelDisplay, messageDisplay, profile));
                 }
                 yield result;
             }
@@ -73,7 +79,12 @@ public final class ChatFormatter {
             case ChatTemplate.Player player -> Component.empty()
                     .setStyle(Style.EMPTY.withClickEvent(
                             new ClickEvent.SuggestCommand( "/msg " + player.clickName() + " ")))
-                    .append(render(player.text()));
+                    .append(render(player.text()))
+                    .append(CreatorBadge.color(profile) == 0 ? Component.empty()
+                            : Component.literal(CreatorBadge.TEXT).withStyle(style -> style.withColor(CreatorBadge.color(profile))));
+            case ChatTemplate.PrefixPart prefix -> Component.empty()
+                    .setStyle(Style.EMPTY.withClickEvent(new ClickEvent.SuggestCommand("/msg " + prefix.clickName() + " ")))
+                    .append(render(prefix.text()));
             case ChatTemplate.Display display -> switch (display) {
                 case CHANNEL -> channelDisplay.copy();
                 case MESSAGE -> messageDisplay;

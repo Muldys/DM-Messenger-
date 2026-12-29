@@ -26,13 +26,12 @@ public final class ReportActions {
     private static final String STATUS = "dmmessenger.report.status", TELEPORT = "dmmessenger.report.teleport";
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault());
 
-    public interface Context {
+    public interface Context extends PaperAccess {
         ConfigSnapshot config();
         ModerationRepository moderation();
         RequestGuard guard();
         boolean allowed(Player player, String permission);
         void execute(Runnable task);
-        boolean current(Player player);
         void notice(Player player, String text);
         void notifyReports(String text);
         void openReports(Player player, boolean ownOnly);
@@ -70,12 +69,13 @@ public final class ReportActions {
             return;
         }
         if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
+        long session = context.session(player);
         Location position = player.getLocation();
         String world = player.getWorld().getKey().toString();
         var target = input.mayBePlayerName() ? context.reportTarget(input.firstToken())
                 : CompletableFuture.<KnownPlayer>completedFuture(null);
         target.whenComplete((known, lookupError) -> context.execute(() -> {
-            if (!context.current(player) || !context.allowed(player, "dmmessenger.report.create")) return;
+            if (!context.current(player, session) || !context.allowed(player, "dmmessenger.report.create")) return;
             if (lookupError != null) { failure(player); return; }
             var parsed = input.resolve(known == null ? null : known.uuid(), known == null ? null : known.name());
             if (!InputRules.text(parsed.body(), context.config().security().limits().maxTextLength(), false)) {
@@ -85,7 +85,7 @@ public final class ReportActions {
                 world, position.getX(), position.getY(), position.getZ(), parsed.targetUuid(), parsed.targetName())
                 .whenComplete((id, error) -> context.execute(() -> {
                     if (error == null && id != null) context.notifyReports(context.config().message("report.admin_notification"));
-                    if (!context.current(player)) return;
+                    if (!context.current(player, session)) return;
                     context.notice(player, error == null && id != null ? "§6[DM] §fРепорт #" + id + " создан (статус: Открыт)."
                             : "§c[DM] Не удалось сохранить репорт.");
                 }));
@@ -96,9 +96,10 @@ public final class ReportActions {
         boolean all = !ownOnly && context.allowed(player, ALL);
         if (!all && !permitted(player, OWN)) return;
         if (!budget(player, RequestGuard.Action.READ)) return;
+        long session = context.session(player);
         UUID filter = all ? null : player.getUniqueId();
         context.moderation().listReports(filter, 20).whenComplete((reports, error) -> context.execute(() -> {
-            if (!context.current(player) || !context.allowed(player, all ? ALL : OWN)) return;
+            if (!context.current(player, session) || !context.allowed(player, all ? ALL : OWN)) return;
             if (error != null) { failure(player); return; }
             if (reports.isEmpty()) { context.notice(player, "§7[DM] Репортов пока нет."); return; }
             context.notice(player, "§6[DM] " + (all ? "Репорты" : "Ваши репорты") + " (последние " + reports.size() + "):");
@@ -124,14 +125,15 @@ public final class ReportActions {
         if (id == null) return;
         if (!status.equals("OPEN") && !status.equals("IN_PROGRESS") && !status.equals("RESOLVED")) { usage(player); return; }
         if (!budget(player, RequestGuard.Action.GROUP_WRITE)) return;
+        long session = context.session(player);
         context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
-            if (!context.current(player) || !active.getAsBoolean() || !context.allowed(player, STATUS)) return;
+            if (!context.current(player, session) || !active.getAsBoolean() || !context.allowed(player, STATUS)) return;
             if (error != null) { failure(player); return; }
             if (!visible(player, report)) { unavailable(player); return; }
             // Recheck the permission after the asynchronous lookup, immediately before mutation.
             context.moderation().updateReportStatus(id, player.getUniqueId(), player.getName(), status, expectedStatus)
                     .whenComplete((updated, failure) -> context.execute(() -> {
-                        if (!context.current(player) || !context.allowed(player, STATUS)) return;
+                        if (!context.current(player, session) || !context.allowed(player, STATUS)) return;
                         if (failure != null || !Boolean.TRUE.equals(updated))
                             context.notice(player, "§c[DM] Не удалось изменить статус репорта. Обновите список.");
                         else if (feedback) context.notice(player, "§6[DM] Репорт #" + id + ": " + title(status) + ".");
@@ -153,8 +155,9 @@ public final class ReportActions {
         if (!permitted(player, TELEPORT)) return;
         Long id = reportId(player, rawId);
         if (id == null || !budget(player, RequestGuard.Action.READ)) return;
+        long session = context.session(player);
         context.moderation().getReport(id).whenComplete((report, error) -> context.execute(() -> {
-            if (!context.current(player) || !active.getAsBoolean() || !context.allowed(player, TELEPORT)) return;
+            if (!context.current(player, session) || !active.getAsBoolean() || !context.allowed(player, TELEPORT)) return;
             if (error != null) { failure(player); return; }
             if (!visible(player, report)) { unavailable(player); return; }
             Location target;

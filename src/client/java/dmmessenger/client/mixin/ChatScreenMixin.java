@@ -164,6 +164,11 @@ public abstract class ChatScreenMixin extends Screen {
                         } else if (ClientTransport.canSend(MessengerActionPayload.ID)) {
                             ClientTransport.send(new MessengerActionPayload("OPEN_BY_NAME", "", 0L, target));
                         }
+                    } else if (option.command().startsWith("__creator_twitch:") || option.command().startsWith("__creator_youtube:")) {
+                        boolean youtube = option.command().startsWith("__creator_youtube:");
+                        String target = option.command().substring(option.command().indexOf(':') + 1);
+                        java.net.URI uri = dmmessenger.client.ClientCreatorStore.channel(target, youtube);
+                        if (uri != null) net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(this, uri);
                     } else if (this.input != null) {
                         this.input.setValue(option.command());
                         this.input.moveCursorToEnd(false);

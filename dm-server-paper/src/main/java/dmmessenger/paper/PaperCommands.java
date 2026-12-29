@@ -17,6 +17,14 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
 
     @Override public boolean onCommand(CommandSender source, Command command, String label, String[] args) {
         String name = command.getName();
+        if (name.equals("dmmessenger") && args.length > 0 && args[0].equalsIgnoreCase("auth")) {
+            runtime.authenticationCommand(source, args);
+            return true;
+        }
+        if (source instanceof Player player && !runtime.current(player)) {
+            runtime.authenticationNotice(player);
+            return true;
+        }
         if (name.equals("genvoicemes") || name.equals("adminvoicemes")) {
             boolean moderation = name.equals("adminvoicemes");
             String permission = moderation ? "dmmessenger.voicemessages.admin.toggle" : "dmmessenger.voicemessages.general.toggle";
@@ -38,6 +46,10 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
                 }
                 default -> runtime.notice(source, "/dmmessenger status|reload|config-language ru|en|auto");
             }
+            return true;
+        }
+        if (name.equals("youtube") || name.equals("twitch")) {
+            runtime.creatorCommands.command(source, dmmessenger.creators.CreatorPlatform.valueOf(name.toUpperCase(Locale.ROOT)), args);
             return true;
         }
         if (name.equals("ac")) {
@@ -72,18 +84,27 @@ final class PaperCommands implements CommandExecutor, TabCompleter {
             } }
             case "report", "reports", "myreports" -> runtime.reports.command(player, name, args);
             case "customnickname" -> { if (args.length == 0) runtime.notice(player, "/customnickname <имя|reset>"); else runtime.nickname(player, tail(args, 0)); }
+            case "customprefix" -> { if (args.length == 0) runtime.notice(player, "/customprefix <префикс|reset>"); else runtime.creatorCommands.prefix(player, tail(args, 0)); }
             default -> { }
         }
         return true;
     }
 
     @Override public List<String> onTabComplete(CommandSender source, Command command, String alias, String[] args) {
+        if (source instanceof Player player && !runtime.current(player)) return List.of();
         List<String> values = List.of();
         String name = command.getName();
+        if (name.equals("youtube") || name.equals("twitch")) {
+            var platform = dmmessenger.creators.CreatorPlatform.valueOf(name.toUpperCase(Locale.ROOT));
+            String prefix = args.length == 0 ? "" : args[args.length - 1].toLowerCase(Locale.ROOT);
+            return runtime.creatorCommands.suggestions(source, platform, args).stream()
+                    .filter(value -> value.toLowerCase(Locale.ROOT).startsWith(prefix)).toList();
+        }
         if (args.length == 1) {
             values = switch (name) {
                 case "dmmessenger" -> runtime.allowed(source, "dmmessenger.reload") ? List.of("status", "reload", "config-language") : List.of();
                 case "chatmode" -> List.of("local", "global");
+                case "customprefix" -> runtime.allowed(source, "dmmessenger.customprefix") ? List.of("reset") : List.of();
                 case "genvoicemes" -> runtime.allowed(source, "dmmessenger.voicemessages.general.toggle") ? List.of("on", "off") : List.of();
                 case "adminvoicemes" -> runtime.allowed(source, "dmmessenger.voicemessages.admin.toggle") ? List.of("on", "off") : List.of();
                 case "groups" -> List.of("list", "search", "create", "join", "leave", "details", "rename", "color", "voice", "password", "promote", "demote", "kick", "transfer", "delete", "chat", "adminjoin", "admindelete");

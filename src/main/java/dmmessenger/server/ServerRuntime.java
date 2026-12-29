@@ -24,6 +24,12 @@ import dmmessenger.config.DatabaseOptions;
 import dmmessenger.config.MessengerOptions;
 import dmmessenger.config.TabDefinition;
 import dmmessenger.database.SqliteStore;
+import dmmessenger.creators.CreatorException;
+import dmmessenger.creators.CreatorLinkRequest;
+import dmmessenger.creators.CreatorPlatform;
+import dmmessenger.creators.CreatorProfile;
+import dmmessenger.creators.CreatorService;
+import dmmessenger.creators.SqlCreatorStore;
 import dmmessenger.groups.GroupActionService;
 import dmmessenger.groups.GroupRepository.GroupInfo;
 import dmmessenger.format.ChatFormatter;
@@ -44,6 +50,8 @@ import dmmessenger.moderation.ModerationRepository.ReportSummary;
 import dmmessenger.moderation.MuteDurationParser;
 import dmmessenger.moderation.ReportInput;
 import dmmessenger.network.GroupActionPayload;
+import dmmessenger.network.CreatorProfilePayload;
+import dmmessenger.protocol.CreatorProfileWire;
 import dmmessenger.network.GroupDetailsPayload;
 import dmmessenger.network.GroupsSnapshotPayload;
 import dmmessenger.network.MessengerActionPayload;
@@ -92,12 +100,27 @@ public final class ServerRuntime implements AutoCloseable {
     private final SqliteStore database;
     private final GroupStore groups;
     private final MessengerStore messenger;
+    private final CreatorService creators;
     private final PermissionService permissions;
+    private final dmmessenger.security.ConnectionAuthentication<net.minecraft.server.network.ServerGamePacketListenerImpl> authentication;
+    private final Map<UUID, net.minecraft.server.network.ServerGamePacketListenerImpl> authenticationConnections = new HashMap<>();
+    private static final class NativeSubmission {
+        final ServerPlayer player;
+        final String tab;
+        final String body;
+        final long revision;
+        boolean claimed;
+        NativeSubmission(ServerPlayer player, String tab, String body, long revision) {
+            this.player = player; this.tab = tab; this.body = body; this.revision = revision;
+        }
+    }
+    private final ThreadLocal<NativeSubmission> nativeSubmission = new ThreadLocal<>();
     private final ChatRouter chat;
     private final PrivateMessageService privateMessages;
     private final Map<UUID, Integer> clientSessions = new HashMap<>();
     private final Map<UUID, SqliteStore.ActiveMute> activeMutes = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<UUID, String> customNicknames = new java.util.concurrent.ConcurrentHashMap<>();
+    private int playerListRefreshTicks;
     private final RequestGuard requestGuard;
     private final Map<Path, VoiceStorage> voiceStorages = new java.util.concurrent.ConcurrentHashMap<>();
     private final dmmessenger.security.InFlightGate voiceDownloads = new dmmessenger.security.InFlightGate();
@@ -119,9 +142,21 @@ public final class ServerRuntime implements AutoCloseable {
         this.groups = new GroupStore(database);
         this.groups.configurePasswords(snapshot.security().passwords());
         this.messenger = new MessengerStore(database);
-        this.permissions = new PermissionService(LuckPermsProvider.get(), config::get, platform::permissionsReady);
+        this.creators = new CreatorService(new SqlCreatorStore(database));
+        this.authentication = new dmmessenger.security.ConnectionAuthentication<>(() -> config.get().security().authentication(),
+                (connection, node) -> platform.permissionsReady(connection.player)
+                        && LuckPermsProvider.get().getPlayerAdapter(ServerPlayer.class).getPermissionData(connection.player)
+                            .checkPermission(node) == net.luckperms.api.util.Tristate.TRUE);
+        this.permissions = new PermissionService(LuckPermsProvider.get(), config::get, platform::permissionsReady, this::authorized);
+        this.permissions.setCustomPrefixLookup(id -> {
+            CreatorProfile profile = creators.profile(id);
+            return profile == null ? null : profile.customPrefix();
+        });
         this.chat = new ChatRouter(server, config::get, permissions, this::hasClient,
                 this::activeMute, customNicknames::get, globalDefaultPlayers::contains, groups, platform);
+        this.chat.setAccess(this::authorized);
+        this.chat.setCreatorLookup(this::creatorPresentation);
+        this.chat.setSession(player -> (int) accessRevision(player));
         this.chat.setChannelListener(this::onChannelMessage);
         this.chat.setRequestGuard(this.requestGuard);
         this.privateMessages = new PrivateMessageService(config::get, messenger, database, requestGuard,
@@ -143,6 +178,7 @@ public final class ServerRuntime implements AutoCloseable {
             runtime = new ServerRuntime(server, directory, loader, snapshot, database, platform);
             runtime.activeMutes.putAll(database.loadActiveMutes().join());
             runtime.customNicknames.putAll(database.loadCustomNicknames().join());
+            runtime.creators.load().join();
             runtime.privateMessages.loadSettings(runtime.messenger.loadPmSettings().join());
             DMMessenger.LOGGER.info("{} {}, схема {}; {} каналов, {} вкладок, {} активных мутов",
                     snapshot.message("system.ready"), database.engineDescription(), database.schemaVersion(),
@@ -158,7 +194,105 @@ public final class ServerRuntime implements AutoCloseable {
 
     public PermissionService permissions() { return permissions; }
     public ChatRouter chat() { return chat; }
-    public boolean hasClient(UUID player) { return clientSessions.containsKey(player); }
+    public boolean hasClient(UUID player) {
+        return clientSessions.containsKey(player) && authorized(server.getPlayerList().getPlayer(player));
+    }
+    public boolean connected(ServerPlayer player) {
+        return !closed.get() && player != null && !player.hasDisconnected()
+                && server.getPlayerList().getPlayer(player.getUUID()) == player;
+    }
+    public boolean authorized(ServerPlayer player) { return connected(player) && authentication.allowed(player.connection); }
+    long accessRevision(ServerPlayer player) {
+        return authorized(player) ? authentication.revision(player.connection) : 0L;
+    }
+    long uncapturedChatRevision(ServerPlayer player) {
+        return config.get().security().authentication().mode() == dmmessenger.config.AuthenticationOptions.Mode.DISABLED
+                ? accessRevision(player) : 0L;
+    }
+    private boolean sameAccess(ServerPlayer player, long revision) {
+        return revision != 0L && accessRevision(player) == revision;
+    }
+    public boolean commandAllowed(CommandSourceStack source) { return source.getPlayer() == null || authorized(source.getPlayer()); }
+    public static boolean consoleSource(CommandSourceStack source) {
+        if (source.getEntity() != null || !(source instanceof dmmessenger.mixin.CommandSourceStackAccessor accessor)) return false;
+        var origin = accessor.dmmessenger$commandSource();
+        return origin instanceof MinecraftServer || origin instanceof net.minecraft.server.rcon.RconConsoleSource;
+    }
+    public int authenticationCommand(CommandSourceStack source, String action, String name) {
+        if (!consoleSource(source)) { source.sendFailure(Component.literal("[DM] Authentication commands require server console or RCON.")); return 0; }
+        ServerPlayer player = server.getPlayerList().getPlayerByName(name);
+        if (player != null && connected(player)) {
+            authenticationConnections.put(player.getUUID(), player.connection);
+            authentication.join(player.connection);
+        }
+        if (player == null || !connected(player) || !authentication.setSession(player.connection, action.equals("allow"))) {
+            source.sendFailure(Component.literal("[DM] Player must be online and authentication.mode must be session.")); return 0;
+        }
+        authenticationTick();
+        source.sendSuccess(() -> Component.literal("[DM] Session access " + action + ": " + player.getGameProfile().name()), false);
+        return 1;
+    }
+    public void disconnect(ServerPlayer player) {
+        // A late disconnect from a previous connection must not revoke a newly restored session.
+        if (authenticationConnections.remove(player.getUUID(), player.connection)) {
+            unregisterClient(player.getUUID());
+            clearCreatorProfile(player.getUUID(), player.getName().getString());
+        }
+        authentication.quit(player.connection);
+    }
+    private void authenticationTick() {
+        for (var change : authentication.changes()) {
+            ServerPlayer player = change.player().player;
+            if (!connected(player)) continue;
+            refreshPlayerListName(player);
+            server.getCommands().sendCommands(player);
+            if (change.allowed()) {
+                syncTabs(player);
+                notifyUnread(player);
+                syncCreatorProfiles(player);
+                broadcastCreatorProfile(player.getUUID());
+                notifyPendingCreatorRequests(player);
+            } else {
+                clearCreatorProfile(player.getUUID(), player.getName().getString());
+                if (platform.canSend(player, CreatorProfilePayload.ID)) platform.send(player,
+                        new CreatorProfilePayload(CreatorProfileWire.Profile.clearAll()));
+                ReportsGui.closeIfOpen(player);
+                if (!clientSessions.containsKey(player.getUUID())) continue;
+                if (platform.canSend(player, TabsSyncPayload.ID)) platform.send(player, new TabsSyncPayload(List.of()));
+                if (platform.canSend(player, MessengerDialogsPayload.ID)) platform.send(player, new MessengerDialogsPayload(List.of(), List.of()));
+                if (platform.canSend(player, dmmessenger.network.VoiceAvailabilityPayload.ID)) platform.send(player,
+                        new dmmessenger.network.VoiceAvailabilityPayload(new dmmessenger.protocol.Messages.VoiceAvailability(false, false, false, false)));
+            }
+        }
+    }
+    public void submitNativeChat(ServerPlayer player, String tab, String body) {
+        if (!connected(player) || !InputRules.text(tab, InputRules.MAX_TARGET, false)
+                || !InputRules.text(body, config.get().security().limits().maxTextLength(), false)
+                || body.stripLeading().startsWith("/") || body.indexOf('\u00a7') >= 0
+                || nativeSubmission.get() != null) return;
+        NativeSubmission submission = new NativeSubmission(player, tab, body, accessRevision(player));
+        nativeSubmission.set(submission);
+        try {
+            Component decorated = platform.prepareChat(player, body);
+            if (decorated == null) return;
+            var message = net.minecraft.network.chat.PlayerChatMessage.unsigned(player.getUUID(), body).withUnsignedContent(decorated);
+            server.getPlayerList().broadcastChatMessage(message, player,
+                    net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, player));
+        } finally { nativeSubmission.remove(); }
+    }
+    void acceptNativeChat(ServerPlayer player, net.minecraft.network.chat.PlayerChatMessage message, long initialRevision) {
+        NativeSubmission submission = nativeSubmission.get();
+        if (submission != null) {
+            if (submission.player != player || submission.claimed || !submission.body.equals(message.signedContent())) return;
+            submission.claimed = true;
+        }
+        if (!sameAccess(player, submission == null ? initialRevision : submission.revision)) return;
+        String text = message.decoratedContent().getString();
+        if (submission == null || submission.tab.equals("general")) chat.handleChatMessage(player, text);
+        else if (submission.tab.equals("general:local") || submission.tab.equals("general:global"))
+            chat.handleGeneralChatMessage(player, text, submission.tab.equals("general:global"));
+        else chat.handleTabChat(player, submission.tab, text);
+    }
     public void registerClient(UUID player, int capabilities) { clientSessions.put(player, capabilities); }
     public void unregisterClient(UUID player) { clientSessions.remove(player); globalDefaultPlayers.remove(player); }
 
@@ -182,9 +316,15 @@ public final class ServerRuntime implements AutoCloseable {
                 "dmmessenger.security.throttled", "Слишком много запросов. Повторите позже."), false);
     }
 
+    private void sendAuthorized(ServerPlayer player, net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+        if (authorized(player)) platform.send(player, payload);
+    }
+
     public void syncTabs(ServerPlayer player) {
+        if (!authorized(player)) return;
+        long revision = accessRevision(player);
         if (hasClient(player.getUUID()) && platform.canSend(player, dmmessenger.network.HudPolicyPayload.ID))
-            platform.send(player, new dmmessenger.network.HudPolicyPayload(config.get().messenger().locatorHeads()));
+            sendAuthorized(player, new dmmessenger.network.HudPolicyPayload(config.get().messenger().locatorHeads()));
         syncVoiceAvailability(player);
         if (!hasClient(player.getUUID()) || !platform.canSend(player, TabsSyncPayload.ID)) return;
         List<TabsSyncPayload.TabEntry> baseTabs = new ArrayList<>();
@@ -195,14 +335,14 @@ public final class ServerRuntime implements AutoCloseable {
             }
         }
         groups.listPlayerGroups(player.getUUID()).whenComplete((playerGroups, error) -> server.execute(() -> {
-            if (closed.get() || player.hasDisconnected() || !hasClient(player.getUUID())) return;
+            if (!sameAccess(player, revision) || !hasClient(player.getUUID())) return;
             List<TabsSyncPayload.TabEntry> allTabs = new ArrayList<>(baseTabs);
             if (error == null && playerGroups != null) {
                 for (GroupStore.GroupInfo g : playerGroups) {
                     allTabs.add(new TabsSyncPayload.TabEntry("group:" + g.id(), g.name(), "group:" + g.id(), true, g.chatColor()));
                 }
             }
-            platform.send(player, new TabsSyncPayload(allTabs));
+            sendAuthorized(player, new TabsSyncPayload(allTabs));
         }));
     }
 
@@ -217,14 +357,16 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendFailure(ChatFormatter.notice("§c[DM] Интерфейс групп требует клиентский мод DM Messenger."));
             return 0;
         }
-        platform.send(player, new OpenGroupsGuiPayload((int) (System.currentTimeMillis() & 0x7FFFFFFF)));
+        sendAuthorized(player, new OpenGroupsGuiPayload((int) (System.currentTimeMillis() & 0x7FFFFFFF)));
         sendGroupsSnapshot(player, "", "", false);
         return 1;
     }
 
     public void handleGroupAction(ServerPlayer player, GroupActionPayload payload) {
+        if (!authorized(player)) return;
         if (closed.get() || player.hasDisconnected() || server.getPlayerList().getPlayer(player.getUUID()) != player
                 || !permissions.allowed(player, "dmmessenger.groups.use")) return;
+        long revision = accessRevision(player);
         String action = payload.action(), arg1 = payload.arg1(), arg2 = payload.arg2();
         long groupId = payload.groupId();
         if (!GroupActionService.valid(action, groupId, arg1, arg2, config.get().security())
@@ -243,7 +385,7 @@ public final class ServerRuntime implements AutoCloseable {
             case "LIST_MY" -> sendGroupsSnapshot(player, "", "", false);
             case "SEARCH" -> sendGroupsSnapshot(player, arg1, "", false);
             case "GET_DETAILS" -> groups.getGroupDetails(groupId).whenComplete((details, err) -> server.execute(() -> {
-                if (closed.get() || player.hasDisconnected() || server.getPlayerList().getPlayer(player.getUUID()) != player
+                if (!sameAccess(player, revision)
                         || !permissions.allowed(player, "dmmessenger.groups.use") || err != null || details == null) return;
                 if (details.members().stream().noneMatch(m -> m.playerUuid().equals(player.getUUID()))) return;
                 sendGroupDetails(player, details);
@@ -255,7 +397,7 @@ public final class ServerRuntime implements AutoCloseable {
                             if (error == null && result != null && result.ok()
                                     && GroupActionService.privileged(action))
                                 DMMessenger.LOGGER.info("[Admin] {} performed {} on group {}", actorName, action, groupId);
-                            finishGroupMutation(player, result, error, "ADMIN_DELETE".equals(action) ? arg1 : "",
+                            finishGroupMutation(player, revision, result, error, "ADMIN_DELETE".equals(action) ? arg1 : "",
                                     GroupActionService.sendsDetails(action));
                         });
             }
@@ -263,10 +405,10 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void finishGroupMutation(
-            ServerPlayer actor, GroupStore.ActionResult res, Throwable err,
+            ServerPlayer actor, long revision, GroupStore.ActionResult res, Throwable err,
             String searchQuery, boolean sendDetails) {
         server.execute(() -> {
-            if (closed.get() || actor.hasDisconnected()) return;
+            if (!sameAccess(actor, revision)) return;
             if (err != null || res == null) {
                 DMMessenger.LOGGER.error("Ошибка операции с группой для {}", actor.getName().getString(), err);
                 sendGroupsSnapshot(actor, searchQuery, "Ошибка при выполнении операции с группой.", true);
@@ -295,17 +437,17 @@ public final class ServerRuntime implements AutoCloseable {
     private void sendGroupsSnapshot(
             ServerPlayer player, String searchQuery, String statusMessage, boolean isError) {
         if (!hasClient(player.getUUID()) || !platform.canSend(player, GroupsSnapshotPayload.ID)) return;
+        long revision = accessRevision(player);
         var myFuture = groups.listPlayerGroups(player.getUUID());
         var searchFuture = groups.searchGroups(player.getUUID(), searchQuery, 40);
         CompletableFuture.allOf(myFuture, searchFuture).whenComplete((v, err) -> server.execute(() -> {
-            if (closed.get() || player.hasDisconnected()) return;
-            if (err != null) return;
+            if (!sameAccess(player, revision) || err != null) return;
             List<GroupsSnapshotPayload.GroupEntry> my = myFuture.join().stream()
                     .map(ServerRuntime::toGroupEntry).toList();
             List<GroupsSnapshotPayload.GroupEntry> found = searchFuture.join().stream()
                     .map(ServerRuntime::toGroupEntry).toList();
             boolean canAdminDelete = permissions.allowed(player, "dmmessenger.group.admin.delete");
-            platform.send(player, new GroupsSnapshotPayload(
+            sendAuthorized(player, new GroupsSnapshotPayload(
                     config.get().maxGroupsPerPlayer(), my, found,
                     statusMessage != null ? statusMessage : "", isError, canAdminDelete));
         }));
@@ -316,7 +458,7 @@ public final class ServerRuntime implements AutoCloseable {
         List<GroupDetailsPayload.MemberEntry> members = details.members().stream()
                 .map(m -> new GroupDetailsPayload.MemberEntry(m.playerUuid().toString(), m.playerName(), m.moderator()))
                 .toList();
-        platform.send(player, new GroupDetailsPayload(
+        sendAuthorized(player, new GroupDetailsPayload(
                 details.id(), details.name(), details.ownerUuid().toString(),
                 details.ownerName(), details.hasPassword(), details.voiceEnabled(), details.chatColor(), members, details.voiceMode().ordinal()));
     }
@@ -432,6 +574,227 @@ public final class ServerRuntime implements AutoCloseable {
         return 1;
     }
 
+    public boolean creatorCommandVisible(CommandSourceStack source, CreatorPlatform creatorPlatform) {
+        String permission = creatorPermission(creatorPlatform);
+        return commandAllowed(source) && (permissions.allowed(source, permission + "link")
+                || permissions.allowed(source, permission + "live") || permissions.allowed(source, permission + "confirm"));
+    }
+
+    public int creatorUsage(CommandSourceStack source, CreatorPlatform creatorPlatform) {
+        String usage = creatorPlatform == null ? "/customprefix <префикс|reset>"
+                : "/" + creatorPlatform.name().toLowerCase(java.util.Locale.ROOT)
+                    + " url <ссылка> | on | off | confirm <ник> | requests";
+        source.sendSuccess(() -> ChatFormatter.notice("[DM] " + usage), false);
+        return 1;
+    }
+
+    public int setCustomPrefix(CommandSourceStack source, String raw) {
+        ServerPlayer player = creatorActor(source, "dmmessenger.customprefix", GROUP_WRITE);
+        if (player == null) return 0;
+        if (!InputRules.text(raw, InputRules.MAX_TEXT, false)) {
+            creatorFailure(source, new CreatorException(CreatorException.Code.INVALID_PREFIX)); return 0;
+        }
+        String prefix = raw.trim();
+        boolean reset = prefix.equalsIgnoreCase("reset");
+        String missing = reset ? null : FormattingPermissions.missing(prefix, FormattingPermissions.Scope.PREFIX,
+                node -> permissions.allowed(player, node));
+        if (missing != null) {
+            source.sendFailure(ChatFormatter.notice(config.get().message("format.no_permission").replace("{permission}", missing)));
+            return 0;
+        }
+        long revision = accessRevision(player);
+        creators.setPrefix(player.getUUID(), player.getName().getString(), reset ? null : prefix)
+                .whenComplete((profile, error) -> server.execute(() -> {
+                    if (closed.get()) return;
+                    if (error == null) broadcastCreatorProfile(player.getUUID());
+                    if (!sameAccess(player, revision)) return;
+                    if (error != null) creatorFailure(source, error);
+                    else if (reset) source.sendSuccess(() -> ChatFormatter.notice("[DM] Пользовательский префикс сброшен; используется префикс LuckPerms."), false);
+                    else source.sendSuccess(() -> ChatFormatter.notice("[DM] Ваш префикс: ")
+                            .append(ChatFormatter.parseDecoratedName(profile.customPrefix())), false);
+                }));
+        return 1;
+    }
+
+    public int requestCreatorLink(CommandSourceStack source, CreatorPlatform creatorPlatform, String raw) {
+        ServerPlayer player = creatorActor(source, creatorPermission(creatorPlatform) + "link", GROUP_WRITE);
+        if (player == null) return 0;
+        if (!InputRules.text(raw, 1024, false)) {
+            creatorFailure(source, new CreatorException(CreatorException.Code.INVALID_URL)); return 0;
+        }
+        String url = raw.trim();
+        if (url.length() >= 2 && url.startsWith("\"") && url.endsWith("\"")) url = url.substring(1, url.length() - 1);
+        long revision = accessRevision(player);
+        creators.requestLink(player.getUUID(), player.getName().getString(), creatorPlatform, url)
+                .whenComplete((request, error) -> server.execute(() -> {
+                    if (closed.get()) return;
+                    if (error == null) notifyCreatorRequest(request);
+                    if (!sameAccess(player, revision)) return;
+                    if (error != null) creatorFailure(source, error);
+                    else source.sendSuccess(() -> ChatFormatter.notice("[DM] Заявка отправлена администрации. Предыдущая заявка на этот сервис заменена."), false);
+                }));
+        return 1;
+    }
+
+    public int setCreatorLive(CommandSourceStack source, CreatorPlatform creatorPlatform, boolean enabled) {
+        ServerPlayer player = creatorActor(source, creatorPermission(creatorPlatform) + "live", GROUP_WRITE);
+        if (player == null) return 0;
+        long revision = accessRevision(player);
+        creators.setLive(player.getUUID(), player.getName().getString(), creatorPlatform, enabled)
+                .whenComplete((profile, error) -> server.execute(() -> {
+                    if (closed.get()) return;
+                    if (error == null) broadcastCreatorProfile(player.getUUID());
+                    if (!sameAccess(player, revision)) return;
+                    if (error != null) creatorFailure(source, error);
+                    else source.sendSuccess(() -> ChatFormatter.notice("[DM] " + creatorPlatform.name()
+                            + " LIVE: " + (enabled ? "включено" : "выключено") + "."), false);
+                }));
+        return 1;
+    }
+
+    public int confirmCreatorLink(CommandSourceStack source, CreatorPlatform creatorPlatform, String target) {
+        if (!creatorAdmin(source, creatorPlatform, GROUP_WRITE)) return 0;
+        if (!InputRules.text(target, 16, false)) {
+            creatorFailure(source, new CreatorException(CreatorException.Code.INVALID_PLAYER)); return 0;
+        }
+        ServerPlayer actor = source.getPlayer();
+        long revision = actor == null ? 0L : accessRevision(actor);
+        creators.confirmLink(creatorPlatform, target).whenComplete((profile, error) -> server.execute(() -> {
+            if (closed.get()) return;
+            if (error == null) {
+                broadcastCreatorProfile(profile.playerUuid());
+                ServerPlayer owner = server.getPlayerList().getPlayer(profile.playerUuid());
+                if (authorized(owner)) owner.sendSystemMessage(ChatFormatter.notice("[DM] Привязка "
+                        + creatorPlatform.name() + " одобрена администрацией."), false);
+            }
+            if (actor != null && !sameAccess(actor, revision)) return;
+            if (error != null) creatorFailure(source, error);
+            else source.sendSuccess(() -> ChatFormatter.notice("[DM] Одобрена последняя заявка "
+                    + profile.playerName() + " на " + creatorPlatform.name() + "."), false);
+        }));
+        return 1;
+    }
+
+    public int pendingCreatorLinks(CommandSourceStack source, CreatorPlatform creatorPlatform) {
+        if (!creatorAdmin(source, creatorPlatform, READ)) return 0;
+        ServerPlayer actor = source.getPlayer();
+        long revision = actor == null ? 0L : accessRevision(actor);
+        creators.pending(creatorPlatform).whenComplete((requests, error) -> server.execute(() -> {
+            if (closed.get() || (actor != null && (!sameAccess(actor, revision)
+                    || !permissions.allowed(actor, creatorPermission(creatorPlatform) + "confirm")))) return;
+            if (error != null) { creatorFailure(source, error); return; }
+            source.sendSuccess(() -> ChatFormatter.notice("[DM] Заявок " + creatorPlatform.name() + ": " + requests.size()), false);
+            requests.stream().limit(20).forEach(request -> source.sendSuccess(() -> creatorRequestNotice(request), false));
+        }));
+        return 1;
+    }
+
+    private ServerPlayer creatorActor(CommandSourceStack source, String permission, RequestGuard.Action budget) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) { source.sendFailure(ChatFormatter.notice("[DM] Команда доступна только игроку.")); return null; }
+        if (!authorized(player) || !permissions.allowed(player, permission)) {
+            source.sendFailure(ChatFormatter.notice(config.get().message("command.no_permission"))); return null;
+        }
+        return allowRequest(player, budget) ? player : null;
+    }
+
+    private boolean creatorAdmin(CommandSourceStack source, CreatorPlatform creatorPlatform, RequestGuard.Action budget) {
+        if (closed.get() || !commandAllowed(source)
+                || !permissions.allowed(source, creatorPermission(creatorPlatform) + "confirm")) {
+            source.sendFailure(ChatFormatter.notice(config.get().message("command.no_permission"))); return false;
+        }
+        return source.getPlayer() == null || allowRequest(source.getPlayer(), budget);
+    }
+
+    private static String creatorPermission(CreatorPlatform creatorPlatform) {
+        return "dmmessenger." + creatorPlatform.name().toLowerCase(java.util.Locale.ROOT) + ".";
+    }
+
+    private void creatorFailure(CommandSourceStack source, Throwable error) {
+        Throwable cause = error;
+        while (cause instanceof java.util.concurrent.CompletionException && cause.getCause() != null) cause = cause.getCause();
+        String message = cause instanceof CreatorException problem ? switch (problem.code()) {
+            case INVALID_URL -> "Нужна корректная HTTPS-ссылка на канал соответствующего сервиса.";
+            case INVALID_PREFIX -> "Префикс должен содержать от 1 до 32 видимых символов.";
+            case INVALID_PLAYER -> "Укажите настоящий ник игрока.";
+            case NO_PENDING_REQUEST -> "Заявка на этот сервис не найдена.";
+            case AMBIGUOUS_REQUEST -> "Найдено несколько игроков с этим именем; нужна проверка администрации.";
+            case NO_APPROVED_CHANNEL -> "Сначала привяжите канал и дождитесь одобрения администрации.";
+        } : "Не удалось сохранить данные. Повторите позже.";
+        source.sendFailure(ChatFormatter.notice("[DM] " + message));
+        if (!(cause instanceof CreatorException)) DMMessenger.LOGGER.warn("Creator profile operation failed", cause);
+    }
+
+    private Component creatorRequestNotice(CreatorLinkRequest request) {
+        String command = "/" + request.platform().name().toLowerCase(java.util.Locale.ROOT) + " confirm " + request.playerName();
+        return ChatFormatter.notice("[DM] " + request.playerName() + " → " + request.platform().name() + ": ")
+                .append(Component.literal(request.url()).withStyle(style -> style.withColor(0x55AAFF)
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent.OpenUrl(java.net.URI.create(request.url())))))
+                .append(Component.literal(" [Одобрить]").withStyle(style -> style.withColor(0x55FF55)
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand(command))));
+    }
+
+    private void notifyCreatorRequest(CreatorLinkRequest request) {
+        for (ServerPlayer admin : server.getPlayerList().getPlayers()) {
+            if (authorized(admin) && permissions.allowed(admin, creatorPermission(request.platform()) + "confirm"))
+                admin.sendSystemMessage(creatorRequestNotice(request), false);
+        }
+    }
+
+    private void notifyPendingCreatorRequests(ServerPlayer admin) {
+        long revision = accessRevision(admin);
+        for (CreatorPlatform creatorPlatform : CreatorPlatform.values()) {
+            if (!permissions.allowed(admin, creatorPermission(creatorPlatform) + "confirm")) continue;
+            creators.pending(creatorPlatform).whenComplete((requests, error) -> server.execute(() -> {
+                if (!sameAccess(admin, revision) || error != null
+                        || !permissions.allowed(admin, creatorPermission(creatorPlatform) + "confirm")) return;
+                requests.stream().limit(20).forEach(request -> admin.sendSystemMessage(creatorRequestNotice(request), false));
+            }));
+        }
+    }
+
+    private CreatorProfile creatorPresentation(UUID id) {
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        CreatorProfile profile = creators.profile(id);
+        if (!authorized(player) || profile == null) return null;
+        return new CreatorProfile(id, player.getName().getString(), profile.customPrefix(), profile.youtubeUrl(), profile.twitchUrl(),
+                profile.youtubeLive() && permissions.allowed(player, "dmmessenger.youtube.live"),
+                profile.twitchLive() && permissions.allowed(player, "dmmessenger.twitch.live"));
+    }
+
+    private CreatorProfileWire.Profile creatorWire(ServerPlayer player) {
+        CreatorProfile profile = creatorPresentation(player.getUUID());
+        return new CreatorProfileWire.Profile(player.getStringUUID(), player.getName().getString(),
+                profile == null ? "" : profile.youtubeUrl(), profile == null ? "" : profile.twitchUrl(),
+                profile != null && profile.youtubeLive(), profile != null && profile.twitchLive());
+    }
+
+    public void syncCreatorProfiles(ServerPlayer receiver) {
+        if (!authorized(receiver) || !platform.canSend(receiver, CreatorProfilePayload.ID)) return;
+        sendAuthorized(receiver, new CreatorProfilePayload(CreatorProfileWire.Profile.clearAll()));
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (authorized(player)) sendAuthorized(receiver, new CreatorProfilePayload(creatorWire(player)));
+        }
+    }
+
+    private void broadcastCreatorProfile(UUID playerId) {
+        ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+        if (!authorized(player)) return;
+        CreatorProfileWire.Profile profile = creatorWire(player);
+        for (ServerPlayer receiver : server.getPlayerList().getPlayers()) {
+            if (authorized(receiver) && platform.canSend(receiver, CreatorProfilePayload.ID))
+                sendAuthorized(receiver, new CreatorProfilePayload(profile));
+        }
+    }
+
+    private void clearCreatorProfile(UUID playerId, String name) {
+        var profile = new CreatorProfileWire.Profile(playerId.toString(), name, "", "", false, false);
+        for (ServerPlayer receiver : server.getPlayerList().getPlayers()) {
+            if (authorized(receiver) && platform.canSend(receiver, CreatorProfilePayload.ID))
+                sendAuthorized(receiver, new CreatorProfilePayload(profile));
+        }
+    }
+
     public int scheduleRestart(CommandSourceStack source, String timeArg) {
         if (closed.get() || timeArg == null || timeArg.isBlank()) return 0;
         String arg = timeArg.trim();
@@ -470,6 +833,12 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void tick() {
+        if (closed.get()) return;
+        authenticationTick();
+        if (playerListRefreshTicks-- <= 0) {
+            playerListRefreshTicks = 19;
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) refreshPlayerListName(player);
+        }
         long target = this.restartAtMillis;
         if (target <= 0L || closed.get()) return;
         long remaining = target - System.currentTimeMillis();
@@ -495,6 +864,25 @@ public final class ServerRuntime implements AutoCloseable {
         }
     }
 
+    private void refreshPlayerListName(ServerPlayer player) {
+        if (!platform.permissionsReady(player)) {
+            setPlayerListName(player, null);
+            return;
+        }
+        boolean access = authorized(player);
+        Component display = NativePlayerListNames.format(access, player.getName().getString(), player.getStringUUID(),
+                access ? permissions.prefix(player) : "", access ? permissions.suffix(player) : "",
+                customNicknames.get(player.getUUID()), config.get().customNicknamePrefix(),
+                node -> permissions.allowed(player, node), access ? creatorPresentation(player.getUUID()) : null);
+        setPlayerListName(player, display);
+    }
+
+    private void setPlayerListName(ServerPlayer player, Component display) {
+        if (((PlayerListNameOverride) player).dmmessenger$setListName(display))
+            server.getPlayerList().broadcastAll(new net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket(
+                    net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME, player));
+    }
+
     public int createReport(CommandSourceStack source, String text) {
         if (closed.get()) return 0;
         ServerPlayer player = source.getPlayer();
@@ -515,6 +903,7 @@ public final class ServerRuntime implements AutoCloseable {
             return 0;
         }
         if (!allowRequest(player, GROUP_WRITE)) return 0;
+        long revision = accessRevision(player);
         String dim = player.level().dimension().identifier().toString();
         var position = player.position();
         if (!input.mayBePlayerName()) {
@@ -525,7 +914,7 @@ public final class ServerRuntime implements AutoCloseable {
             return saveReport(source, player, input.resolve(online.uuid(), online.name()), dim, position);
         }
         messenger.findKnownPlayer(input.firstToken()).whenComplete((known, error) -> server.execute(() -> {
-            if (!isCurrentReportAuthor(player)) return;
+            if (!sameAccess(player, revision) || !isCurrentReportAuthor(player)) return;
             if (error != null) {
                 DMMessenger.LOGGER.error("Не удалось определить игрока для репорта", error);
                 source.sendFailure(Component.literal("DM Messenger: не удалось проверить ник игрока."));
@@ -592,7 +981,8 @@ public final class ServerRuntime implements AutoCloseable {
         boolean canViewAll = player == null || permissions.allowed(player, "dmmessenger.report.view.all");
         UUID filter = canViewAll ? null : player.getUUID();
         if (player != null) {
-            ReportsGui.open(player, database, permissions, filter, false, () -> !closed.get(),
+            long revision = accessRevision(player);
+            ReportsGui.open(player, database, permissions, filter, false, () -> sameAccess(player, revision),
                     action -> allowRequest(player, action), this::loadReportPlayerPosition);
             return 1;
         }
@@ -623,7 +1013,8 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendFailure(Component.literal("Команда доступна только игроку."));
             return 0;
         }
-        ReportsGui.open(player, database, permissions, player.getUUID(), true, () -> !closed.get(),
+        long revision = accessRevision(player);
+        ReportsGui.open(player, database, permissions, player.getUUID(), true, () -> sameAccess(player, revision),
                 action -> allowRequest(player, action), this::loadReportPlayerPosition);
         return 1;
     }
@@ -654,12 +1045,24 @@ public final class ServerRuntime implements AutoCloseable {
 
     public void onPlayerJoin(ServerPlayer player) {
         if (closed.get()) return;
+        var previousConnection = authenticationConnections.put(player.getUUID(), player.connection);
+        if (previousConnection != null && previousConnection != player.connection) authentication.quit(previousConnection);
+        authentication.join(player.connection);
+        refreshPlayerListName(player);
+        if (authorized(player)) {
+            syncCreatorProfiles(player);
+            broadcastCreatorProfile(player.getUUID());
+        }
         messenger.rememberPlayer(player.getUUID(), player.getName().getString()).exceptionally(error -> {
             DMMessenger.LOGGER.warn("Cannot remember connected player", error); return null;
         });
-        if (!config.get().messenger().noticeOnJoin()) return;
+    }
+
+    private void notifyUnread(ServerPlayer player) {
+        if (!authorized(player) || !config.get().messenger().noticeOnJoin()) return;
+        long revision = accessRevision(player);
         messenger.countTotalUnread(player.getUUID()).whenComplete((count, err) -> server.execute(() -> {
-            if (closed.get() || player.hasDisconnected() || err != null || count == null || count <= 0) return;
+            if (!sameAccess(player, revision) || err != null || count == null || count <= 0) return;
             player.sendSystemMessage(ChatFormatter.notice("§6[DM] §fУ вас §e" + count
                     + " §fнепрочитанных ЛС. Откройте §b/messenger§f."), false);
         }));
@@ -689,7 +1092,7 @@ public final class ServerRuntime implements AutoCloseable {
                 peerName = resolved.name();
             }
         }
-        platform.send(player, new OpenMessengerPayload(peerUuid, peerName));
+        sendAuthorized(player, new OpenMessengerPayload(peerUuid, peerName));
         sendMessengerDialogs(player, "");
         if (!peerUuid.isEmpty()) {
             UUID targetUuid = UUID.fromString(peerUuid);
@@ -728,8 +1131,8 @@ public final class ServerRuntime implements AutoCloseable {
         }
 
         private Session snapshot(ServerPlayer player) {
-            return player == null || player.hasDisconnected() ? null
-                    : new Session(player.getUUID(), player.getGameProfile().name(), player.getId());
+            return !authorized(player) ? null
+                    : new Session(player.getUUID(), player.getGameProfile().name(), (int) accessRevision(player));
         }
 
         @Override public MessengerStore.KnownPlayer cachedPlayer(UUID uuid) {
@@ -807,6 +1210,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void handleMessengerAction(ServerPlayer player, MessengerActionPayload payload) {
+        if (!authorized(player)) return;
         if (closed.get() || !config.get().messenger().enabled()
                 || !permissions.allowed(player, "dmmessenger.private.send")) {
             return;
@@ -850,16 +1254,8 @@ public final class ServerRuntime implements AutoCloseable {
                 }
             }
             case "SEND_TEXT" -> {
-                if ("general:local".equals(target) || "general:global".equals(target)) {
-                    chat.handleGeneralChatMessage(player, text, "general:global".equals(target));
-                } else if (MessengerStore.isChannelDialog(target)) {
-                    if ("general".equals(target)) {
-                        chat.handleChatMessage(player, text);
-                    } else if ("admin".equals(target)) {
-                        chat.handleTabChat(player, "admin", text);
-                    } else if (target.startsWith("group:")) {
-                        chat.handleTabChat(player, target, text);
-                    }
+                if (MessengerStore.isChannelDialog(target)) {
+                    submitNativeChat(player, target, text);
                 } else {
                     UUID peerUuid = parseUuidSafe(target);
                     if (peerUuid == null) return;
@@ -879,7 +1275,7 @@ public final class ServerRuntime implements AutoCloseable {
                             ServerPlayer peer = server.getPlayerList().getPlayer(peerUuid);
                             if (peer != null && hasClient(peer.getUUID())
                                     && platform.canSend(peer, MessengerEventPayload.ID)) {
-                                platform.send(peer, new MessengerEventPayload(
+                                sendAuthorized(peer, new MessengerEventPayload(
                                         player.getUUID().toString(), player.getName().getString(), "", true,
                                         new MessengerHistoryPayload.MessageEntry(
                                                 -2L, false, String.valueOf(payload.beforeId()), 0, 0, 0, true)));
@@ -906,6 +1302,8 @@ public final class ServerRuntime implements AutoCloseable {
         String cType = "general".equals(dialogId) ? "general" : ("admin".equals(dialogId) ? "admin" : "group");
         String cKey = dialogId.startsWith("group:") ? dialogId.substring("group:".length()) : dialogId;
         List<UUID> localViewers = recipients;
+        Map<UUID, Long> recipientRevisions = new HashMap<>();
+        for (UUID id : recipients) recipientRevisions.put(id, accessRevision(server.getPlayerList().getPlayer(id)));
         messenger.saveChannelMessage(cType, cKey, subType, senderUuid, senderName, body, localViewers)
                 .whenComplete((saved, err) -> server.execute(() -> {
                     if (closed.get() || err != null || saved == null) return;
@@ -913,13 +1311,13 @@ public final class ServerRuntime implements AutoCloseable {
                     String formattedBody = prefix + senderName + ": " + body;
                     for (UUID rUuid : recipients) {
                         ServerPlayer target = server.getPlayerList().getPlayer(rUuid);
-                        if (target == null || !hasClient(rUuid)
+                        if (!sameAccess(target, recipientRevisions.getOrDefault(rUuid, 0L)) || !hasClient(rUuid)
                                 || !platform.canSend(target, MessengerEventPayload.ID)) {
                             continue;
                         }
                         if (!"group".equals(subType) && !readableChannelTypes(target).contains(subType)) continue;
                         boolean outgoing = rUuid.equals(senderUuid);
-                        platform.send(target, new MessengerEventPayload(
+                        sendAuthorized(target, new MessengerEventPayload(
                             savedDialogId, dialogTitle(savedDialogId), "", true,
                                 new MessengerHistoryPayload.MessageEntry(
                                         saved.id(), outgoing, formattedBody, 0L, 0, saved.createdAt(), outgoing)));
@@ -935,12 +1333,13 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void sendChannelHistory(ServerPlayer player, String dialogId, long beforeId) {
         if (!hasClient(player.getUUID()) || !platform.canSend(player, MessengerHistoryPayload.ID)) return;
+        long revision = accessRevision(player);
         if (dialogId.startsWith("group:")) {
             long groupId;
             try { groupId = Long.parseLong(dialogId.substring(6)); }
             catch (NumberFormatException e) { return; }
             groups.getGroupDetails(groupId).whenComplete((details, error) -> server.execute(() -> {
-                if (closed.get() || player.hasDisconnected() || error != null || details == null) return;
+                if (!sameAccess(player, revision) || error != null || details == null) return;
                 if (details.members().stream().anyMatch(m -> m.playerUuid().equals(player.getUUID()))) {
                     sendAuthorizedChannelHistory(player, dialogId, beforeId);
                 }
@@ -955,18 +1354,20 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void sendAuthorizedChannelHistory(ServerPlayer player, String dialogId, long beforeId) {
+        long revision = accessRevision(player);
+        if (revision == 0L) return;
         int pageSize = 30;
         java.util.Set<String> types = historyTypes(player, dialogId);
         messenger.loadChannelHistory(player.getUUID(), dialogId, beforeId, pageSize + 1, types)
                 .whenComplete((list, err) -> server.execute(() -> {
-                    if (closed.get() || player.hasDisconnected() || err != null || list == null) return;
+                    if (!sameAccess(player, revision) || err != null || list == null) return;
                     if (types != null && !readableChannelTypes(player).containsAll(types)) return;
                     boolean hasMore = list.size() > pageSize;
                     List<MessengerStore.ChannelMessage> page = hasMore ? list.subList(1, list.size()) : list;
                     List<MessengerHistoryPayload.MessageEntry> entries = page.stream()
                             .map(m -> channelEntry(m, player.getUUID()))
                             .toList();
-                    platform.send(player, new MessengerHistoryPayload(
+                    sendAuthorized(player, new MessengerHistoryPayload(
                             dialogId, dialogTitle(dialogId), "", true, hasMore, entries));
                 }));
     }
@@ -991,6 +1392,7 @@ public final class ServerRuntime implements AutoCloseable {
 
     private void sendMessengerDialogs(ServerPlayer player, String query) {
         if (!hasClient(player.getUUID()) || !platform.canSend(player, MessengerDialogsPayload.ID)) return;
+        long revision = accessRevision(player);
         String q = query == null ? "" : query.trim();
         var dialogsFuture = messenger.loadDialogs(player.getUUID(), 50);
         var myGroupsFuture = groups.listPlayerGroups(player.getUUID());
@@ -1018,7 +1420,7 @@ public final class ServerRuntime implements AutoCloseable {
         });
         CompletableFuture.allOf(dialogsFuture, myGroupsFuture, generalFuture, adminFuture, searchFuture, groupSummaries)
                 .whenComplete((v, err) -> server.execute(() -> {
-            if (closed.get() || player.hasDisconnected() || err != null) return;
+            if (!sameAccess(player, revision) || err != null) return;
             if (!readableChannelTypes(player).containsAll(readable)) return;
             List<MessengerDialogsPayload.DialogEntry> dialogEntries = new ArrayList<>();
             var gen = generalFuture.join();
@@ -1074,16 +1476,17 @@ public final class ServerRuntime implements AutoCloseable {
             }
             dialogEntries.sort((left, right) -> dmmessenger.messenger.DialogOrder.compare(left.peerUuid(), left.lastMessageAt(),
                     right.peerUuid(), right.lastMessageAt()));
-            platform.send(player, new MessengerDialogsPayload(dialogEntries, searchEntries));
+            sendAuthorized(player, new MessengerDialogsPayload(dialogEntries, searchEntries));
         }));
     }
 
     private void sendMessengerHistory(ServerPlayer player, UUID peerUuid, String peerName, long beforeId) {
         if (!hasClient(player.getUUID()) || !platform.canSend(player, MessengerHistoryPayload.ID)) return;
+        long revision = accessRevision(player);
         int pageSize = config.get().messenger().historyPageSize();
         messenger.loadHistory(player.getUUID(), peerUuid, beforeId, pageSize + 1)
                 .whenComplete((rows, err) -> server.execute(() -> {
-                    if (closed.get() || player.hasDisconnected() || err != null) return;
+                    if (!sameAccess(player, revision) || err != null) return;
                     boolean hasMore = rows.size() > pageSize;
                     List<MessengerStore.SavedMessage> slice = hasMore ? rows.subList(1, rows.size()) : rows;
                     List<MessengerHistoryPayload.MessageEntry> entries = slice.stream()
@@ -1092,17 +1495,19 @@ public final class ServerRuntime implements AutoCloseable {
                     ServerPlayer onlinePeer = server.getPlayerList().getPlayer(peerUuid);
                     String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
                     String actualName = onlinePeer != null ? onlinePeer.getName().getString() : peerName;
-                    platform.send(player, new MessengerHistoryPayload(
+                    sendAuthorized(player, new MessengerHistoryPayload(
                             peerUuid.toString(), actualName, prefix, onlinePeer != null, hasMore, entries));
                 }));
     }
 
     private void markDialogReadAndNotify(ServerPlayer reader, UUID peerUuid) {
+        long revision = accessRevision(reader);
+        if (revision == 0L) return;
         messenger.markDialogRead(reader.getUUID(), peerUuid).whenComplete((updated, err) -> server.execute(() -> {
-            if (closed.get() || err != null || updated == null || updated <= 0) return;
+            if (!sameAccess(reader, revision) || err != null || updated == null || updated <= 0) return;
             ServerPlayer peer = server.getPlayerList().getPlayer(peerUuid);
             if (peer != null && hasClient(peerUuid) && platform.canSend(peer, MessengerEventPayload.ID)) {
-                platform.send(peer, new MessengerEventPayload(
+                sendAuthorized(peer, new MessengerEventPayload(
                         reader.getStringUUID(), reader.getName().getString(),
                         permissions.prefix(reader), true,
                         new MessengerHistoryPayload.MessageEntry(-1L, true, "", -1L, 0, 0L, true)));
@@ -1116,7 +1521,7 @@ public final class ServerRuntime implements AutoCloseable {
         if (!hasClient(receiver.getUUID()) || !platform.canSend(receiver, MessengerEventPayload.ID)) return;
         ServerPlayer onlinePeer = server.getPlayerList().getPlayer(peerUuid);
         String prefix = onlinePeer != null ? permissions.prefix(onlinePeer) : "";
-        platform.send(receiver, new MessengerEventPayload(
+        sendAuthorized(receiver, new MessengerEventPayload(
                 peerUuid.toString(), peerName, prefix, onlinePeer != null,
                 privateEntry(saved, outgoing)));
     }
@@ -1143,9 +1548,10 @@ public final class ServerRuntime implements AutoCloseable {
             chat.sendMuteNotice(sender, mute);
             return;
         }
+        long revision = accessRevision(sender);
         submitFile(() -> validVoiceData(payload.audioData(), payload.durationMs(), opts.maxVoiceSeconds()))
                 .whenComplete((valid, error) -> server.execute(() -> {
-                    if (error != null || !Boolean.TRUE.equals(valid) || !canUploadVoice(sender, payload)) return;
+                    if (error != null || !Boolean.TRUE.equals(valid) || !sameAccess(sender, revision) || !canUploadVoice(sender, payload)) return;
                     String target = payload.targetUuid();
                     if (VoiceRoutingPolicy.isChannelTarget(target)) {
                         withVoiceRoute(sender, target, payload, route -> startChannelVoice(sender, route, payload));
@@ -1156,7 +1562,7 @@ public final class ServerRuntime implements AutoCloseable {
                     int durationMs = payload.durationMs();
                     String body = String.format("Голосовое (%d:%02d)", durationMs / 60000, durationMs / 1000 % 60);
                     privateMessages.sendVoice(sender.getUUID(), peer, peer.toString(), body, durationMs,
-                            () -> canUploadVoice(sender, payload), () -> saveVoice(sender.getUUID(), payload));
+                            () -> sameAccess(sender, revision) && canUploadVoice(sender, payload), () -> saveVoice(sender.getUUID(), payload));
                 }));
     }
 
@@ -1189,13 +1595,14 @@ public final class ServerRuntime implements AutoCloseable {
     private void withVoiceRoute(ServerPlayer sender, String target, VoiceSendPayload payload,
                                 java.util.function.Consumer<Route> result) {
         if (!canRouteVoice(sender, payload)) return;
+        long revision = accessRevision(sender);
         if (target.startsWith("group:")) {
             long groupId;
             try { groupId = Long.parseLong(target.substring(6)); }
             catch (NumberFormatException e) { return; }
             if (groupId <= 0) return;
             groups.getGroupDetails(groupId).whenComplete((details, error) -> server.execute(() -> {
-                if (error != null || !canRouteVoice(sender, payload)) return;
+                if (error != null || !sameAccess(sender, revision) || !canRouteVoice(sender, payload)) return;
                 result.accept(VoiceRoutingPolicy.group(config.get(), details, voiceSnapshot(sender), voicePlayers(), this::hasClient));
             }));
             return;
@@ -1225,14 +1632,14 @@ public final class ServerRuntime implements AutoCloseable {
                 sender, voicePlayers(), this::hasClient, this::voicePermission);
     }
 
-    private static PlayerSnapshot voiceSnapshot(ServerPlayer player) {
+    private PlayerSnapshot voiceSnapshot(ServerPlayer player) {
         return new PlayerSnapshot(player.getUUID(), player.getGameProfile().name(),
-                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), player.getId());
+                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), (int) accessRevision(player));
     }
 
     private List<PlayerSnapshot> voicePlayers() {
-        return server.getPlayerList().getPlayers().stream().filter(player -> !player.hasDisconnected())
-                .map(ServerRuntime::voiceSnapshot).toList();
+        return server.getPlayerList().getPlayers().stream().filter(this::authorized)
+                .map(this::voiceSnapshot).toList();
     }
 
     private boolean voicePermission(UUID uuid, String permission) {
@@ -1268,22 +1675,25 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private void persistChannelVoice(ServerPlayer sender, Route initial, VoiceSendPayload payload) {
+        long revision = accessRevision(sender);
         UUID senderId = sender.getUUID();
         String senderName = sender.getGameProfile().name();
         String target = VoiceRoutingPolicy.target(initial);
         saveVoice(senderId, payload).whenComplete((voiceId, error) -> server.execute(() -> {
+            if (!sameAccess(sender, revision)) return;
             if (error != null) {
                 channelVoiceSaveFailed(sender, error);
                 return;
             }
             withVoiceRoute(sender, target, payload, beforeSave -> {
-                if (beforeSave.denial() != null) return;
+                if (!sameAccess(sender, revision) || beforeSave.denial() != null) return;
                 List<UUID> viewers = VoiceRoutingPolicy.retainedRecipients(initial, beforeSave).stream().map(PlayerSnapshot::uuid).toList();
                 messenger.saveChannelVoice(initial.channelType(), initial.channelKey(), initial.subType(), senderId, senderName,
                         voiceId, payload.durationMs(), viewers).whenComplete((recording, saveError) -> server.execute(() -> {
+                    if (!sameAccess(sender, revision)) return;
                     if (saveError != null) channelVoiceSaveFailed(sender, saveError);
                     else if (recording != null) withVoiceRoute(sender, target, payload,
-                            current -> deliverChannelVoice(sender, initial, current, recording));
+                            current -> { if (sameAccess(sender, revision)) deliverChannelVoice(sender, initial, current, recording); });
                 }));
             });
         }));
@@ -1311,21 +1721,21 @@ public final class ServerRuntime implements AutoCloseable {
         for (PlayerSnapshot recipient : VoiceRoutingPolicy.retainedRecipients(original, current)) {
             if (!recordedViewers.contains(recipient.uuid())) continue;
             ServerPlayer player = server.getPlayerList().getPlayer(recipient.uuid());
-            if (player == null || !currentVoicePlayer(player) || player.getId() != recipient.sessionId()) continue;
+            if (player == null || !currentVoicePlayer(player) || (int) accessRevision(player) != recipient.sessionId()) continue;
             boolean outgoing = recipient.uuid().equals(sender.getUUID());
             if (!outgoing) hasListener = true;
             if (platform.canSend(player, TabMessagePayload.ID)) {
-                platform.send(player, new TabMessagePayload(dialogId, line));
+                sendAuthorized(player, new TabMessagePayload(dialogId, line));
             }
             if (platform.canSend(player, MessengerEventPayload.ID)) {
-                platform.send(player, new MessengerEventPayload(
+                sendAuthorized(player, new MessengerEventPayload(
                         dialogId, dialogTitle(dialogId), "", true,
                         channelEntry(saved, recipient.uuid())));
             }
         }
         if ("local".equals(current.subType()) && !hasListener && config.get().channels().get("local").notifyNoReceivers()
                 && platform.canSend(sender, TabMessagePayload.ID)) {
-            platform.send(sender, new TabMessagePayload("general", Component.translatableWithFallback(
+            sendAuthorized(sender, new TabMessagePayload("general", Component.translatableWithFallback(
                     "dmmessenger.local.no_receivers", config.get().message("local.no_receivers"))));
         }
     }
@@ -1335,9 +1745,10 @@ public final class ServerRuntime implements AutoCloseable {
         var lease = voiceDownloads.acquire(player.getUUID(), payload.voiceId(),
                 config.get().security().concurrentDownloads(), config.get().security().globalConcurrentDownloads());
         if (lease == null) return;
+        long revision = accessRevision(player);
         String storageDir = config.get().messenger().voiceStorageDir();
         messenger.getAuthorizedVoiceNote(payload.voiceId(), player.getUUID()).whenComplete((meta, err) -> server.execute(() -> {
-            if (err != null || meta == null || !canDownloadVoice(player) || !canReadVoice(player, meta)) {
+            if (err != null || meta == null || !sameAccess(player, revision) || !canDownloadVoice(player) || !canReadVoice(player, meta)) {
                 lease.close();
                 return;
             }
@@ -1356,11 +1767,11 @@ public final class ServerRuntime implements AutoCloseable {
                 messenger.getAuthorizedVoiceNote(payload.voiceId(), player.getUUID())
                         .whenComplete((current, authErr) -> server.execute(() -> {
                     try {
-                        if (authErr != null || !meta.equals(current) || !canDownloadVoice(player) || !canReadVoice(player, current)
+                        if (authErr != null || !meta.equals(current) || !sameAccess(player, revision) || !canDownloadVoice(player) || !canReadVoice(player, current)
                                 || !storageDir.equals(config.get().messenger().voiceStorageDir())
                                 || bytes.length > config.get().security().limits().maxVoiceBytes()
                                 || !requestGuard.allow(player.getUUID(), DOWNLOAD_BYTES, bytes.length)) return;
-                        platform.send(player, new VoiceDataPayload(current.id(), current.durationMs(), bytes));
+                        sendAuthorized(player, new VoiceDataPayload(current.id(), current.durationMs(), bytes));
                     } finally { lease.close(); }
                 }));
             });
@@ -1540,7 +1951,7 @@ public final class ServerRuntime implements AutoCloseable {
         if ((clientSessions.getOrDefault(player.getUUID(), 0) & dmmessenger.protocol.ProtocolVersion.CAP_VOICE_AVAILABILITY) == 0) return;
         var voice = config.get().messenger();
         boolean enabled = voice.enabled() && voice.voiceEnabled();
-        platform.send(player, new dmmessenger.network.VoiceAvailabilityPayload(
+        sendAuthorized(player, new dmmessenger.network.VoiceAvailabilityPayload(
                 new dmmessenger.protocol.Messages.VoiceAvailability(enabled && voice.localChatVoice(),
                         enabled && voice.globalChatVoice(), enabled && voice.adminChatVoice(), enabled && voice.groupsChatsVoice())));
     }
@@ -1617,6 +2028,7 @@ public final class ServerRuntime implements AutoCloseable {
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) setPlayerListName(player, null);
         files.shutdown();
         try {
             while (!files.awaitTermination(30, TimeUnit.SECONDS))
@@ -1628,6 +2040,7 @@ public final class ServerRuntime implements AutoCloseable {
             groups.close();
             database.close();
             clientSessions.clear();
+            authentication.clear(); authenticationConnections.clear();
         }
         DMMessenger.LOGGER.info("DM Messenger остановлен: очередь БД завершена, соединение закрыто");
     }

@@ -30,6 +30,7 @@ public final class ServerController {
         this.platform = java.util.Objects.requireNonNull(platform, "platform");
         try {
             runtime = java.util.Objects.requireNonNull(startup.get(), "runtime");
+            NativeChatBridge.activate(runtime);
             if (pendingCommands != null) {
                 registerCommands(pendingCommands);
                 pendingCommands = null;
@@ -39,6 +40,7 @@ public final class ServerController {
             if (runtime != null) {
                 try { runtime.close(); } catch (RuntimeException close) { error.addSuppressed(close); }
             }
+            NativeChatBridge.deactivate(runtime);
             runtime = null;
             this.platform = null;
             dmmessenger.DMMessenger.LOGGER.error(
@@ -51,14 +53,14 @@ public final class ServerController {
 
     public void stop() {
         try { if (runtime != null) runtime.close(); }
-        finally { runtime = null; platform = null; pendingCommands = null; }
+        finally { NativeChatBridge.deactivate(runtime); runtime = null; platform = null; pendingCommands = null; }
     }
 
     public void tick() { if (runtime != null) runtime.tick(); }
 
     public boolean onChat(ServerPlayer sender, String message) {
         if (runtime == null) return true;
-        runtime.chat().handleChatMessage(sender, message);
+        if (runtime.authorized(sender)) runtime.chat().handleChatMessage(sender, message);
         return false;
     }
 
@@ -66,8 +68,8 @@ public final class ServerController {
         if (runtime != null) runtime.onPlayerJoin(player);
     }
 
-    public void disconnect(UUID player) {
-        if (runtime != null) runtime.unregisterClient(player);
+    public void disconnect(ServerPlayer player) {
+        if (runtime != null) runtime.disconnect(player);
     }
 
     public void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -83,7 +85,8 @@ public final class ServerController {
                     || "mute".equals(name) || "unmute".equals(name)
                     || "report".equals(name) || "reports".equals(name) || "myreports".equals(name)
                     || "ignore".equals(name) || "ac".equals(name) || "groups".equals(name)
-                    || "customnickname".equals(name) || "murestart".equals(name)
+                    || "customnickname".equals(name) || "customprefix".equals(name)
+                    || "youtube".equals(name) || "twitch".equals(name) || "murestart".equals(name)
                     || "chatmode".equals(name) || "ch".equals(name)
                     || "r".equals(name) || "msgt".equals(name) || "messenger".equals(name);
         });
@@ -96,7 +99,10 @@ public final class ServerController {
                                     .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(java.util.List.of("ru", "en", "auto"), builder))
                                     .executes(context -> runtime.setConfigLanguage(context.getSource(),
                                             StringArgumentType.getString(context, "language")))))
-                    .then(Commands.literal("reload").executes(context -> runtime.reload(context.getSource()))));
+                    .then(Commands.literal("reload").executes(context -> runtime.reload(context.getSource())))
+                    .then(Commands.literal("auth").requires(ServerRuntime::consoleSource)
+                            .then(authenticationBranch("allow"))
+                            .then(authenticationBranch("block"))));
         }
         for (boolean moderation : new boolean[]{false, true}) {
             dispatcher.register(Commands.literal(moderation ? "adminvoicemes" : "genvoicemes")
@@ -198,6 +204,38 @@ public final class ServerController {
                         .executes(context -> runtime.setCustomNickname(
                                 context.getSource(),
                                 StringArgumentType.getString(context, "nickname")))));
+        dispatcher.register(Commands.literal("customprefix")
+                .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.customprefix"))
+                .executes(context -> runtime.creatorUsage(context.getSource(), null))
+                .then(Commands.argument("prefix", StringArgumentType.greedyString())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(java.util.List.of("reset"), builder))
+                        .executes(context -> runtime.setCustomPrefix(context.getSource(), StringArgumentType.getString(context, "prefix")))));
+        for (var creatorPlatform : dmmessenger.creators.CreatorPlatform.values()) {
+            String creatorCommand = creatorPlatform.name().toLowerCase(java.util.Locale.ROOT);
+            String creatorPermission = "dmmessenger." + creatorCommand + ".";
+            dispatcher.register(Commands.literal(creatorCommand)
+                    .requires(source -> runtime != null && runtime.creatorCommandVisible(source, creatorPlatform))
+                    .executes(context -> runtime.creatorUsage(context.getSource(), creatorPlatform))
+                    .then(Commands.literal("url")
+                            .requires(source -> runtime.permissions().allowed(source, creatorPermission + "link"))
+                            .then(Commands.argument("url", StringArgumentType.greedyString())
+                                    .executes(context -> runtime.requestCreatorLink(context.getSource(), creatorPlatform,
+                                            StringArgumentType.getString(context, "url")))))
+                    .then(Commands.literal("on")
+                            .requires(source -> runtime.permissions().allowed(source, creatorPermission + "live"))
+                            .executes(context -> runtime.setCreatorLive(context.getSource(), creatorPlatform, true)))
+                    .then(Commands.literal("off")
+                            .requires(source -> runtime.permissions().allowed(source, creatorPermission + "live"))
+                            .executes(context -> runtime.setCreatorLive(context.getSource(), creatorPlatform, false)))
+                    .then(Commands.literal("requests")
+                            .requires(source -> runtime.permissions().allowed(source, creatorPermission + "confirm"))
+                            .executes(context -> runtime.pendingCreatorLinks(context.getSource(), creatorPlatform)))
+                    .then(Commands.literal("confirm")
+                            .requires(source -> runtime.permissions().allowed(source, creatorPermission + "confirm"))
+                            .then(Commands.argument("player", StringArgumentType.word())
+                                    .executes(context -> runtime.confirmCreatorLink(context.getSource(), creatorPlatform,
+                                            StringArgumentType.getString(context, "player"))))));
+        }
         dispatcher.register(Commands.literal("murestart")
                 .requires(source -> runtime != null && runtime.permissions().allowed(source, "dmmessenger.murestart"))
                 .then(Commands.argument("time", StringArgumentType.word())
@@ -219,6 +257,13 @@ public final class ServerController {
         }
     }
 
+    private com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> authenticationBranch(String action) {
+        return Commands.literal(action).then(Commands.argument("player", StringArgumentType.word())
+                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(ctx.getSource().getOnlinePlayerNames(), builder))
+                .executes(ctx -> runtime.authenticationCommand(ctx.getSource(), action,
+                        StringArgumentType.getString(ctx, "player"))));
+    }
+
     public void receive(ServerPlayer player, HelloPayload payload) {
         if (runtime == null) return;
         if (!runtime.acceptHandshake(player.getUUID())) return;
@@ -233,10 +278,11 @@ public final class ServerController {
         runtime.registerClient(player.getUUID(), negotiated.get().capabilities());
         platform.send(player, new WelcomePayload(negotiated.get().protocol(), negotiated.get().capabilities()));
         runtime.syncTabs(player);
+        runtime.syncCreatorProfiles(player);
     }
 
     public void receive(ServerPlayer player, TabChatSendPayload payload) {
-        if (runtime != null) runtime.chat().handleTabChat(player, payload.tabId(), payload.message());
+        if (runtime != null) runtime.submitNativeChat(player, payload.tabId(), payload.message());
     }
 
     public void receive(ServerPlayer player, GroupActionPayload payload) {

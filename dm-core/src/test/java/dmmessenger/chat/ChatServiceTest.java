@@ -164,6 +164,42 @@ class ChatServiceTest {
         assertEquals(List.of(sender, vanilla, offline), f.history.getFirst());
     }
 
+    @Test void selectedAdminAndForcedGlobalRetainNativeRecipientRestrictionsInHistory() {
+        for (String selected : List.of("admin", "general:global")) {
+            Fixture f = new Fixture();
+            UUID sender = f.add("sender", "overworld", 0, 0);
+            UUID allowed = f.add("allowed", "overworld", 0, 0);
+            f.modClients.add(allowed);
+            f.add("blocked", "overworld", 0, 0);
+            if (selected.equals("admin")) f.service.handleTabChat(sender, selected, "hello", allowed::equals);
+            else f.service.handleGeneralChatMessage(sender, "hello", true, allowed::equals);
+            assertEquals(List.of(allowed), f.deliveredIds(), selected);
+            assertEquals(List.of(List.of(allowed)), f.history, selected);
+        }
+    }
+
+    @Test void delayedGroupCannotGiveFilteredOnlineMemberHistoryByDisconnectingDuringLookup() {
+        Fixture f = new Fixture();
+        UUID sender = f.add("sender", "overworld", 0, 0);
+        UUID allowed = f.add("allowed", "overworld", 0, 0);
+        UUID filtered = f.add("filtered", "overworld", 0, 0);
+        UUID offline = UUID.randomUUID();
+        f.service.handleTabChat(sender, "group:7", "hello", id -> id.equals(sender) || id.equals(allowed));
+        f.online.remove(filtered);
+        f.groupResult.complete(f.group(sender, allowed, filtered, offline));
+        f.runCallbacks();
+        assertEquals(List.of(sender, allowed), f.deliveredIds());
+        assertEquals(List.of(List.of(sender, allowed, offline)), f.history);
+    }
+
+    @Test void malformedGroupTargetNeverFallsBackToPublicChat() {
+        Fixture f = new Fixture();
+        UUID sender = f.add("sender", "overworld", 0, 0);
+        f.service.handleTabChat(sender, "group:invalid", "private body");
+        assertTrue(f.history.isEmpty());
+        assertTrue(f.deliveries.isEmpty());
+    }
+
     private record Delivery(UUID uuid, String tab, String body) { }
 
     @Test void deniedColorsNeverReachChatOrHistoryThroughGeneralAdminAndGroupRoutes() {

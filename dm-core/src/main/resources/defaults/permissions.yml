@@ -72,4 +72,14 @@ defaults:  # Fallback values when LuckPerms is UNDEFINED; explicit LuckPerms val
   dmmessenger.voicemessages.general.toggle: false  # Use /genvoicemes on|off to control local and global voice messages together.
   dmmessenger.voicemessages.admin.toggle: false  # Use /adminvoicemes on|off to control moderation voice messages.
   dmmessenger.customnickname: false  # Set a display nickname with /customnickname.
+  dmmessenger.customprefix: false  # Replace your LuckPerms prefix with /customprefix; reset restores LuckPerms.
+  dmmessenger.customprefix.color: false  # Solid colors in your custom prefix; requires dmmessenger.customprefix.
+  dmmessenger.customprefix.gradient: false  # Gradients in your custom prefix; independent of solid color rights.
+  dmmessenger.customprefix.style: false  # Bold, italic and other styles in your custom prefix.
+  dmmessenger.youtube.link: false  # Submit your YouTube channel for approval using /youtube url.
+  dmmessenger.youtube.live: false  # Toggle your approved YouTube LIVE badge with /youtube on|off.
+  dmmessenger.youtube.confirm: false  # Receive, list and approve YouTube channel applications.
+  dmmessenger.twitch.link: false  # Submit your Twitch channel for approval using /twitch url.
+  dmmessenger.twitch.live: false  # Toggle your approved Twitch LIVE badge with /twitch on|off.
+  dmmessenger.twitch.confirm: false  # Receive, list and approve Twitch channel applications.
   dmmessenger.murestart: false  # Schedule or cancel a server restart with /murestart.

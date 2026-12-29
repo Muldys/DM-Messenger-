@@ -72,4 +72,14 @@ defaults:  # Значения при UNDEFINED в LuckPerms; явно задан
   dmmessenger.voicemessages.general.toggle: false  # Команда /genvoicemes on|off: голосовые локального и глобального чата вместе.
   dmmessenger.voicemessages.admin.toggle: false  # Команда /adminvoicemes on|off: голосовые чата модерации.
   dmmessenger.customnickname: false  # Установка отображаемого ника через /customnickname.
+  dmmessenger.customprefix: false  # Замена своего префикса LuckPerms через /customprefix; reset возвращает LuckPerms.
+  dmmessenger.customprefix.color: false  # Однотонные цвета префикса; требуется dmmessenger.customprefix.
+  dmmessenger.customprefix.gradient: false  # Градиенты своего префикса; отдельное право от однотонного цвета.
+  dmmessenger.customprefix.style: false  # Жирный шрифт, курсив и другие стили своего префикса.
+  dmmessenger.youtube.link: false  # Заявка на привязку своего YouTube-канала через /youtube url.
+  dmmessenger.youtube.live: false  # Включение и выключение LIVE для одобренного YouTube-канала.
+  dmmessenger.youtube.confirm: false  # Уведомления, просмотр и подтверждение заявок YouTube.
+  dmmessenger.twitch.link: false  # Заявка на привязку своего Twitch-канала через /twitch url.
+  dmmessenger.twitch.live: false  # Включение и выключение LIVE для одобренного Twitch-канала.
+  dmmessenger.twitch.confirm: false  # Уведомления, просмотр и подтверждение заявок Twitch.
   dmmessenger.murestart: false  # Планирование и отмена перезапуска сервера через /murestart.

@@ -18,7 +18,8 @@ public final class DatabaseImport {
     private static final List<String> TABLES = List.of("player_settings", "ignored_players", "reports",
             "report_status_history", "report_replies", "mutes", "audit_events", "outbox_events",
             "chat_groups", "chat_group_members", "voice_notes", "private_messages", "channel_messages",
-            "channel_message_visibility", "messenger_hidden_messages", "messenger_dialog_state");
+            "channel_message_visibility", "messenger_hidden_messages", "messenger_dialog_state",
+            "creator_profiles", "creator_link_requests");
 
     private DatabaseImport() { }
 

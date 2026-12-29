@@ -35,7 +35,7 @@ final class PaperMessenger {
     }
 
     void handle(Player player, Messages.MessengerAction action) {
-        if (!runtime.config().messenger().enabled() || !runtime.allowed(player, "dmmessenger.private.send")
+        if (!runtime.current(player) || !runtime.config().messenger().enabled() || !runtime.allowed(player, "dmmessenger.private.send")
                 || !InputRules.text(action.action(), InputRules.MAX_ACTION, false)
                 || !InputRules.text(action.targetUuid(), InputRules.MAX_TARGET, true)
                 || !InputRules.text(action.text(), InputRules.MAX_TEXT, true) || action.beforeId() < 0) return;
@@ -45,6 +45,7 @@ final class PaperMessenger {
             default -> null;
         };
         if (budget == null || !runtime.guard().allow(player.getUniqueId(), budget)) return;
+        long session = runtime.session(player);
         String target = action.targetUuid();
         switch (action.action()) {
             case "LOAD_DIALOGS" -> {
@@ -52,9 +53,8 @@ final class PaperMessenger {
             }
             case "OPEN_BY_NAME" -> open(player, action.text());
             case "SEND_TEXT" -> {
-                if ("general:local".equals(target) || "general:global".equals(target))
-                    runtime.chat().handleGeneralChatMessage(player.getUniqueId(), action.text(), "general:global".equals(target));
-                else if (MessengerStore.isChannelDialog(target)) runtime.chat().handleTabChat(player.getUniqueId(), target, action.text());
+                if ("general:local".equals(target) || "general:global".equals(target) || MessengerStore.isChannelDialog(target))
+                    runtime.nativeChat(player, new Messages.TabChatSend(target, action.text()));
                 else {
                     UUID peer = uuid(target);
                     if (peer != null) runtime.privateMessages.send(player.getUniqueId(), peer, peer.toString(), action.text(), true);
@@ -76,7 +76,7 @@ final class PaperMessenger {
             case "DELETE_MSG_ALL" -> {
                 if (MessengerStore.isChannelDialog(target) || action.beforeId() <= 0) return;
                 runtime.messenger.deletePrivateMessageForAll(player.getUniqueId(), action.beforeId()).whenComplete((peer, error) -> runtime.execute(() -> {
-                    if (!runtime.current(player) || error != null || peer == null) return;
+                    if (!runtime.current(player, session) || error != null || peer == null) return;
                     runtime.send(peer, new Messages.MessengerEvent(player.getUniqueId().toString(), player.getName(), runtime.prefix(player), true,
                             new Messages.MessageEntry(-2, false, String.valueOf(action.beforeId()), 0, 0, 0, true)));
                 }));
@@ -90,11 +90,12 @@ final class PaperMessenger {
 
     void authorizeChannel(Player player, String dialog, Consumer<Boolean> result) {
         if (!runtime.current(player)) { result.accept(false); return; }
+        long session = runtime.session(player);
         if (dialog.startsWith("group:")) {
             long id;
             try { id = Long.parseLong(dialog.substring(6)); } catch (NumberFormatException invalid) { result.accept(false); return; }
             runtime.groups().getGroupDetails(id).whenComplete((group, error) -> runtime.execute(() -> result.accept(
-                    runtime.current(player) && error == null && group != null
+                    runtime.current(player, session) && error == null && group != null
                             && group.members().stream().anyMatch(member -> member.playerUuid().equals(player.getUniqueId())))));
         } else if (dialog.equals("admin")) {
             var admin = runtime.config().channels().get("admin");
@@ -104,6 +105,7 @@ final class PaperMessenger {
 
     void dialogs(Player player, String query) {
         if (!runtime.current(player) || !runtime.hasClient(player.getUniqueId())) return;
+        long session = runtime.session(player);
         UUID viewer = player.getUniqueId();
         Set<String> readable = runtime.readableTypes(player);
         var pm = runtime.messenger.loadDialogs(viewer, 50);
@@ -122,7 +124,7 @@ final class PaperMessenger {
             });
         });
         CompletableFuture.allOf(pm, groups, search, channelSummaries).whenComplete((ignored, error) -> runtime.execute(() -> {
-            if (!runtime.current(player) || error != null || !runtime.allowed(player, "dmmessenger.private.send")) return;
+            if (!runtime.current(player, session) || error != null || !runtime.allowed(player, "dmmessenger.private.send")) return;
             if (!runtime.readableTypes(player).containsAll(readable)) return;
             List<Messages.DialogEntry> entries = new ArrayList<>();
             var summaries = channelSummaries.join();
@@ -159,11 +161,12 @@ final class PaperMessenger {
     }
 
     private void history(Player player, UUID peerId, long before) {
+        long session = runtime.session(player);
         int size = runtime.config().messenger().historyPageSize();
         var identity = runtime.identity(peerId);
         runtime.messenger.loadHistory(player.getUniqueId(), peerId, before, size + 1).thenCombine(identity, History::new)
                 .whenComplete((history, error) -> runtime.execute(() -> {
-            if (!runtime.current(player) || error != null || history.peer() == null || !runtime.allowed(player, "dmmessenger.private.send")) return;
+            if (!runtime.current(player, session) || error != null || history.peer() == null || !runtime.allowed(player, "dmmessenger.private.send")) return;
             var rows = history.messages();
             boolean more = rows.size() > size;
             var page = more ? rows.subList(1, rows.size()) : rows;
@@ -174,10 +177,11 @@ final class PaperMessenger {
     }
 
     private void channelHistory(Player player, String dialog, long before) {
+        long session = runtime.session(player);
         int size = runtime.config().messenger().historyPageSize();
         Set<String> types = historyTypes(player, dialog);
         runtime.messenger.loadChannelHistory(player.getUniqueId(), dialog, before, size + 1, types).whenComplete((rows, error) -> runtime.execute(() -> {
-            if (!runtime.current(player) || error != null) return;
+            if (!runtime.current(player, session) || error != null) return;
             if (types != null && !runtime.readableTypes(player).containsAll(types)) return;
             authorizeChannel(player, dialog, allowed -> {
                 if (!allowed) return;
@@ -194,8 +198,9 @@ final class PaperMessenger {
     }
 
     private void markRead(Player reader, UUID peer) {
+        long session = runtime.session(reader);
         runtime.messenger.markDialogRead(reader.getUniqueId(), peer).whenComplete((count, error) -> runtime.execute(() -> {
-            if (!runtime.current(reader) || error != null || count == null || count <= 0) return;
+            if (!runtime.current(reader, session) || error != null || count == null || count <= 0) return;
             runtime.send(peer, new Messages.MessengerEvent(reader.getUniqueId().toString(), reader.getName(), runtime.prefix(reader), true,
                     new Messages.MessageEntry(-1, true, "", -1, 0, 0, true)));
         }));
@@ -212,13 +217,14 @@ final class PaperMessenger {
         // Configured Minecraft tabs share General history; their sub-type keeps independent channel rights.
         if (!MessengerStore.isChannelDialog(dialog)) dialog = "general";
         final String savedDialog = dialog;
+        List<Recipient> viewers = recipients.stream().map(Bukkit::getPlayer).filter(runtime::current)
+                .filter(player -> runtime.hasClient(player.getUniqueId()))
+                .map(player -> new Recipient(player, runtime.session(player))).toList();
         String channelType = dialog.equals("general") ? "general" : dialog.equals("admin") ? "admin" : "group";
         runtime.messenger.saveChannelMessage(channelType, dialog.startsWith("group:") ? dialog.substring(6) : dialog,
                 type, sender, name, body, recipients).whenComplete((saved, error) -> runtime.execute(() -> {
             if (error != null) { runtime.logFailure("Cannot save channel message", error); return; }
             if (saved == null) return;
-            List<Player> viewers = recipients.stream().map(Bukkit::getPlayer).filter(runtime::current)
-                    .filter(player -> runtime.hasClient(player.getUniqueId())).toList();
             if (viewers.isEmpty()) return;
             if ("group".equals(channelType)) {
                 runtime.groups().getGroupMemberUuids(Long.parseLong(saved.channelKey())).whenComplete((members, failure) ->
@@ -233,12 +239,13 @@ final class PaperMessenger {
     }
 
     private void sendChannelEvent(String dialog, MessengerRepository.ChannelMessage saved,
-                                  List<Player> viewers, Set<UUID> groupMembers) {
+                                  List<Recipient> viewers, Set<UUID> groupMembers) {
         String text = body(saved.subType(), saved.senderName(), saved.body());
-        for (Player viewer : viewers) {
+        for (Recipient admission : viewers) {
+            Player viewer = admission.player();
             UUID id = viewer.getUniqueId();
             if (groupMembers != null && !groupMembers.contains(id)) continue;
-            if (!runtime.current(viewer) || !runtime.hasClient(id)) continue;
+            if (!runtime.current(viewer, admission.session()) || !runtime.hasClient(id)) continue;
             if (groupMembers == null) {
                 Set<String> readable = runtime.readableTypes(viewer);
                 if (!readable.contains(saved.subType()) || ("admin".equals(dialog) && !readable.contains("admin"))) continue;
@@ -267,4 +274,5 @@ final class PaperMessenger {
     static String title(String dialog) { return dialog.equals("general") ? "Общий чат" : dialog.equals("admin") ? "Модерация" : "Группа"; }
     static UUID uuid(String text) { return GroupActionService.uuid(text); }
     private record History(List<MessengerRepository.SavedMessage> messages, MessengerRepository.KnownPlayer peer) { }
+    private record Recipient(Player player, long session) { }
 }

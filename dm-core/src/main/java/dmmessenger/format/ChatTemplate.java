@@ -24,7 +24,7 @@ public final class ChatTemplate {
     ) {
     }
 
-    public sealed interface Part permits Group, Styled, Player, Display {
+    public sealed interface Part permits Group, Styled, Player, PrefixPart, Display {
     }
 
     public record Group(List<Part> parts) implements Part {
@@ -37,6 +37,9 @@ public final class ChatTemplate {
     }
 
     public record Player(StyledText text, String clickName) implements Part {
+    }
+
+    public record PrefixPart(StyledText text, String clickName) implements Part {
     }
 
     public enum Display implements Part {
@@ -96,7 +99,6 @@ public final class ChatTemplate {
         String time = LocalTime.now(clock).format(TIME_FORMAT);
         Map<String, String> placeholders = Map.of(
                 "{uuid}", nullToEmpty(ctx.uuid()),
-                "{prefix}", nullToEmpty(ctx.prefix()),
                 "{suffix}", nullToEmpty(ctx.suffix()),
                 "{world}", nullToEmpty(ctx.world()),
                 CHANNEL, useLegacyChannel ? nullToEmpty(ctx.channel()) : CHANNEL,
@@ -110,9 +112,9 @@ public final class ChatTemplate {
         }
 
         String playerDisplay = nullToEmpty(ctx.player());
-        int playerIdx = resolved.indexOf(PLAYER);
-        if (playerIdx < 0 || playerDisplay.isEmpty()) {
-            String text = resolved.replace(PLAYER, playerDisplay);
+        int tokenIndex = nextIdentityToken(resolved, 0);
+        if (tokenIndex < 0) {
+            String text = resolved;
             TextFormatter.ParsedResult parsed = TextFormatter.parseLegacyWithStyle(text, initialStyle, true, true, true);
             StyledText styled = text.contains(TextFormatter.GRADIENT_OPEN)
                     ? TextFormatter.parseLegacy(text, true, true, true, true)
@@ -124,20 +126,25 @@ public final class ChatTemplate {
         List<Part> parts = new ArrayList<>();
         int cursor = 0;
         TextStyle carryStyle = initialStyle;
-        while (playerIdx >= 0) {
-            String segment = resolved.substring(cursor, playerIdx);
+        while (tokenIndex >= 0) {
+            String segment = resolved.substring(cursor, tokenIndex);
             if (!segment.isEmpty()) {
                 TextFormatter.ParsedResult parsed =
                         TextFormatter.parseLegacyWithStyle(segment, carryStyle, true, true, true);
                 parts.add(new Styled(parsed.text()));
                 carryStyle = parsed.endStyle();
             }
-            StyledText parsedName = playerDisplay.contains(TextFormatter.GRADIENT_OPEN)
-                    ? TextFormatter.parseLegacy(playerDisplay, true, true, true, true)
-                    : TextFormatter.parseLegacyWithStyle(playerDisplay, carryStyle, true, true, true).text();
-            parts.add(new Player(parsedName, clickName));
-            cursor = playerIdx + PLAYER.length();
-            playerIdx = resolved.indexOf(PLAYER, cursor);
+            boolean prefix = resolved.startsWith("{prefix}", tokenIndex);
+            String value = prefix ? nullToEmpty(ctx.prefix()) : playerDisplay;
+            if (!value.isEmpty()) {
+                var parsed = TextFormatter.parseLegacyWithStyle(value, carryStyle, true, true, true);
+                StyledText text = value.contains(TextFormatter.GRADIENT_OPEN)
+                        ? TextFormatter.parseLegacy(value, true, true, true, true) : parsed.text();
+                parts.add(prefix ? new PrefixPart(text, clickName) : new Player(text, clickName));
+                if (prefix) carryStyle = parsed.endStyle();
+            }
+            cursor = tokenIndex + (prefix ? "{prefix}".length() : PLAYER.length());
+            tokenIndex = nextIdentityToken(resolved, cursor);
         }
         if (cursor < resolved.length()) {
             TextFormatter.ParsedResult parsed =
@@ -146,6 +153,11 @@ public final class ChatTemplate {
             carryStyle = parsed.endStyle();
         }
         return new Resolved(new Group(parts), carryStyle);
+    }
+
+    private static int nextIdentityToken(String text, int start) {
+        int player = text.indexOf(PLAYER, start), prefix = text.indexOf("{prefix}", start);
+        return player < 0 ? prefix : prefix < 0 ? player : Math.min(player, prefix);
     }
 
     private static String nullToEmpty(String value) {

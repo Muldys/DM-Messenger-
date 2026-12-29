@@ -91,6 +91,30 @@ class PaperReportsMenuTest {
         assertEquals(0, f.opens);
     }
 
+    @Test void aNewAuthenticationEpochCannotReopenAnOldReportLookup() {
+        Fixture f = new Fixture();
+        f.menu.open(f.player, true);
+        f.epoch++;
+        f.complete(List.of(report(1, f.uuid, "OPEN")));
+        assertEquals(0, f.opens);
+        f.menu.open(f.player, true);
+        f.complete(List.of(report(1, f.uuid, "OPEN")));
+        assertEquals(1, f.opens);
+    }
+
+    @Test void revocationClosesTheVisibleReportChestAndCancelsPendingNavigation() {
+        Fixture f = new Fixture();
+        f.menu.open(f.player, true);
+        f.complete(List.of(report(1, f.uuid, "OPEN")));
+        Inventory old = f.top;
+        f.menu.click(f.player, old, 49, ClickType.LEFT);
+        f.epoch++;
+        f.menu.revoke(f.player);
+        assertNotSame(old, f.top);
+        f.tick();
+        assertEquals(1, f.loads.size());
+    }
+
     @Test void closedOrReplacedViewAndDisconnectedSessionDoNotReopenAfterLookup() {
         Fixture f = new Fixture();
         f.menu.open(f.player, false);
@@ -232,6 +256,7 @@ class PaperReportsMenuTest {
         PaperReportsMenu.Page page;
         boolean online = true, manage, teleport;
         int opens;
+        long epoch = 1;
         void complete(List<ReportSummary> reports) { loads.getLast().complete(reports); drain(); }
         void drain() { var pending = List.copyOf(callbacks); callbacks.clear(); pending.forEach(Runnable::run); }
         void tick() { var pending = List.copyOf(nextTick); nextTick.clear(); pending.forEach(Runnable::run); }
@@ -251,6 +276,7 @@ class PaperReportsMenuTest {
         @Override public boolean allowed(Player player, String node) { return permissions.contains(node); }
         @Override public void execute(Runnable action) { callbacks.add(action); }
         @Override public boolean current(Player candidate) { return online && candidate == player; }
+        @Override public long session(Player candidate) { return current(candidate) ? epoch : 0L; }
         @Override public void notice(Player player, String text) { }
         @Override public void notifyReports(String text) { fail("unexpected notification"); }
         @Override public void openReports(Player player, boolean ownOnly) { menuRequests.add(ownOnly); }

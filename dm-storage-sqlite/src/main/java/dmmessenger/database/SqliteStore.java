@@ -34,7 +34,8 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
             "/db/migrations/V009__report_participants.sql",
             "/db/migrations/V010__channel_audience.sql",
             "/db/migrations/V011__group_names.sql",
-            "/db/migrations/V012__group_voice_mode.sql"
+            "/db/migrations/V012__group_voice_mode.sql",
+            "/db/migrations/V013__creator_profiles.sql"
     };
     private static final String REPORT_COLUMNS =
             "id, author_uuid, author_name, body, status, created_at, dimension_id, x, y, z, "
@@ -247,7 +248,7 @@ public final class SqliteStore implements dmmessenger.moderation.ModerationRepos
     public String engineVersion() { return engineVersion; }
     public String backendName() { return "mysql".equals(options.backend()) ? "MySQL" : "SQLite"; }
     public String schemaVersion() {
-        return "mysql".equals(options.backend()) ? "V003" : String.format(Locale.ROOT, "V%03d", MIGRATIONS.length);
+        return "mysql".equals(options.backend()) ? "V004" : String.format(Locale.ROOT, "V%03d", MIGRATIONS.length);
     }
     public String engineDescription() { return backendName() + " " + engineVersion; }
 
