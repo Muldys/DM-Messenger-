@@ -425,7 +425,7 @@ public final class VoiceAudioEngine {
     private void trackRequest(long voiceId) {
         expireRequests();
         pendingRequests.putIfAbsent(voiceId, System.nanoTime());
-        if (pendingRequests.size() > PENDING_VOICES) pendingRequests.pollFirstEntry();
+        if (pendingRequests.size() > PENDING_VOICES) pendingRequests.remove(pendingRequests.keySet().iterator().next());
         expirePlaybackRequest();
     }
 
@@ -464,7 +464,7 @@ public final class VoiceAudioEngine {
 
     private void storeWaveform(long voiceId, float[] peaks) {
         waveformCache.put(voiceId, peaks);
-        if (waveformCache.size() > CACHED_WAVEFORMS) waveformCache.pollFirstEntry();
+        if (waveformCache.size() > CACHED_WAVEFORMS) waveformCache.remove(waveformCache.keySet().iterator().next());
     }
 
     private void cancelWaveform(long voiceId) {

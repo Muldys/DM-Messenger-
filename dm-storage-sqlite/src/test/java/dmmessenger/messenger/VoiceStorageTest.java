@@ -51,7 +51,8 @@ class VoiceStorageTest {
         VoiceStorage storage = new VoiceStorage(directory, "voice");
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Boolean>> results = new ArrayList<>();
-        try (var executor = Executors.newFixedThreadPool(8)) {
+        var executor = Executors.newFixedThreadPool(8);
+        try {
             for (int i = 0; i < 8; i++) {
                 results.add(executor.submit(() -> {
                     start.await();
@@ -69,6 +70,10 @@ class VoiceStorageTest {
                 if (result.get(10, TimeUnit.SECONDS)) saved++;
             }
             assertEquals(4, saved);
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
         }
         try (var paths = Files.walk(directory.resolve("voice"))) {
             assertEquals(4, paths.filter(Files::isRegularFile).count());

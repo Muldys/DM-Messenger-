@@ -150,8 +150,8 @@ class NativePlasmoClientCompatibilityTest {
             var response = PacketTcpCodec.decode(ByteStreams.newDataInput(tcpPackets.poll(4, TimeUnit.SECONDS)),
                     PacketDirection.SERVER).orElseThrow();
             var info = assertInstanceOf(PlayerInfoPacket.class, response);
-            assertEquals("26.3", info.getMinecraftVersion());
-            assertEquals("2.2.2", info.getVersion());
+            assertEquals("1.20.1", info.getMinecraftVersion());
+            assertEquals("2.1.17", info.getVersion());
             var wrapper = Cipher.getInstance("RSA/ECB/PKCS1Padding");
             wrapper.init(Cipher.ENCRYPT_MODE, KeyFactory.getInstance("RSA")
                     .generatePublic(new X509EncodedKeySpec(info.getPublicKey())));
@@ -218,7 +218,7 @@ class NativePlasmoClientCompatibilityTest {
                 var datagram = new DatagramPacket(new byte[5001], 5001);
                 udp.receive(datagram);
                 clientAddress = datagram.getSocketAddress();
-                var decoded = PacketUdpCodec.decodeThrowing(ByteStreams.newDataInput(
+                var decoded = PlasmoUdpCodec.decodeThrowing(ByteStreams.newDataInput(
                         Arrays.copyOf(datagram.getData(), datagram.getLength())), PacketDirection.SERVER);
                 assertEquals(secret, decoded.getSecret());
                 var packet = decoded.getPacketUntyped();
@@ -228,7 +228,7 @@ class NativePlasmoClientCompatibilityTest {
         }
 
         void send(Packet<?> packet) throws Exception {
-            byte[] bytes = PacketUdpCodec.encodeThrowing(packet, secret);
+            byte[] bytes = PlasmoUdpCodec.encodeThrowing(packet, secret);
             udp.send(new DatagramPacket(bytes, bytes.length, clientAddress));
         }
 

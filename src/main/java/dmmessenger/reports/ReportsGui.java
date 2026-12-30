@@ -1,6 +1,5 @@
 package dmmessenger.reports;
 
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -8,7 +7,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,13 +21,11 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.component.ItemLore;
-import net.minecraft.world.item.component.ResolvableProfile;
 import dmmessenger.database.SqliteStore;
 import dmmessenger.format.ChatFormatter;
 import dmmessenger.permissions.PermissionService;
@@ -71,7 +68,7 @@ public final class ReportsGui {
         if (player.containerMenu instanceof ReportsContainerHandler) player.closeContainer();
     }
 
-    public record SavedPosition(Identifier dimension, double x, double y, double z) { }
+    public record SavedPosition(ResourceLocation dimension, double x, double y, double z) { }
 
     public static void open(
             ServerPlayer player, SqliteStore store, PermissionService permissions,
@@ -156,7 +153,8 @@ public final class ReportsGui {
     private static ItemStack buildReportHead(
             MinecraftServer server, SqliteStore.ReportSummary r, boolean canManageStatus, boolean canTeleport) {
         ItemStack head = new ItemStack(Items.PLAYER_HEAD);
-        head.set(DataComponents.PROFILE, resolveProfile(server, r));
+        head.getOrCreateTag().put("SkullOwner", net.minecraft.nbt.NbtUtils.writeGameProfile(
+                new net.minecraft.nbt.CompoundTag(), resolveProfile(server, r)));
 
         String statusLabel = statusTitle(r.status());
         int statusColor = statusColor(r.status());
@@ -165,7 +163,7 @@ public final class ReportsGui {
                 .append(Component.literal("• ").setStyle(italicFalse(COLOR_MUTED)))
                 .append(Component.literal(r.authorName()).setStyle(italicFalse(COLOR_TEXT).withBold(true)))
                 .append(Component.literal("  [" + statusLabel + "]").setStyle(italicFalse(statusColor)));
-        head.set(DataComponents.CUSTOM_NAME, name);
+        head.setHoverName(name);
 
         List<Component> lore = new ArrayList<>();
         lore.add(Component.empty());
@@ -203,22 +201,25 @@ public final class ReportsGui {
                         .append(Component.literal(" — телепорт к автору").setStyle(italicFalse(COLOR_HINT))));
             }
         }
-        head.set(DataComponents.LORE, new ItemLore(lore));
+        setLore(head, lore);
         return head;
     }
 
-    private static ResolvableProfile resolveProfile(MinecraftServer server, SqliteStore.ReportSummary r) {
+    private static com.mojang.authlib.GameProfile resolveProfile(MinecraftServer server, SqliteStore.ReportSummary r) {
         try {
             UUID uuid = UUID.fromString(r.authorUuid());
             ServerPlayer online = server.getPlayerList().getPlayer(uuid);
-            if (online != null) {
-                return ResolvableProfile.createResolved(online.getGameProfile());
-            }
-            // The component resolves through the skin cache asynchronously; never block menu opening on an account lookup.
-            return ResolvableProfile.createUnresolved(uuid);
+            if (online != null) return online.getGameProfile();
+            return new com.mojang.authlib.GameProfile(uuid, r.authorName());
         } catch (IllegalArgumentException ignored) {
-            return ResolvableProfile.createUnresolved(r.authorName());
+            return new com.mojang.authlib.GameProfile(null, r.authorName());
         }
+    }
+
+    private static void setLore(ItemStack stack, List<Component> lines) {
+        net.minecraft.nbt.ListTag lore = new net.minecraft.nbt.ListTag();
+        for (Component line : lines) lore.add(net.minecraft.nbt.StringTag.valueOf(Component.Serializer.toJson(line)));
+        stack.getOrCreateTagElement("display").put("Lore", lore);
     }
 
     private static void playNotifySound(ServerPlayer player, SoundEvent sound, float volume, float pitch) {
@@ -227,18 +228,18 @@ public final class ReportsGui {
     }
 
     private static ItemStack fillerPane() {
-        ItemStack pane = new ItemStack(Items.STAINED_GLASS_PANE.gray());
-        pane.set(DataComponents.CUSTOM_NAME, Component.literal(" ").setStyle(italicFalse(COLOR_MUTED)));
+        ItemStack pane = new ItemStack(Items.GRAY_STAINED_GLASS_PANE);
+        pane.setHoverName(Component.literal(" ").setStyle(italicFalse(COLOR_MUTED)));
         return pane;
     }
 
     private static ItemStack pageButton(boolean active, String label, String hint) {
-        ItemStack stack = new ItemStack(active ? Items.ARROW : Items.STAINED_GLASS_PANE.lightGray());
-        stack.set(DataComponents.CUSTOM_NAME,
+        ItemStack stack = new ItemStack(active ? Items.ARROW : Items.LIGHT_GRAY_STAINED_GLASS_PANE);
+        stack.setHoverName(
                 Component.literal(label).setStyle(italicFalse(active ? COLOR_GOLD : COLOR_MUTED).withBold(active)));
-        stack.set(DataComponents.LORE, new ItemLore(List.of(
+        setLore(stack, List.of(
                 Component.literal(hint).setStyle(italicFalse(COLOR_HINT))
-        )));
+        ));
         return stack;
     }
 
@@ -247,39 +248,39 @@ public final class ReportsGui {
         MutableComponent name = Component.literal((selected ? "▶ " : "") + title)
                 .setStyle(italicFalse(color).withBold(selected))
                 .append(Component.literal(" (" + count + ")").setStyle(italicFalse(COLOR_MUTED).withBold(false)));
-        stack.set(DataComponents.CUSTOM_NAME, name);
-        stack.set(DataComponents.LORE, new ItemLore(List.of(
+        stack.setHoverName(name);
+        setLore(stack, List.of(
                 Component.literal(selected ? "✔ Выбрана эта категория" : "Нажмите, чтобы отфильтровать")
                         .setStyle(italicFalse(selected ? COLOR_GREEN : COLOR_HINT))
-        )));
+        ));
         if (selected) {
-            stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, Boolean.TRUE);
+            stack.getOrCreateTag().put("Enchantments", new net.minecraft.nbt.ListTag());
         }
         return stack;
     }
 
     private static ItemStack refreshItem(int page, int totalPages, int count) {
         ItemStack stack = new ItemStack(Items.COMPASS);
-        stack.set(DataComponents.CUSTOM_NAME,
+        stack.setHoverName(
                 Component.literal("Обновить список").setStyle(italicFalse(COLOR_TEXT).withBold(true)));
-        stack.set(DataComponents.LORE, new ItemLore(List.of(
+        setLore(stack, List.of(
                 kvLine("Страница", page + " / " + totalPages),
                 kvLine("В категории", Integer.toString(count)),
                 Component.empty(),
                 Component.literal("Нажмите для обновления").setStyle(italicFalse(COLOR_HINT))
-        )));
+        ));
         return stack;
     }
 
     private static ItemStack sortItem(boolean newestFirst) {
         ItemStack stack = new ItemStack(Items.HOPPER);
-        stack.set(DataComponents.CUSTOM_NAME,
+        stack.setHoverName(
                 Component.literal("Сортировка").setStyle(italicFalse(COLOR_CYAN).withBold(true)));
-        stack.set(DataComponents.LORE, new ItemLore(List.of(
+        setLore(stack, List.of(
                 kvLine("Порядок", newestFirst ? "Сначала новые" : "Сначала старые"),
                 Component.empty(),
                 Component.literal("Нажмите, чтобы переключить").setStyle(italicFalse(COLOR_HINT))
-        )));
+        ));
         return stack;
     }
 
@@ -397,19 +398,19 @@ public final class ReportsGui {
         }
 
         @Override
-        public void clicked(int slotIndex, int button, ContainerInput actionType, Player player) {
+        public void clicked(int slotIndex, int button, ClickType actionType, Player player) {
             if (slotIndex < 0 || slotIndex >= 54) return;
             if (player != view.player() || !view.isCurrent(this) || !view.canView()) return;
             if (slotIndex < pageReports.size()) {
                 SqliteStore.ReportSummary report = pageReports.get(slotIndex);
-                if (button == 1 && (actionType == ContainerInput.PICKUP || actionType == ContainerInput.QUICK_MOVE)) {
-                    if (view.canTeleport()) teleportToReport(report, actionType == ContainerInput.QUICK_MOVE);
-                } else if (button == 0 && actionType == ContainerInput.PICKUP && view.canManageStatus()) {
+                if (button == 1 && (actionType == ClickType.PICKUP || actionType == ClickType.QUICK_MOVE)) {
+                    if (view.canTeleport()) teleportToReport(report, actionType == ClickType.QUICK_MOVE);
+                } else if (button == 0 && actionType == ClickType.PICKUP && view.canManageStatus()) {
                     changeStatus(report);
                 }
                 return;
             }
-            if (actionType != ContainerInput.PICKUP) return;
+            if (actionType != ClickType.PICKUP) return;
             if (slotIndex == 45 && page > 0) {
                 navigate(statusFilter, newestFirst, page - 1);
             } else if (slotIndex == 47) {
@@ -431,7 +432,7 @@ public final class ReportsGui {
             if (statusUpdatePending || !view.allowRequest().test(Action.GROUP_WRITE)) return;
             statusUpdatePending = true;
             ServerPlayer viewer = view.player();
-            view.store().updateReportStatus(report.id(), viewer.getUUID(), viewer.getGameProfile().name(),
+            view.store().updateReportStatus(report.id(), viewer.getUUID(), viewer.getGameProfile().getName(),
                             nextStatus(report.status()), report.status())
                     .whenComplete((updated, error) -> viewer.level().getServer().execute(() -> {
                         statusUpdatePending = false;
@@ -455,7 +456,7 @@ public final class ReportsGui {
                 teleportToPlayer(toAuthor ? report.authorUuid() : report.targetUuid(), toAuthor);
                 return;
             }
-            Identifier dimension = report.dimensionId() == null ? null : Identifier.tryParse(report.dimensionId());
+            ResourceLocation dimension = report.dimensionId() == null ? null : ResourceLocation.tryParse(report.dimensionId());
             ServerLevel world = findWorld(dimension);
             if (world == null) {
                 view.sendError("Мир репорта недоступен.");
@@ -499,11 +500,11 @@ public final class ReportsGui {
         private boolean teleportToOnlinePlayer(UUID uuid) {
             ServerPlayer destination = view.player().level().getServer().getPlayerList().getPlayer(uuid);
             if (destination == null || destination.hasDisconnected()) return false;
-            teleport(destination.level(), destination.getX(), destination.getY(), destination.getZ());
+            teleport(destination.serverLevel(), destination.getX(), destination.getY(), destination.getZ());
             return true;
         }
 
-        private ServerLevel findWorld(Identifier dimension) {
+        private ServerLevel findWorld(ResourceLocation dimension) {
             return dimension == null ? null : view.player().level().getServer().getLevel(ResourceKey.create(Registries.DIMENSION, dimension));
         }
 
@@ -514,7 +515,7 @@ public final class ReportsGui {
             }
             ServerPlayer viewer = view.player();
             viewer.closeContainer();
-            viewer.teleportTo(world, x, y, z, Set.of(), viewer.getYRot(), viewer.getXRot(), true);
+            viewer.teleportTo(world, x, y, z, Set.of(), viewer.getYRot(), viewer.getXRot());
             playNotifySound(viewer, SoundEvents.ENDERMAN_TELEPORT, 0.7F, 1.0F);
         }
 

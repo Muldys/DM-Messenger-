@@ -66,7 +66,7 @@ public final class CallMessages {
         public CallSnapshot(State state, UUID conversationId, long groupId, List<Participant> participants,
                             String reason, boolean callsAllowed, UUID audioScopeId) {
             this(state, conversationId, groupId, participants, reason, callsAllowed, audioScopeId,
-                    state == State.ACTIVE && participants != null && participants.size() == 2 ? participants.getLast().playerId() : null);
+                    state == State.ACTIVE && participants != null && participants.size() == 2 ? participants.get(participants.size() - 1).playerId() : null);
         }
         public CallSnapshot(State state, UUID conversationId, long groupId, List<Participant> participants,
                             String reason, boolean callsAllowed, UUID audioScopeId, UUID privatePeerId) {

@@ -9,7 +9,7 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -193,6 +193,7 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public PermissionService permissions() { return permissions; }
+    java.util.List<ServerPlayer> onlinePlayers() { return server.getPlayerList().getPlayers(); }
     public ChatRouter chat() { return chat; }
     public boolean hasClient(UUID player) {
         return clientSessions.containsKey(player) && authorized(server.getPlayerList().getPlayer(player));
@@ -229,7 +230,7 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendFailure(Component.literal("[DM] Player must be online and authentication.mode must be session.")); return 0;
         }
         authenticationTick();
-        source.sendSuccess(() -> Component.literal("[DM] Session access " + action + ": " + player.getGameProfile().name()), false);
+        source.sendSuccess(() -> Component.literal("[DM] Session access " + action + ": " + player.getGameProfile().getName()), false);
         return 1;
     }
     public void disconnect(ServerPlayer player) {
@@ -271,14 +272,16 @@ public final class ServerRuntime implements AutoCloseable {
                 || body.stripLeading().startsWith("/") || body.indexOf('\u00a7') >= 0
                 || nativeSubmission.get() != null) return;
         NativeSubmission submission = new NativeSubmission(player, tab, body, accessRevision(player));
-        nativeSubmission.set(submission);
-        try {
-            Component decorated = platform.prepareChat(player, body);
-            if (decorated == null) return;
-            var message = net.minecraft.network.chat.PlayerChatMessage.unsigned(player.getUUID(), body).withUnsignedContent(decorated);
-            server.getPlayerList().broadcastChatMessage(message, player,
-                    net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, player));
-        } finally { nativeSubmission.remove(); }
+        if (submission.revision == 0L) return;
+        platform.prepareChatAsync(player, body).whenComplete((decorated, error) -> server.execute(() -> {
+            if (error != null || decorated == null || !sameAccess(player, submission.revision) || nativeSubmission.get() != null) return;
+            nativeSubmission.set(submission);
+            try {
+                var message = net.minecraft.network.chat.PlayerChatMessage.unsigned(player.getUUID(), body).withUnsignedContent(decorated);
+                server.getPlayerList().broadcastChatMessage(message, player,
+                        net.minecraft.network.chat.ChatType.bind(net.minecraft.network.chat.ChatType.CHAT, player));
+            } finally { nativeSubmission.remove(); }
+        }));
     }
     void acceptNativeChat(ServerPlayer player, net.minecraft.network.chat.PlayerChatMessage message, long initialRevision) {
         NativeSubmission submission = nativeSubmission.get();
@@ -316,7 +319,7 @@ public final class ServerRuntime implements AutoCloseable {
                 "dmmessenger.security.throttled", "Слишком много запросов. Повторите позже."), false);
     }
 
-    private void sendAuthorized(ServerPlayer player, net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+    private void sendAuthorized(ServerPlayer player, dmmessenger.network.CustomPacketPayload payload) {
         if (authorized(player)) platform.send(player, payload);
     }
 
@@ -729,9 +732,9 @@ public final class ServerRuntime implements AutoCloseable {
         String command = "/" + request.platform().name().toLowerCase(java.util.Locale.ROOT) + " confirm " + request.playerName();
         return ChatFormatter.notice("[DM] " + request.playerName() + " → " + request.platform().name() + ": ")
                 .append(Component.literal(request.url()).withStyle(style -> style.withColor(0x55AAFF)
-                        .withClickEvent(new net.minecraft.network.chat.ClickEvent.OpenUrl(java.net.URI.create(request.url())))))
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent(net.minecraft.network.chat.ClickEvent.Action.OPEN_URL, request.url()))))
                 .append(Component.literal(" [Одобрить]").withStyle(style -> style.withColor(0x55FF55)
-                        .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand(command))));
+                        .withClickEvent(new net.minecraft.network.chat.ClickEvent(net.minecraft.network.chat.ClickEvent.Action.SUGGEST_COMMAND, command))));
     }
 
     private void notifyCreatorRequest(CreatorLinkRequest request) {
@@ -904,7 +907,7 @@ public final class ServerRuntime implements AutoCloseable {
         }
         if (!allowRequest(player, GROUP_WRITE)) return 0;
         long revision = accessRevision(player);
-        String dim = player.level().dimension().identifier().toString();
+        String dim = player.level().dimension().location().toString();
         var position = player.position();
         if (!input.mayBePlayerName()) {
             return saveReport(source, player, input.resolve(null, null), dim, position);
@@ -935,7 +938,7 @@ public final class ServerRuntime implements AutoCloseable {
     private KnownPlayer findOnlineReportTarget(String name) {
         ServerPlayer player = server.getPlayerList().getPlayerByName(name);
         if (player == null || player.hasDisconnected()) return null;
-        String canonicalName = player.getGameProfile().name();
+        String canonicalName = player.getGameProfile().getName();
         return canonicalName.equalsIgnoreCase(name) ? new KnownPlayer(player.getUUID(), canonicalName) : null;
     }
 
@@ -950,7 +953,7 @@ public final class ServerRuntime implements AutoCloseable {
             source.sendFailure(Component.literal("Недопустимый текст обращения."));
             return 0;
         }
-        database.createReport(player.getUUID(), player.getGameProfile().name(), report.body(),
+        database.createReport(player.getUUID(), player.getGameProfile().getName(), report.body(),
                 dimension, position.x, position.y, position.z, report.targetUuid(), report.targetName())
                 .whenComplete((id, error) -> server.execute(() -> {
                     if (closed.get()) return;
@@ -1019,20 +1022,27 @@ public final class ServerRuntime implements AutoCloseable {
         return 1;
     }
 
+    private static CompoundTag readPlayerData(Path file) throws IOException {
+        try (var input = new java.io.DataInputStream(new java.io.BufferedInputStream(
+                new java.util.zip.GZIPInputStream(java.nio.file.Files.newInputStream(file))))) {
+            return NbtIo.read(input, new NbtAccounter(32L * 1024 * 1024));
+        }
+    }
+
     private CompletableFuture<ReportsGui.SavedPosition> loadReportPlayerPosition(UUID playerId) {
         Path dataFile = server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(playerId + ".dat");
         return submitFile(() -> {
             try {
                 // PlayerSaveHandler's public loader applies the data to a live entity.
-                var data = NbtIo.readCompressed(dataFile, NbtAccounter.create(32L * 1024 * 1024));
+                var data = readPlayerData(dataFile);
                 if (data.getString("Dimension").isEmpty()) return null;
-                String dimensionId = data.getStringOr("Dimension", "");
-                Identifier dimension = dimensionId.isBlank() ? null : Identifier.tryParse(dimensionId);
-                var position = data.getListOrEmpty("Pos");
+                String dimensionId = data.getString("Dimension");
+                ResourceLocation dimension = dimensionId.isBlank() ? null : ResourceLocation.tryParse(dimensionId);
+                var position = data.getList("Pos", Tag.TAG_DOUBLE);
                 if (dimension == null || position.size() != 3) return null;
-                double x = position.getDoubleOr(0, Double.NaN);
-                double y = position.getDoubleOr(1, Double.NaN);
-                double z = position.getDoubleOr(2, Double.NaN);
+                double x = position.getDouble(0);
+                double y = position.getDouble(1);
+                double z = position.getDouble(2);
                 if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return null;
                 return new ReportsGui.SavedPosition(dimension, x, y, z);
             } catch (NoSuchFileException missing) {
@@ -1132,13 +1142,13 @@ public final class ServerRuntime implements AutoCloseable {
 
         private Session snapshot(ServerPlayer player) {
             return !authorized(player) ? null
-                    : new Session(player.getUUID(), player.getGameProfile().name(), (int) accessRevision(player));
+                    : new Session(player.getUUID(), player.getGameProfile().getName(), (int) accessRevision(player));
         }
 
         @Override public MessengerStore.KnownPlayer cachedPlayer(UUID uuid) {
-            if (server.services().nameToIdCache() == null) return null;
-            return server.services().nameToIdCache().get(uuid)
-                    .map(profile -> new MessengerStore.KnownPlayer(profile.id(), profile.name())).orElse(null);
+            if (server.getProfileCache() == null) return null;
+            return server.getProfileCache().get(uuid)
+                    .map(profile -> new MessengerStore.KnownPlayer(profile.getId(), profile.getName())).orElse(null);
         }
 
         @Override public MessengerStore.KnownPlayer cachedPlayer(String name) {
@@ -1534,11 +1544,15 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     public void handleVoiceSend(ServerPlayer sender, VoiceSendPayload payload) {
+        handleVoiceSend(sender, payload, false);
+    }
+
+    void handleVoiceSend(ServerPlayer sender, VoiceSendPayload payload, boolean uploadBytesCharged) {
         var opts = config.get().messenger();
         if (!InputRules.text(payload.targetUuid(), InputRules.MAX_TARGET, false)
                 || payload.audioData() == null || !canUploadVoice(sender, payload)
                 || !requestGuard.allow(sender.getUUID(), VOICE_UPLOAD)
-                || !requestGuard.allow(sender.getUUID(), UPLOAD_BYTES, payload.audioData().length)) return;
+                || (!uploadBytesCharged && !requestGuard.allow(sender.getUUID(), UPLOAD_BYTES, payload.audioData().length))) return;
         if (!requestGuard.reserveVoice(sender.getUUID(), opts.voiceCooldownSeconds())) {
             notifyThrottled(sender);
             return;
@@ -1633,8 +1647,8 @@ public final class ServerRuntime implements AutoCloseable {
     }
 
     private PlayerSnapshot voiceSnapshot(ServerPlayer player) {
-        return new PlayerSnapshot(player.getUUID(), player.getGameProfile().name(),
-                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), (int) accessRevision(player));
+        return new PlayerSnapshot(player.getUUID(), player.getGameProfile().getName(),
+                player.level().dimension().location().toString(), player.getX(), player.getZ(), (int) accessRevision(player));
     }
 
     private List<PlayerSnapshot> voicePlayers() {
@@ -1677,7 +1691,7 @@ public final class ServerRuntime implements AutoCloseable {
     private void persistChannelVoice(ServerPlayer sender, Route initial, VoiceSendPayload payload) {
         long revision = accessRevision(sender);
         UUID senderId = sender.getUUID();
-        String senderName = sender.getGameProfile().name();
+        String senderName = sender.getGameProfile().getName();
         String target = VoiceRoutingPolicy.target(initial);
         saveVoice(senderId, payload).whenComplete((voiceId, error) -> server.execute(() -> {
             if (!sameAccess(sender, revision)) return;
@@ -1712,7 +1726,7 @@ public final class ServerRuntime implements AutoCloseable {
         String seconds = String.format("%d:%02d", durationMs / 60000, (durationMs / 1000) % 60);
         Component voice = Component.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", seconds).withStyle(style -> style
                 .withColor(0x75B7FF)
-                .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand( "__dm_voice:" + saved.voiceId())));
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent(net.minecraft.network.chat.ClickEvent.Action.SUGGEST_COMMAND,  "__dm_voice:" + saved.voiceId())));
         Component line = "group".equals(current.channelType()) ? Component.literal(sender.getName().getString() + ": ").append(voice)
                 : chat.formatVoiceMessage(sender, current.subType(), voice);
         String dialogId = current.dialogId();
@@ -1790,9 +1804,9 @@ public final class ServerRuntime implements AutoCloseable {
     private String resolveNameByUuid(UUID uuid) {
         ServerPlayer online = server.getPlayerList().getPlayer(uuid);
         if (online != null) return online.getName().getString();
-        if (server.services().nameToIdCache() != null) {
-            var cached = server.services().nameToIdCache().get(uuid);
-            if (cached.isPresent()) return cached.get().name();
+        if (server.getProfileCache() != null) {
+            var cached = server.getProfileCache().get(uuid);
+            if (cached.isPresent()) return cached.get().getName();
         }
         return uuid.toString().substring(0, 8);
     }
@@ -1933,10 +1947,10 @@ public final class ServerRuntime implements AutoCloseable {
         if (online != null) {
             return new PlayerIdentity(online.getUUID(), online.getName().getString());
         }
-        if (server.services().nameToIdCache() != null) {
-            var cached = server.services().nameToIdCache().get(name);
+        if (server.getProfileCache() != null) {
+            var cached = server.getProfileCache().get(name);
             if (cached.isPresent()) {
-                return new PlayerIdentity(cached.get().id(), cached.get().name());
+                return new PlayerIdentity(cached.get().getId(), cached.get().getName());
             }
         }
         return null;

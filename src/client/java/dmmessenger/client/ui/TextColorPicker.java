@@ -1,8 +1,5 @@
 package dmmessenger.client.ui;
 
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.KeyEvent;
 import dmmessenger.client.mixin.TextFieldWidgetAccessor;
 import dmmessenger.client.ui.MessengerScreen.ThemePalette;
 import dmmessenger.format.ChatFormatter;
@@ -13,7 +10,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -37,6 +34,10 @@ public final class TextColorPicker {
     private int nameBaseColor;
 
     public boolean isOpen() { return target != null; }
+
+    public void tick() {
+        if (isOpen()) { first.tick(); last.tick(); }
+    }
 
     public void open(Font font, EditBox target, int limit, boolean name) {
         String text = target.getValue();
@@ -108,24 +109,24 @@ public final class TextColorPicker {
         target = null;
     }
 
-    public void render(GuiGraphicsExtractor ctx, Font font, int width, int height, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics ctx, Font font, int width, int height, int mouseX, int mouseY, float delta) {
         if (!isOpen()) return;
         x = (width - WIDTH) / 2;
         y = Math.max(0, (height - HEIGHT) / 2);
         var p = MessengerScreen.theme();
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
         ctx.fill(0, 0, width, height, 0x80000000);
         ChatUiRenderer.drawDropShadow(ctx, x, y, WIDTH, HEIGHT, 5);
         ChatUiRenderer.fillRoundedRect(ctx, x, y, WIDTH, HEIGHT, 0xFF000000 | p.panelBar());
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, WIDTH, HEIGHT, p.divider());
-        ctx.text(font, onApplied == null ? tr("Цвет текста", "Text color")
+        ctx.drawString(font, onApplied == null ? tr("Цвет текста", "Text color")
                 : tr("Оформление группы", "Group appearance"), x + 12, y + 11, p.text(), p.shadowText());
         ChatUiRenderer.renderCloseButton(ctx, p, x + WIDTH - 28, y + 6, mouseX, mouseY, 0);
         button(ctx, font, 12, 31, 120, tr("Один цвет", "Single color"), !gradient, mouseX, mouseY);
         button(ctx, font, 140, 31, 120, tr("Градиент", "Gradient"), gradient, mouseX, mouseY);
-        ctx.text(font, gradient ? tr("Первый цвет", "First color") : tr("Цвет HEX", "HEX color"), x + 12, y + 57, p.text(), p.shadowText());
-        if (gradient) ctx.text(font, tr("Конечный цвет", "End color"), x + 148, y + 57, p.text(), p.shadowText());
+        ctx.drawString(font, gradient ? tr("Первый цвет", "First color") : tr("Цвет HEX", "HEX color"), x + 12, y + 57, p.text(), p.shadowText());
+        if (gradient) ctx.drawString(font, tr("Конечный цвет", "End color"), x + 148, y + 57, p.text(), p.shadowText());
         first.setX(x + 12);
         first.setY(y + 69);
         last.setX(x + 148);
@@ -133,10 +134,10 @@ public final class TextColorPicker {
         first.setTextColor(p.text());
         last.setTextColor(p.text());
         drawField(ctx, first);
-        first.extractRenderState(ctx, mouseX, mouseY, delta);
+        first.render(ctx, mouseX, mouseY, delta);
         if (gradient) {
             drawField(ctx, last);
-            last.extractRenderState(ctx, mouseX, mouseY, delta);
+            last.render(ctx, mouseX, mouseY, delta);
         }
         // A continuous hue/brightness palette; HEX remains available for precise colors.
         for (int dx = 0; dx < 248; dx += 4) {
@@ -148,7 +149,7 @@ public final class TextColorPicker {
         for (int i = 0; i < PRESETS.length; i++) {
             int sx = x + 12 + i * 21;
             ctx.fill(sx, y + 127, sx + 17, y + 144, 0xFF000000 | PRESETS[i]);
-            ctx.outline(sx, y + 127, 17, 17, p.divider());
+            ctx.renderOutline(sx, y + 127, 17, 17, p.divider());
         }
         if (editRange != null) {
             String text = stripColors(fragment);
@@ -160,26 +161,25 @@ public final class TextColorPicker {
                 preview = name ? GroupAppearance.renderName(decorated, nameBaseColor)
                         : ChatFormatter.parseLegacy(decorated, true, true, true, true);
             }
-            ctx.text(font, ChatUiRenderer.clipText(font, preview, WIDTH - 24), x + 12, y + 152, p.text(), p.shadowText());
+            ctx.drawString(font, ChatUiRenderer.clipText(font, preview, WIDTH - 24), x + 12, y + 152, p.text(), p.shadowText());
         }
-        ctx.text(font, font.plainSubstrByWidth(error.isEmpty() ? hint : error, WIDTH - 24), x + 12, y + 172,
+        ctx.drawString(font, font.plainSubstrByWidth(error.isEmpty() ? hint : error, WIDTH - 24), x + 12, y + 172,
                 error.isEmpty() ? p.muted() : 0xFFFF7777, p.shadowText());
         button(ctx, font, 12, 192, 120, tr("Убрать цвет", "Clear color"), false, mouseX, mouseY);
         button(ctx, font, 140, 192, 120, onApplied == null ? tr("Применить", "Apply")
                 : tr("Сохранить", "Save"), false, mouseX, mouseY);
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
     }
 
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mx = event.x(), my = event.y();
-        int button = event.button();
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        double mx = mouseX, my = mouseY;
         if (!isOpen()) return false;
         if (button != InputConstants.MOUSE_BUTTON_LEFT) return true;
         if (ChatUiRenderer.closeButtonContains(x + WIDTH - 28, y + 6, mx, my)) { close(); return true; }
         if (hit(mx, my, 12, 31, 120, 18)) { gradient = false; activeColor = 0; focus(0); }
         else if (hit(mx, my, 140, 31, 120, 18)) { gradient = true; }
-        else if (hit(mx, my, 12, 69, 112, 18)) { focus(0); first.mouseClicked(event, doubleClick); }
-        else if (gradient && hit(mx, my, 148, 69, 112, 18)) { focus(1); last.mouseClicked(event, doubleClick); }
+        else if (hit(mx, my, 12, 69, 112, 18)) { focus(0); first.mouseClicked(mouseX, mouseY, button); }
+        else if (gradient && hit(mx, my, 148, 69, 112, 18)) { focus(1); last.mouseClicked(mouseX, mouseY, button); }
         else if (hit(mx, my, 12, 97, 248, 24)) setColor(spectrum((int) mx - x - 12, (int) my - y - 97));
         else if (hit(mx, my, 12, 127, 248, 17)) {
             int index = ((int) mx - x - 12) / 21;
@@ -189,24 +189,23 @@ public final class TextColorPicker {
         return true;
     }
 
-    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        double mx = event.x(), my = event.y();
-        int button = event.button();
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
+        double mx = mouseX, my = mouseY;
         if (button == InputConstants.MOUSE_BUTTON_LEFT && hit(mx, my, 12, 97, 248, 24)) setColor(spectrum((int) mx - x - 12, (int) my - y - 97));
         return true;
     }
 
-    public boolean keyPressed(KeyEvent event) {
-        int key = event.key(), scan = event.keycode(), modifiers = event.modifiers();
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        int key = keyCode, scan = scanCode;
         if (key == InputConstants.KEY_ESCAPE) close();
         else if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) apply(false);
         else if (key == InputConstants.KEY_TAB) focus(gradient && activeColor == 0 ? 1 : 0);
-        else (activeColor == 0 ? first : last).keyPressed(event);
+        else (activeColor == 0 ? first : last).keyPressed(keyCode, scanCode, modifiers);
         return true;
     }
 
-    public boolean charTyped(CharacterEvent event) {
-        (activeColor == 0 ? first : last).charTyped(event);
+    public boolean charTyped(char character, int modifiers) {
+        (activeColor == 0 ? first : last).charTyped(character, modifiers);
         error = "";
         return true;
     }
@@ -217,7 +216,7 @@ public final class TextColorPicker {
         last.setFocused(index == 1);
     }
 
-    private void drawField(GuiGraphicsExtractor ctx, EditBox field) {
+    private void drawField(GuiGraphics ctx, EditBox field) {
         var p = MessengerScreen.theme();
         ChatUiRenderer.fillRoundedRect(ctx, field.getX() - 3, field.getY() - 3, field.getWidth() + 6, 20,
                 0xFF000000 | p.bgDark());
@@ -255,7 +254,7 @@ public final class TextColorPicker {
         target.setCursorPosition(editRange.start());
         target.setHighlightPos(editRange.end());
         target.insertText(replacement);
-        if (!clear && plain.isEmpty()) target.moveCursorTo(target.getCursorPosition() - (gradient ? 11 : 2), false);
+        if (!clear && plain.isEmpty()) target.moveCursorTo(target.getCursorPosition() - (gradient ? 11 : 2));
         Runnable save = onApplied;
         close();
         if (save != null) save.run();
@@ -273,25 +272,25 @@ public final class TextColorPicker {
     }
 
     private static int spectrum(int dx, int dy) {
-        return Mth.hsvToRgb(Math.clamp(dx / 247F, 0F, 0.999F), 0.85F,
-                1F - Math.clamp(dy / 23F, 0F, 1F) * 0.75F);
+        return Mth.hsvToRgb(Mth.clamp(dx / 247F, 0F, 0.999F), 0.85F,
+                1F - Mth.clamp(dy / 23F, 0F, 1F) * 0.75F);
     }
 
     private boolean hit(double mx, double my, int bx, int by, int w, int h) {
         return mx >= x + bx && mx < x + bx + w && my >= y + by && my < y + by + h;
     }
 
-    private void button(GuiGraphicsExtractor ctx, Font font, int bx, int by, int w, String label,
+    private void button(GuiGraphics ctx, Font font, int bx, int by, int w, String label,
                         boolean selected, int mx, int my) {
         var p = MessengerScreen.theme();
         boolean hover = hit(mx, my, bx, by, w, 18);
         ChatUiRenderer.fillRoundedRect(ctx, x + bx, y + by, w, 18, 0xFF000000 | (hover ? p.dialogHover() : p.buttonIdle()));
         ChatUiRenderer.drawRoundedBorder(ctx, x + bx, y + by, w, 18, selected || hover ? p.accent() : p.divider());
-        ctx.text(font, label, x + bx + (w - font.width(label)) / 2, y + by + 5, p.text(), p.shadowText());
+        ctx.drawString(font, label, x + bx + (w - font.width(label)) / 2, y + by + 5, p.text(), p.shadowText());
     }
 
     /** Pixel palette icon avoids dependence on an unavailable Unicode emoji font. */
-    public static void renderButton(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int mx, int my) {
+    public static void renderButton(GuiGraphics ctx, int x, int y, int w, int h, int mx, int my) {
         var p = MessengerScreen.theme();
         boolean hover = mx >= x && mx < x + w && my >= y && my < y + h;
         ChatUiRenderer.fillRoundedRect(ctx, x, y, w, h,

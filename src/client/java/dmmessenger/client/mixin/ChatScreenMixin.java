@@ -2,8 +2,6 @@ package dmmessenger.client.mixin;
 
 import dmmessenger.client.ClientFallbackMessenger;
 
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import dmmessenger.client.network.ClientTransport;
 import com.mojang.blaze3d.platform.InputConstants;
 import org.spongepowered.asm.mixin.Mixin;
@@ -11,6 +9,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import dmmessenger.client.ClientGroupsStore;
@@ -29,8 +28,9 @@ import dmmessenger.network.TabsSyncPayload;
 import dmmessenger.network.VoiceRequestPayload;
 
 import java.util.List;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.CommandSuggestions;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -43,10 +43,12 @@ import net.minecraft.sounds.SoundEvents;
  * Renders chat tabs above the input box, displays the player context menu,
  * and routes non-command messages to the active tab.
  */
-@Mixin(value = ChatScreen.class, remap = false)
+@Mixin(value = ChatScreen.class)
 public abstract class ChatScreenMixin extends Screen {
     @Shadow
     protected EditBox input;
+    @Shadow
+    private CommandSuggestions commandSuggestions;
 
     private String contextPlayer;
     private Integer contextPlayerColor;
@@ -60,10 +62,15 @@ public abstract class ChatScreenMixin extends Screen {
         super(title);
     }
 
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void dmmessenger$tickPalette(CallbackInfo ci) {
+        this.dmmessenger$textColorPicker.tick();
+    }
+
     @Inject(method = "init", at = @At("TAIL"))
     private void dmmessenger$onInit(CallbackInfo ci) {
         this.dmmessenger$textColorPicker.close();
-        if (this.input != null && !ClientFallbackMessenger.active() && !ClientTabStore.get().tabs().isEmpty()) {
+        if (this.input != null) {
             this.input.setWidth(Math.max(40, this.input.getWidth() - 24));
         }
         ClientTabStore.get().clearActiveUnread();
@@ -72,10 +79,10 @@ public abstract class ChatScreenMixin extends Screen {
     }
 
     @Inject(
-            method = "extractRenderState",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screens/Screen;extractRenderState(Lnet/minecraft/client/gui/GuiGraphicsExtractor;IIF)V")
+            method = "render",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/CommandSuggestions;render(Lnet/minecraft/client/gui/GuiGraphics;II)V")
     )
-    private void dmmessenger$onRenderTabs(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta, CallbackInfo ci) {
+    private void dmmessenger$onRenderTabs(GuiGraphics context, int mouseX, int mouseY, float delta, CallbackInfo ci) {
         List<TabsSyncPayload.TabEntry> tabs = ClientTabStore.get().tabs();
         if (!tabs.isEmpty()) {
             ChatUiRenderer.TabBarLayout layout = ChatUiRenderer.computeTabBarLayout(
@@ -86,17 +93,14 @@ public abstract class ChatScreenMixin extends Screen {
         }
     }
 
-    @Inject(method = "extractRenderState", at = @At("TAIL"))
-    private void dmmessenger$onRenderContextMenu(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta, CallbackInfo ci) {
-        if (!ClientFallbackMessenger.active() && !ClientTabStore.get().tabs().isEmpty()) {
+    @Inject(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/CommandSuggestions;render(Lnet/minecraft/client/gui/GuiGraphics;II)V"))
+    private void dmmessenger$onRenderContextMenu(GuiGraphics context, int mouseX, int mouseY, float delta, CallbackInfo ci) {
+        if (this.input != null) {
             TextColorPicker.renderButton(context, this.width - 22, this.height - 14, 20, 12,
                     this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseX,
                     this.dmmessenger$textColorPicker.isOpen() ? -1 : mouseY);
-            Component preview = null;
-            if (this.input != null) {
-                String raw = this.input.getValue();
-                preview = InputPreview.formatted(raw, dmmessenger$chatBody(raw));
-            }
+            String raw = this.input.getValue();
+            Component preview = InputPreview.formatted(raw, dmmessenger$chatBody(raw));
             int previewHeight = InputPreview.height(this.font, preview, this.width - 8);
             InputPreview.render(context, this.font, preview, 4,
                     ChatUiRenderer.tabsTopY(this.height) - previewHeight - 4, this.width - 8);
@@ -110,11 +114,23 @@ public abstract class ChatScreenMixin extends Screen {
         this.dmmessenger$textColorPicker.render(context, this.font, this.width, this.height, mouseX, mouseY, delta);
     }
 
+    @Redirect(method = "render", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/components/CommandSuggestions;render(Lnet/minecraft/client/gui/GuiGraphics;II)V"))
+    private void dmmessenger$renderSuggestionsAbovePanels(CommandSuggestions suggestions, GuiGraphics context, int mouseX, int mouseY) {
+        // Badges, previews and the palette have their own raised layers.
+        context.pose().pushPose();
+        context.pose().translate(0, 0, 400);
+        suggestions.render(context, mouseX, mouseY);
+        context.pose().popPose();
+    }
+
     @Inject(method = "keyPressed", at = @At("HEAD"), cancellable = true)
-    private void dmmessenger$onKeyPressed(net.minecraft.client.input.KeyEvent event, CallbackInfoReturnable<Boolean> cir) {
-        int keyCode = event.key();
+    private void dmmessenger$onKeyPressed(int keyCode, int scanCode, int modifiers, CallbackInfoReturnable<Boolean> cir) {
+        if (this.commandSuggestions.keyPressed(keyCode, scanCode, modifiers)) {
+            cir.setReturnValue(true);
+            return;
+        }
         if (this.dmmessenger$textColorPicker.isOpen()) {
-            cir.setReturnValue(this.dmmessenger$textColorPicker.keyPressed(event));
+            cir.setReturnValue(this.dmmessenger$textColorPicker.keyPressed(keyCode, scanCode, modifiers));
             return;
         }
         if (keyCode == InputConstants.KEY_ESCAPE && this.contextPlayer != null) {
@@ -125,16 +141,18 @@ public abstract class ChatScreenMixin extends Screen {
     }
 
     @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
-    private void dmmessenger$onMouseClicked(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        if (this.dmmessenger$textColorPicker.isOpen()) {
-            cir.setReturnValue(this.dmmessenger$textColorPicker.mouseClicked(event, doubleClick));
+    private void dmmessenger$onMouseClicked(double mouseX, double mouseY, int button, CallbackInfoReturnable<Boolean> cir) {
+        if (this.commandSuggestions.mouseClicked(mouseX, mouseY, button)) {
+            cir.setReturnValue(true);
             return;
         }
-        if (button == InputConstants.MOUSE_BUTTON_LEFT && !ClientFallbackMessenger.active() && !ClientTabStore.get().tabs().isEmpty()
+        if (this.dmmessenger$textColorPicker.isOpen()) {
+            cir.setReturnValue(this.dmmessenger$textColorPicker.mouseClicked(mouseX, mouseY, button));
+            return;
+        }
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && this.input != null
                 && mouseX >= this.width - 22 && mouseX < this.width - 2
-                && mouseY >= this.height - 14 && mouseY < this.height - 2 && this.input != null) {
+                && mouseY >= this.height - 14 && mouseY < this.height - 2) {
             this.contextPlayer = null;
             this.contextPlayerColor = null;
             this.dmmessenger$textColorPicker.openChat(this.font, this.input, 256,
@@ -168,10 +186,10 @@ public abstract class ChatScreenMixin extends Screen {
                         boolean youtube = option.command().startsWith("__creator_youtube:");
                         String target = option.command().substring(option.command().indexOf(':') + 1);
                         java.net.URI uri = dmmessenger.client.ClientCreatorStore.channel(target, youtube);
-                        if (uri != null) net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(this, uri);
+                        if (uri != null) net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(uri.toString(), this, false);
                     } else if (this.input != null) {
                         this.input.setValue(option.command());
-                        this.input.moveCursorToEnd(false);
+                        this.input.moveCursorToEnd();
                         this.setFocused(this.input);
                     }
                     this.contextPlayer = null;
@@ -194,7 +212,7 @@ public abstract class ChatScreenMixin extends Screen {
             if (ClientTransport.canSend(MessengerActionPayload.ID) || ClientFallbackMessenger.active()) {
                 playUiClick();
                 ClientTransport.send(new MessengerActionPayload("LOAD_DIALOGS", "", 0L, ""));
-                if (this.minecraft != null) this.minecraft.gui.setScreen(new MessengerScreen());
+                if (this.minecraft != null) this.minecraft.setScreen(new MessengerScreen());
             }
             cir.setReturnValue(true);
             return;
@@ -204,7 +222,7 @@ public abstract class ChatScreenMixin extends Screen {
                 playUiClick();
                 ClientGroupsStore.get().clearStatus();
                 ClientTransport.send(new GroupActionPayload("LIST_MY", 0, "", ""));
-                if (this.minecraft != null) this.minecraft.gui.setScreen(new GroupsScreen());
+                if (this.minecraft != null) this.minecraft.setScreen(new GroupsScreen());
             }
             cir.setReturnValue(true);
             return;
@@ -237,15 +255,16 @@ public abstract class ChatScreenMixin extends Screen {
 
     @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
     private void dmmessenger$onMouseScrolled(
-            double mouseX, double mouseY, double horizontalAmount, double verticalAmount,
+            double mouseX, double mouseY, double verticalAmount,
             CallbackInfoReturnable<Boolean> cir) {
+        if (this.commandSuggestions.mouseScrolled(verticalAmount)) { cir.setReturnValue(true); return; }
         if (this.dmmessenger$textColorPicker.isOpen()) { cir.setReturnValue(true); return; }
         List<TabsSyncPayload.TabEntry> tabs = ClientTabStore.get().tabs();
         if (tabs.isEmpty()) return;
         ChatUiRenderer.TabBarLayout layout = ChatUiRenderer.computeTabBarLayout(
                 this.font, tabs, this.width, this.height, this.tabScrollOffset);
         if (layout.showScrollButtons() && layout.tabsAreaContains(mouseX, mouseY)) {
-            int delta = (int) Math.round(-(verticalAmount != 0 ? verticalAmount : horizontalAmount) * 28);
+            int delta = (int) Math.round(-(verticalAmount) * 28);
             this.tabScrollOffset = Math.max(0, Math.min(layout.maxScroll(), layout.clampedScroll() + delta));
             cir.setReturnValue(true);
         }
@@ -257,27 +276,28 @@ public abstract class ChatScreenMixin extends Screen {
     }
 
     @Inject(method = "handleChatInput", at = @At("HEAD"), cancellable = true)
-    private void dmmessenger$onSendMessage(String chatText, boolean addToHistory, CallbackInfo ci) {
+    private void dmmessenger$onSendMessage(String chatText, boolean addToHistory, CallbackInfoReturnable<Boolean> ci) {
         if (chatText == null || chatText.isEmpty() || ChatInputText.isCommand(chatText)) return;
         if (ClientTabStore.get().tabs().isEmpty()) return;
         if (!ClientTransport.canSend(TabChatSendPayload.ID)) return;
 
         if (addToHistory && this.minecraft != null) {
-            this.minecraft.gui.hud.getChat().addRecentChat(chatText);
+            this.minecraft.gui.getChat().addRecentChat(chatText);
         }
         ClientTransport.send(new TabChatSendPayload(ClientTabStore.get().activeTabId(), chatText));
-        ci.cancel();
+        ci.setReturnValue(true);
     }
 
-    @Inject(method = "handleComponentClicked", at = @At("HEAD"), cancellable = true)
-    private void dmmessenger$onComponentClicked(Style style, boolean insertion, CallbackInfoReturnable<Boolean> cir) {
-        if (dmmessenger$handleComponentClicked(style)) cir.setReturnValue(true);
+    @Override
+    public boolean handleComponentClicked(Style style) {
+        return dmmessenger$handleComponentClicked(style) || super.handleComponentClicked(style);
     }
 
     @Unique
     private boolean dmmessenger$handleComponentClicked(Style style) {
-        if (style != null && style.getClickEvent() instanceof ClickEvent.SuggestCommand command) {
-            String val = command.command();
+        if (style != null && style.getClickEvent() != null
+                && style.getClickEvent().getAction() == ClickEvent.Action.SUGGEST_COMMAND) {
+            String val = style.getClickEvent().getValue();
             if (val.startsWith("__dm_voice:")) {
                 try {
                     long voiceId = Long.parseLong(val.substring("__dm_voice:".length()));
@@ -314,24 +334,22 @@ public abstract class ChatScreenMixin extends Screen {
     }
 
     @Override
-    public boolean charTyped(CharacterEvent event) {
+    public boolean charTyped(char character, int modifiers) {
         return this.dmmessenger$textColorPicker.isOpen()
-                ? this.dmmessenger$textColorPicker.charTyped(event) : super.charTyped(event);
+                ? this.dmmessenger$textColorPicker.charTyped(character, modifiers) : super.charTyped(character, modifiers);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+
         return this.dmmessenger$textColorPicker.isOpen()
-                ? this.dmmessenger$textColorPicker.mouseDragged(event, deltaX, deltaY)
-                : super.mouseDragged(event, deltaX, deltaY);
+                ? this.dmmessenger$textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY)
+                : super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        return this.dmmessenger$textColorPicker.isOpen() || super.mouseReleased(event);
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+
+        return this.dmmessenger$textColorPicker.isOpen() || super.mouseReleased(mouseX, mouseY, button);
     }
 }

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.FriendlyByteBuf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -41,7 +41,7 @@ class MessengerVoiceEntryTest {
 
     private static void assertRoundTrip(String dialog, String title, MessengerHistoryPayload.MessageEntry entry,
                                         MessengerHistoryPayload.MessageEntry expected) {
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             MessengerEventPayload.CODEC.encode(buffer, new MessengerEventPayload(dialog, title, "", true, entry));
             assertEquals(expected, MessengerEventPayload.CODEC.decode(buffer).message());

@@ -3,7 +3,7 @@ package dmmessenger.security;
 import dmmessenger.network.TabChatSendPayload;
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -18,7 +18,7 @@ class InputRulesTest {
         assertTrue(InputRules.text("", 128, true));
     }
     @Test void decoderRejectsOversizeFieldsBeforeDispatch() {
-        var buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
         try {
             buf.writeUtf("a".repeat(65));
             buf.writeUtf("message");

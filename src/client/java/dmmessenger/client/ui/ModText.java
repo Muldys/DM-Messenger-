@@ -87,7 +87,9 @@ public final class ModText {
                 default -> null;
             };
             if ("dmmessenger.voice.play".equals(content.getKey()) && content.getArgs().length == 1) {
-                localized = Component.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + content.getArgs()[0] + "]");
+                Object duration = content.getArgs()[0];
+                String durationText = duration instanceof Component component ? component.getString() : String.valueOf(duration);
+                localized = Component.literal("[▶ " + (english ? "Voice" : "Голосовое") + " " + durationText + "]");
             } else {
                 localized = notice == null ? MutableComponent.create(message.getContents()) : localizedNotice(notice);
             }

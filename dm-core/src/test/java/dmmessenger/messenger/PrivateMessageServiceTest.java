@@ -43,7 +43,7 @@ class PrivateMessageServiceTest {
 
         f.bypasses.add("dmmessenger.mute.bypass");
         assertEquals(1, f.send("hello :smile:"));
-        assertEquals("hello ☺", f.deliveries.getFirst().message().body());
+        assertEquals("hello ☺", f.deliveries.get(0).message().body());
     }
 
     @Test
@@ -56,7 +56,7 @@ class PrivateMessageServiceTest {
 
         f.bypasses.add("dmmessenger.private.bypass.toggle");
         assertEquals(1, f.send("hello"));
-        assertEquals(Notice.IGNORED, f.notices.getLast());
+        assertEquals(Notice.IGNORED, f.notices.get(f.notices.size() - 1));
         assertTrue(f.saved.isEmpty());
 
         f.bypasses.add("dmmessenger.private.bypass.ignore");
@@ -70,7 +70,7 @@ class PrivateMessageServiceTest {
         f.players.remove(RECEIVER);
         f.known = new KnownPlayer(RECEIVER, "Steve");
         assertEquals(1, f.service.send(SENDER, "steve", "  hello  "));
-        var delivery = f.deliveries.getFirst();
+        var delivery = f.deliveries.get(0);
         assertNull(delivery.receiver());
         assertEquals(RECEIVER, delivery.message().receiverUuid());
         assertEquals("Steve", delivery.message().receiverName());
@@ -79,8 +79,8 @@ class PrivateMessageServiceTest {
 
         f.players.put(RECEIVER, new Session(RECEIVER, "NewName", 3));
         assertEquals(1, f.service.reply(SENDER, "again"));
-        assertEquals("NewName", f.deliveries.getLast().receiver().name());
-        assertEquals(2, f.deliveries.getLast().message().id());
+        assertEquals("NewName", f.deliveries.get(f.deliveries.size() - 1).receiver().name());
+        assertEquals(2, f.deliveries.get(f.deliveries.size() - 1).message().id());
     }
 
     @Test
@@ -92,10 +92,10 @@ class PrivateMessageServiceTest {
         f.players.put(impostor, new Session(impostor, prefix, 7));
         f.known = new KnownPlayer(RECEIVER, "Steve");
         assertEquals(1, f.service.send(SENDER, RECEIVER, prefix, "private", true));
-        var saved = f.saved.getFirst();
+        var saved = f.saved.get(0);
         assertEquals(RECEIVER, saved.receiverUuid());
         assertEquals("Steve", saved.receiverName());
-        assertNull(f.deliveries.getFirst().receiver());
+        assertNull(f.deliveries.get(0).receiver());
         assertNotEquals(impostor, saved.receiverUuid());
     }
 
@@ -128,8 +128,8 @@ class PrivateMessageServiceTest {
         f.send("hello");
         f.players.put(RECEIVER, new Session(RECEIVER, "Steve", 3));
         lookup.complete(false);
-        assertNull(f.deliveries.getFirst().receiver());
-        assertNull(f.saved.getFirst().readAt());
+        assertNull(f.deliveries.get(0).receiver());
+        assertNull(f.saved.get(0).readAt());
     }
 
     @Test
@@ -138,7 +138,7 @@ class PrivateMessageServiceTest {
         f.nextSave = new CompletableFuture<>();
         f.send("hello");
         f.denied.add("dmmessenger.private.send");
-        f.nextSave.complete(f.saved.getFirst());
+        f.nextSave.complete(f.saved.get(0));
         assertTrue(f.deliveries.isEmpty());
         assertEquals(List.of(1L), f.discarded);
         assertEquals(List.of(Notice.NO_PERMISSION), f.notices);
@@ -169,14 +169,14 @@ class PrivateMessageServiceTest {
         f.service.toggleIgnore(RECEIVER, "Alex");
         prepared.complete(42L);
         assertTrue(f.saved.isEmpty());
-        assertEquals(Notice.IGNORED, f.notices.getLast());
+        assertEquals(Notice.IGNORED, f.notices.get(f.notices.size() - 1));
     }
 
     @Test void privateVoiceIsDiscardedWhenSenderReconnectsDuringMessageWrite() {
         Fixture f = new Fixture();
         f.nextSave = new CompletableFuture<>();
         assertEquals(1, f.sendVoice(CompletableFuture.completedFuture(42L)));
-        var stored = f.saved.getFirst();
+        var stored = f.saved.get(0);
         assertEquals(42L, stored.voiceId());
         assertEquals(1_000, stored.voiceDurationMs());
         f.players.put(SENDER, new Session(SENDER, "Alex", 3));
@@ -260,7 +260,7 @@ class PrivateMessageServiceTest {
         f.nextSetting = new CompletableFuture<>();
         f.send("hello");
         assertEquals(1, f.service.toggleMessages(RECEIVER));
-        f.nextSave.complete(f.saved.getFirst());
+        f.nextSave.complete(f.saved.get(0));
         assertEquals(List.of(1L), f.discarded);
         assertTrue(f.deliveries.isEmpty());
 
@@ -268,7 +268,7 @@ class PrivateMessageServiceTest {
         assertEquals(List.of(Notice.TARGET_DISABLED, Notice.TOGGLE_FAILED), f.notices);
         f.nextSave = null;
         assertEquals(1, f.send("again"));
-        assertEquals("again", f.deliveries.getFirst().message().body());
+        assertEquals("again", f.deliveries.get(0).message().body());
     }
 
     @Test
@@ -319,7 +319,7 @@ class PrivateMessageServiceTest {
             };
             assertEquals(0, result, entry);
             assertEquals(before, f.saved.size(), entry);
-            assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+            assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.get(f.notices.size() - 1));
         }
     }
 
@@ -332,7 +332,7 @@ class PrivateMessageServiceTest {
         lookup.complete(false);
         assertTrue(f.saved.isEmpty());
         assertTrue(f.deliveries.isEmpty());
-        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.get(f.notices.size() - 1));
     }
 
     @Test void formattingPermissionRevokedDuringSaveDiscardsMessageBeforeDelivery() {
@@ -341,10 +341,10 @@ class PrivateMessageServiceTest {
         f.send("<gradient:#680CC3:#D200FF>Hello</gradient>");
         assertEquals(1, f.saved.size());
         f.denied.add("dmmessenger.format.gradient");
-        f.nextSave.complete(f.saved.getFirst());
+        f.nextSave.complete(f.saved.get(0));
         assertTrue(f.deliveries.isEmpty());
-        assertEquals(List.of(f.saved.getFirst().id()), f.discarded);
-        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.getLast());
+        assertEquals(List.of(f.saved.get(0).id()), f.discarded);
+        assertEquals(Notice.FORMAT_NO_PERMISSION, f.notices.get(f.notices.size() - 1));
     }
 
     private static final class Fixture implements PrivateMessagePlatform {

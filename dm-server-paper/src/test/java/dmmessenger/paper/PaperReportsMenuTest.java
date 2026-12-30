@@ -47,15 +47,15 @@ class PaperReportsMenuTest {
         reports.add(report(49, UUID.randomUUID(), "IN_PROGRESS"));
         var first = PaperReportsMenu.Page.select(reports, "OPEN", true, 0);
         assertEquals(45, first.reports().size());
-        assertEquals(47, first.reports().getFirst().id());
-        assertEquals(3, first.reports().getLast().id());
+        assertEquals(47, first.reports().get(0).id());
+        assertEquals(3, first.reports().get(first.reports().size() - 1).id());
         assertEquals(2, first.totalPages());
         assertEquals(47, first.open());
         assertEquals(1, first.resolved());
         assertEquals(1, first.inProgress());
         var last = PaperReportsMenu.Page.select(reports, "OPEN", true, 50);
         assertEquals(List.of(2L, 1L), last.reports().stream().map(ReportSummary::id).toList());
-        assertEquals(1, PaperReportsMenu.Page.select(reports, "OPEN", false, -1).reports().getFirst().id());
+        assertEquals(1, PaperReportsMenu.Page.select(reports, "OPEN", false, -1).reports().get(0).id());
         assertEquals(1, PaperReportsMenu.Page.select(List.of(), "RESOLVED", true, 7).totalPages());
     }
 
@@ -63,7 +63,7 @@ class PaperReportsMenuTest {
         Fixture f = new Fixture();
         f.permissions.addAll(Set.of("dmmessenger.report.view.all", "dmmessenger.report.status", "dmmessenger.report.teleport"));
         f.menu.open(f.player, true);
-        assertEquals(f.uuid, f.filters.getFirst());
+        assertEquals(f.uuid, f.filters.get(0));
         f.complete(List.of(report(1, f.uuid, "OPEN"), report(2, UUID.randomUUID(), "OPEN")));
         assertEquals(List.of(1L), f.page.reports().stream().map(ReportSummary::id).toList());
         assertFalse(f.manage); assertFalse(f.teleport);
@@ -75,7 +75,7 @@ class PaperReportsMenuTest {
         Fixture f = new Fixture();
         f.permissions.addAll(Set.of("dmmessenger.report.view.all", "dmmessenger.report.teleport"));
         f.menu.open(f.player, false);
-        assertNull(f.filters.getFirst());
+        assertNull(f.filters.get(0));
         f.complete(List.of(report(1, UUID.randomUUID(), "OPEN")));
         assertEquals(1, f.page.reports().size());
         assertFalse(f.manage); assertTrue(f.teleport);
@@ -164,7 +164,7 @@ class PaperReportsMenuTest {
         f.menu.click(f.player, f.top, 0, ClickType.LEFT); f.tick();
         assertEquals(1, f.lookups.size());
         f.menu.closed(new InventoryCloseEvent(f.inventoryView(f.top)));
-        f.lookups.getFirst().complete(report(1, f.uuid, "OPEN")); f.drain();
+        f.lookups.get(0).complete(report(1, f.uuid, "OPEN")); f.drain();
         assertTrue(f.statuses.isEmpty());
     }
 
@@ -173,7 +173,7 @@ class PaperReportsMenuTest {
         f.permissions.add("dmmessenger.report.status");
         f.menu.open(f.player, false); f.complete(List.of(report(1, f.uuid, "OPEN")));
         f.menu.click(f.player, f.top, 0, ClickType.LEFT); f.tick();
-        f.lookups.getFirst().complete(report(1, f.uuid, "OPEN")); f.drain();
+        f.lookups.get(0).complete(report(1, f.uuid, "OPEN")); f.drain();
         assertEquals(List.of("IN_PROGRESS"), f.statuses);
         assertEquals(1, f.loads.size());
         f.updated.complete(true); f.drain();
@@ -257,18 +257,19 @@ class PaperReportsMenuTest {
         boolean online = true, manage, teleport;
         int opens;
         long epoch = 1;
-        void complete(List<ReportSummary> reports) { loads.getLast().complete(reports); drain(); }
+        void complete(List<ReportSummary> reports) { loads.get(loads.size() - 1).complete(reports); drain(); }
         void drain() { var pending = List.copyOf(callbacks); callbacks.clear(); pending.forEach(Runnable::run); }
         void tick() { var pending = List.copyOf(nextTick); nextTick.clear(); pending.forEach(Runnable::run); }
         InventoryView inventoryView(Inventory inventory) {
-            return (InventoryView) Proxy.newProxyInstance(InventoryView.class.getClassLoader(), new Class<?>[]{InventoryView.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "getPlayer" -> player;
-                        case "getTopInventory", "getBottomInventory" -> inventory;
-                        case "getType" -> InventoryType.CHEST;
-                        case "convertSlot" -> args[0];
-                        default -> throw new UnsupportedOperationException(method.getName());
-                    });
+            return new InventoryView() {
+                @Override public Player getPlayer() { return player; }
+                @Override public Inventory getTopInventory() { return inventory; }
+                @Override public Inventory getBottomInventory() { return inventory; }
+                @Override public InventoryType getType() { return InventoryType.CHEST; }
+                @Override public String getTitle() { return "Reports"; }
+                @Override public String getOriginalTitle() { return "Reports"; }
+                @Override public void setTitle(String title) { }
+            };
         }
         @Override public ConfigSnapshot config() { return config; }
         @Override public ModerationRepository moderation() { return repository; }

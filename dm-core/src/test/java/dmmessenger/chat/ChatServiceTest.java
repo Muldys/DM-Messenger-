@@ -36,7 +36,7 @@ class ChatServiceTest {
         f.service.handleGeneralChatMessage(sender, "hello", false);
 
         assertEquals(List.of(sender, corner), f.deliveredIds());
-        assertEquals(List.of(sender, corner), f.history.getFirst());
+        assertEquals(List.of(sender, corner), f.history.get(0));
     }
 
     @Test
@@ -68,7 +68,7 @@ class ChatServiceTest {
         assertEquals(200, f.deliveries.size());
         assertEquals(new HashSet<>(f.online.keySet()).stream().filter(id -> !id.equals(denied)).collect(java.util.stream.Collectors.toSet()),
                 new HashSet<>(f.deliveredIds()));
-        assertEquals(f.deliveredIds(), f.history.getFirst());
+        assertEquals(f.deliveredIds(), f.history.get(0));
     }
 
     @Test
@@ -106,7 +106,7 @@ class ChatServiceTest {
 
         assertEquals(1, f.service.handleAdminCommand(null, "hello", p -> true, fail -> fail(fail)));
         assertEquals(List.of(modded), f.deliveredIds());
-        assertEquals(List.of(modded, vanilla), f.history.getFirst());
+        assertEquals(List.of(modded, vanilla), f.history.get(0));
         assertEquals(new UUID(0, 0), f.historySender);
     }
 
@@ -161,7 +161,7 @@ class ChatServiceTest {
         assertTrue(f.deliveries.isEmpty());
         f.runCallbacks();
         assertEquals(List.of(sender, vanilla), f.deliveredIds());
-        assertEquals(List.of(sender, vanilla, offline), f.history.getFirst());
+        assertEquals(List.of(sender, vanilla, offline), f.history.get(0));
     }
 
     @Test void selectedAdminAndForcedGlobalRetainNativeRecipientRestrictionsInHistory() {
@@ -214,7 +214,7 @@ class ChatServiceTest {
             assertTrue(f.deliveries.isEmpty(), route);
             assertTrue(f.history.isEmpty(), route);
             assertEquals(1, f.notices.size(), route);
-            assertTrue(f.notices.getFirst().contains("dmmessenger.format.color"));
+            assertTrue(f.notices.get(0).contains("dmmessenger.format.color"));
         }
     }
 
@@ -238,7 +238,7 @@ class ChatServiceTest {
         f.runCallbacks();
         assertTrue(f.deliveries.isEmpty());
         assertTrue(f.history.isEmpty());
-        assertTrue(f.notices.getFirst().contains("dmmessenger.format.gradient"));
+        assertTrue(f.notices.get(0).contains("dmmessenger.format.gradient"));
     }
 
     private static final class Fixture implements ChatPlatform<String> {

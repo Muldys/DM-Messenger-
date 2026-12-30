@@ -218,12 +218,12 @@ class MessengerStoreTest {
             assertEquals(receiver, messages.findKnownPlayer("muldys").join().uuid());
             assertEquals("Muldys", messages.findKnownPlayer(receiver).join().name());
             assertNull(messages.findKnownPlayer(prefix).join());
-            assertEquals("Muldys", messages.loadDialogs(sender, 10).join().getFirst().peerName());
+            assertEquals("Muldys", messages.loadDialogs(sender, 10).join().get(0).peerName());
             assertFalse(messages.loadPmSettings().join().get(receiver));
             var history = messages.loadHistory(receiver, sender, 0, 10).join();
             assertEquals(1, history.size());
-            assertEquals(receiver, history.getFirst().receiverUuid());
-            assertEquals("original", history.getFirst().body());
+            assertEquals(receiver, history.get(0).receiverUuid());
+            assertEquals("original", history.get(0).body());
         }
     }
 
@@ -246,16 +246,16 @@ class MessengerStoreTest {
 
             var bobDialogs = ms.loadDialogs(bob, 10).join();
             assertEquals(1, bobDialogs.size());
-            assertEquals(2, bobDialogs.getFirst().unreadCount());
+            assertEquals(2, bobDialogs.get(0).unreadCount());
 
             var latestPage = ms.loadHistory(bob, alice, 0L, 2).join();
             assertEquals(2, latestPage.size());
             assertEquals("Привет 2", latestPage.get(0).body());
             assertEquals("Ответ 3", latestPage.get(1).body());
 
-            var olderPage = ms.loadHistory(bob, alice, latestPage.getFirst().id(), 2).join();
+            var olderPage = ms.loadHistory(bob, alice, latestPage.get(0).id(), 2).join();
             assertEquals(1, olderPage.size());
-            assertEquals("Привет 1", olderPage.getFirst().body());
+            assertEquals("Привет 1", olderPage.get(0).body());
 
             int marked = ms.markDialogRead(bob, alice).join();
             assertEquals(2, marked);
@@ -276,9 +276,9 @@ class MessengerStoreTest {
             ms.saveMessage(alice, "Alice", bob, "BuilderBob", "hi", null, false).join();
             var found = ms.searchKnownPlayers("builder", alice, 10).join();
             assertEquals(1, found.size());
-            assertEquals("BuilderBob", found.getFirst().name());
+            assertEquals("BuilderBob", found.get(0).name());
             assertTrue(ms.searchKnownPlayers("builder", bob, 10).join().isEmpty());
-            assertEquals(found.getFirst(), ms.findKnownPlayer("builderbob").join());
+            assertEquals(found.get(0), ms.findKnownPlayer("builderbob").join());
             assertNull(ms.findKnownPlayer("builder").join());
         }
     }

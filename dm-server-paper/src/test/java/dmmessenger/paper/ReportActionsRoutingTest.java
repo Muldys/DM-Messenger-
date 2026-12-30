@@ -7,13 +7,18 @@ import dmmessenger.moderation.ModerationRepository.ReportSummary;
 import dmmessenger.security.RequestGuard;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
-import org.bukkit.OfflinePlayer;
 import org.bukkit.Server;
 import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.zip.GZIPOutputStream;
 
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReportActionsRoutingTest {
+    @TempDir static Path directory;
     @Test void reportFloodWithExhaustedWriteBudgetDoesNotReachLookupOrPersistence() {
         Fixture f = new Fixture();
         for (int i = 0; i < 4; i++) assertTrue(f.guard.allow(f.moderatorId, RequestGuard.Action.GROUP_WRITE));
@@ -114,21 +120,21 @@ class ReportActionsRoutingTest {
         Fixture f = new Fixture();
         f.online.remove(f.targetId);
         Location saved = new Location(f.world, 321, 45, 654);
-        f.savedPositions.put(f.targetId, saved);
+        f.savePosition(f.targetId, saved);
         f.actions.teleport(f.moderator, "1", false, () -> true, () -> f.closed++);
         f.lookup.complete(f.report(true)); f.drain();
         assertEquals(saved, f.movedTo); assertEquals(1, f.closed);
-        assertEquals(f.targetId, f.lastOfflineLookup); assertTrue(f.notices.isEmpty());
+        assertTrue(f.notices.isEmpty());
     }
 
     @Test void offlineAuthorUsesAuthorsSavedLocationAndUnknownPositionDoesNotTeleport() {
         Fixture f = new Fixture();
         f.online.remove(f.authorId);
         Location saved = new Location(f.world, -25, 100, -30);
-        f.savedPositions.put(f.authorId, saved);
+        f.savePosition(f.authorId, saved);
         f.actions.teleport(f.moderator, "1", true, () -> true, () -> f.closed++);
         f.lookup.complete(f.report(true)); f.drain();
-        assertEquals(saved, f.movedTo); assertEquals(f.authorId, f.lastOfflineLookup);
+        assertEquals(saved, f.movedTo);
         Fixture unknown = new Fixture();
         unknown.online.remove(unknown.targetId);
         unknown.actions.teleport(unknown.moderator, "1", false, () -> true, () -> unknown.closed++);
@@ -139,7 +145,16 @@ class ReportActionsRoutingTest {
     @Test void malformedLastSavedCoordinatesAreRejected() {
         Fixture f = new Fixture();
         f.online.remove(f.targetId);
-        f.savedPositions.put(f.targetId, new Location(f.world, Double.NaN, 64, 0));
+        f.savePosition(f.targetId, new Location(f.world, Double.NaN, 64, 0));
+        f.actions.teleport(f.moderator, "1", false, () -> true, () -> f.closed++);
+        f.lookup.complete(f.report(true)); f.drain();
+        assertNull(f.movedTo); assertEquals(0, f.closed); assertEquals(1, f.notices.size());
+    }
+
+    @Test void unloadedSavedWorldDoesNotTeleportToDifferentOverworld() {
+        Fixture f = new Fixture();
+        f.online.remove(f.targetId);
+        f.savePosition(f.targetId, new Location(f.world, 321, 45, 654), UUID.randomUUID());
         f.actions.teleport(f.moderator, "1", false, () -> true, () -> f.closed++);
         f.lookup.complete(f.report(true)); f.drain();
         assertNull(f.movedTo); assertEquals(0, f.closed); assertEquals(1, f.notices.size());
@@ -171,13 +186,13 @@ class ReportActionsRoutingTest {
     }
 
     private static final class Fixture implements ReportActions.Context {
-        final UUID moderatorId = UUID.randomUUID(), targetId = UUID.randomUUID(), authorId = UUID.randomUUID();
+        final UUID moderatorId = UUID.randomUUID(), targetId = UUID.randomUUID(), authorId = UUID.randomUUID(), worldId = UUID.randomUUID();
         final ConfigSnapshot config = new ConfigSnapshot(null, Map.of(), List.of(), Map.of("command.no_permission", "denied"), Map.of(), Map.of());
         final RequestGuard guard = new RequestGuard(config.security(), () -> 0L);
         final Set<String> permissions = new HashSet<>(Set.of("dmmessenger.report.view.all", "dmmessenger.report.create",
                 "dmmessenger.report.status", "dmmessenger.report.teleport"));
         final Map<UUID, Player> online = new HashMap<>();
-        final Map<UUID, Location> savedPositions = new HashMap<>();
+        final Path folder = directory.resolve(UUID.randomUUID().toString());
         final List<Runnable> callbacks = new ArrayList<>();
         final List<String> notices = new ArrayList<>();
         final CompletableFuture<KnownPlayer> known = new CompletableFuture<>();
@@ -186,20 +201,12 @@ class ReportActionsRoutingTest {
         final World world = proxy(World.class, (method, args) -> switch (method) {
             case "getKey" -> NamespacedKey.minecraft("overworld");
             case "getEnvironment" -> World.Environment.NORMAL;
+            case "getWorldFolder" -> folder.toFile();
             default -> throw new UnsupportedOperationException(method);
         });
         final Server server = proxy(Server.class, (method, args) -> switch (method) {
             case "getPlayer" -> { lastPlayerLookup = (UUID) args[0]; yield online.get(this.lastPlayerLookup); }
-            case "getOfflinePlayer" -> {
-                lastOfflineLookup = (UUID) args[0];
-                UUID uuid = (UUID) args[0];
-                yield proxy(OfflinePlayer.class, (methodName, arguments) -> switch (methodName) {
-                    case "getLocation" -> savedPositions.get(uuid);
-                    case "getUniqueId" -> uuid;
-                    default -> throw new UnsupportedOperationException(methodName);
-                });
-            }
-            case "getWorld" -> world;
+            case "getWorld" -> args[0] instanceof UUID id ? (id.equals(worldId) ? world : null) : world;
             case "getWorlds" -> List.of(world);
             default -> throw new UnsupportedOperationException(method);
         });
@@ -218,12 +225,33 @@ class ReportActionsRoutingTest {
         });
         final ReportActions actions = new ReportActions(this);
         String createdBody, createdTargetName, expectedStatus;
-        UUID createdTarget, lastPlayerLookup, lastOfflineLookup;
+        UUID createdTarget, lastPlayerLookup;
         double createdX;
         int nameLookups, closed, refreshed;
         Location movedTo;
 
         Fixture() { online.put(moderatorId, moderator); online.put(targetId, target); online.put(authorId, author); }
+        void savePosition(UUID uuid, Location location) {
+            savePosition(uuid, location, null);
+        }
+        void savePosition(UUID uuid, Location location, UUID worldId) {
+            try {
+                Path players = folder.resolve("playerdata"); Files.createDirectories(players);
+                try (var out = new DataOutputStream(new GZIPOutputStream(Files.newOutputStream(players.resolve(uuid + ".dat"))))) {
+                    out.writeByte(10); out.writeUTF("");
+                    out.writeByte(8); out.writeUTF("Dimension"); out.writeUTF("minecraft:overworld");
+                    out.writeByte(9); out.writeUTF("Pos"); out.writeByte(6); out.writeInt(3);
+                    out.writeDouble(location.getX()); out.writeDouble(location.getY()); out.writeDouble(location.getZ());
+                    out.writeByte(9); out.writeUTF("Rotation"); out.writeByte(5); out.writeInt(2);
+                    out.writeFloat(location.getYaw()); out.writeFloat(location.getPitch());
+                    if (worldId != null) {
+                        out.writeByte(4); out.writeUTF("WorldUUIDMost"); out.writeLong(worldId.getMostSignificantBits());
+                        out.writeByte(4); out.writeUTF("WorldUUIDLeast"); out.writeLong(worldId.getLeastSignificantBits());
+                    }
+                    out.writeByte(0);
+                }
+            } catch (IOException error) { throw new UncheckedIOException(error); }
+        }
         Player player(UUID uuid, String name) {
             return proxy(Player.class, (method, args) -> switch (method) {
                 case "getUniqueId" -> uuid;
@@ -255,13 +283,12 @@ class ReportActionsRoutingTest {
     }
 
     private interface Call { Object invoke(String name, Object[] args); }
-    @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, Call call) {
-        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> switch (method.getName()) {
-            case "equals" -> proxy == args[0];
-            case "hashCode" -> System.identityHashCode(proxy);
-            case "toString" -> type.getSimpleName() + "Stub";
-            default -> call.invoke(method.getName(), args);
+        // JDK 17 reflection proxies initialize unrelated Bukkit registry classes.
+        return org.mockito.Mockito.mock(type, invocation -> {
+            var method = invocation.getMethod();
+            var args = invocation.getArguments();
+            return call.invoke(method.getName(), args);
         });
     }
 }

@@ -22,7 +22,7 @@ final class FallbackChatHistory {
         var messages = conversations.computeIfAbsent(peer, ignored -> new ArrayList<>());
         messages.add(entry);
         components.put(entry.id(), text.copy());
-        if (messages.size() > 200) components.remove(messages.removeFirst().id());
+        if (messages.size() > 200) components.remove(messages.remove(0).id());
         return entry;
     }
 

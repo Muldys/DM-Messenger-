@@ -13,8 +13,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.resources.DefaultPlayerSkin;
@@ -32,17 +32,17 @@ public final class LiveVoiceHud {
 
     private LiveVoiceHud() { }
 
-    public static void render(GuiGraphicsExtractor context) {
+    public static void render(GuiGraphics context) {
         var client = Minecraft.getInstance();
         if (client.player == null || !LiveVoiceClientController.connected()) {
             ROSTER.clear();
             return;
         }
-        if (client.gui.hud.isHidden()) return;
+        if (client.options.hideGui) return;
         if (ClientHudSettings.speakerHeads()) renderSpeakers(context, client);
         else ROSTER.clear();
         if (!ClientHudSettings.voiceIndicators()) return;
-        if (client.gui.screen() != null) return;
+        if (client.screen != null) return;
         boolean deafened = LiveVoiceClientController.deafened();
         int width = deafened ? 23 : 10;
         int x = (context.guiWidth() - width) / 2;
@@ -55,7 +55,7 @@ public final class LiveVoiceHud {
         if (deafened) icon(context, x + 13, y, DEAFENED, RED);
     }
 
-    private static void renderSpeakers(GuiGraphicsExtractor context, Minecraft client) {
+    private static void renderSpeakers(GuiGraphics context, Minecraft client) {
         var handler = client.getConnection();
         if (handler == null) { ROSTER.clear(); return; }
         var talking = new HashSet<>(LiveVoiceClientController.speakingPlayers());
@@ -72,8 +72,8 @@ public final class LiveVoiceHud {
             // Proximity HUD contains only audible recent speakers, never the full player list.
             talking.stream().sorted().forEach(id -> {
                 var player = handler.getPlayerInfo(id);
-                String name = player != null ? player.getProfile().name()
-                        : id.equals(self) ? client.player.getGameProfile().name() : "";
+                String name = player != null ? player.getProfile().getName()
+                        : id.equals(self) ? client.player.getGameProfile().getName() : "";
                 members.add(new VoiceHudRoster.Member(id, name, false, false));
             });
         }
@@ -88,38 +88,38 @@ public final class LiveVoiceHud {
             var player = handler.getPlayerInfo(member.id());
             if (entry.speaking()) {
                 context.fill(x - 2, y - 2, x + HEAD_SIZE + 2, y + HEAD_SIZE + 2, 0xA0000000);
-                context.outline(x - 1, y - 1, HEAD_SIZE + 2, HEAD_SIZE + 2, theme.accent());
+                context.renderOutline(x - 1, y - 1, HEAD_SIZE + 2, HEAD_SIZE + 2, theme.accent());
             }
-            PlayerFaceExtractor.extractRenderState(context, player == null ? DefaultPlayerSkin.get(member.id())
-                    : player.getSkin(), x, y, HEAD_SIZE);
+            PlayerFaceRenderer.draw(context, player == null ? DefaultPlayerSkin.getDefaultSkin(member.id())
+                    : player.getSkinLocation(), x, y, HEAD_SIZE);
             if (member.muted() || member.deafened()) {
                 context.fill(x + HEAD_SIZE - 4, y + HEAD_SIZE - 4, x + HEAD_SIZE, y + HEAD_SIZE, RED);
             }
-            if (client.gui.screen() != null && mouseX >= x && mouseX < x + HEAD_SIZE
+            if (client.screen != null && mouseX >= x && mouseX < x + HEAD_SIZE
                     && mouseY >= y && mouseY < y + HEAD_SIZE) hovered = member;
             y += HEAD_SIZE + HEAD_GAP;
         }
         if (hovered != null && !hovered.name().isBlank()) {
             String state = hovered.deafened() ? ModText.tr(" (звук выключен)", " (deafened)")
                     : hovered.muted() ? ModText.tr(" (микрофон выключен)", " (muted)") : "";
-            context.setTooltipForNextFrame(client.font, Component.literal(hovered.name() + state), mouseX, mouseY);
+            context.renderTooltip(client.font, Component.literal(hovered.name() + state), mouseX, mouseY);
         }
     }
 
-    private static void icon(GuiGraphicsExtractor context, int x, int y, int[] glyph, int color) {
-        context.pose().pushMatrix();
-        context.pose().translate(x, y);
-        context.pose().scale(.4F, .4F);
+    private static void icon(GuiGraphics context, int x, int y, int[] glyph, int color) {
+        context.pose().pushPose();
+        context.pose().translate(x, y, 0);
+        context.pose().scale(.4F, .4F, 1);
         // Keep the full coverage raster while reducing only its on-screen size.
         drawGlyph(context, -1, 0, glyph, 0xB0000000);
         drawGlyph(context, 1, 0, glyph, 0xB0000000);
         drawGlyph(context, 0, -1, glyph, 0xB0000000);
         drawGlyph(context, 0, 1, glyph, 0xB0000000);
         drawGlyph(context, 0, 0, glyph, color);
-        context.pose().popMatrix();
+        context.pose().popPose();
     }
 
-    private static void drawGlyph(GuiGraphicsExtractor context, int left, int top, int[] glyph, int color) {
+    private static void drawGlyph(GuiGraphics context, int left, int top, int[] glyph, int color) {
         for (int row = 0; row < HEIGHT; row++) for (int column = 0; column < WIDTH; column++) {
             int coverage = glyph[row * WIDTH + column];
             if (coverage == 0) continue;

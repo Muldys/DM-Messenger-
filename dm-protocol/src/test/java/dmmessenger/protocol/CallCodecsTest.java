@@ -59,7 +59,7 @@ class CallCodecsTest {
         var snapshot = new CallMessages.CallSnapshot(CallMessages.State.ROOM, CALL, Long.MAX_VALUE, participants, "r".repeat(256));
         var frames = frames(V5Protocol.CALL_SNAPSHOT, snapshot);
         assertEquals(1, frames.size());
-        assertTrue(frames.getFirst().length <= V5Frames.MAX_FRAME_BYTES);
+        assertTrue(frames.get(0).length <= V5Frames.MAX_FRAME_BYTES);
         assertEquals(snapshot, roundTrip(V5Protocol.CALL_SNAPSHOT, snapshot));
         var channel = new CallMessages.CallSnapshot(CallMessages.State.CHANNEL, CALL, 0, participants, "r".repeat(256), true, CALL, null, "general");
         assertEquals(1, frames(V5Protocol.CALL_SNAPSHOT, channel).size());
@@ -204,7 +204,7 @@ class CallCodecsTest {
 
     @Test void oversizedAndTrailingFramedBodiesAndWrongDirectionAreRejected() {
         var invite = new CallMessages.CallAction(CallMessages.Action.INVITE, null, PLAYER, 0, false);
-        byte[] frame = frames(V5Protocol.CALL_ACTION, invite).getFirst();
+        byte[] frame = frames(V5Protocol.CALL_ACTION, invite).get(0);
         var quota = new V5Frames.Quota(2 * V5Protocol.MAX_BODY_BYTES);
         try (var reader = new V5Frames.Reader(V5Protocol.Direction.SERVER_TO_CLIENT, quota)) {
             assertThrows(WireDecodeException.class, () -> reader.accept(frame, true, 0));

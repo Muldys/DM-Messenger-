@@ -93,7 +93,7 @@ public final class ClientMessengerStore {
             }
         } else {
             // Prepend older messages loaded on scroll-up without duplicating existing IDs.
-            long firstExistingId = this.messages.getFirst().id();
+            long firstExistingId = this.messages.get(0).id();
             List<MessengerHistoryPayload.MessageEntry> older = payload.messages().stream()
                     .filter(m -> m.id() < firstExistingId)
                     .toList();
@@ -194,7 +194,7 @@ public final class ClientMessengerStore {
 
     private static net.minecraft.client.gui.screens.Screen openScreen() {
         Minecraft client = Minecraft.getInstance();
-        return client == null ? null : client.gui.screen();
+        return client == null ? null : client.screen;
     }
     public synchronized List<MessengerDialogsPayload.PlayerSearchEntry> searchResults() { return searchResults; }
     public synchronized String activePeerUuid() { return activePeerUuid; }

@@ -19,12 +19,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-/** Packet construction for the explicitly supported Plasmo Voice 2.2.2 client. */
+/** Packet construction for the explicitly supported Plasmo Voice 2.1.17 client. */
 public final class PlasmoPackets {
     public static final String CHANNEL = "plasmo:voice/v2";
     public static final String FLAG_CHANNEL = "plasmo:voice/v2/installed";
-    public static final String CLIENT_VERSION = "2.2.2";
-    public static final String MINECRAFT_VERSION = "26.3";
+    public static final String CLIENT_VERSION = "2.1.17";
+    public static final String MINECRAFT_VERSION = "1.20.1";
     public static final int SAMPLE_RATE = 48_000;
     public static final int BITRATE = 48_000;
     public static final int MTU_SIZE = 1_024;

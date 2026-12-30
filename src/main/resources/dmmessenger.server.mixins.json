@@ -2,7 +2,8 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dmmessenger.mixin",
-  "compatibilityLevel": "JAVA_25",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "dmmessenger.refmap.json",
   "mixins": ["ServerDecoderMixin", "NativeChatCaptureMixin", "NativeChatBroadcastMixin", "CommandSourceStackAccessor", "PlayerListNameMixin"],
   "injectors": {"defaultRequire": 1}
 }

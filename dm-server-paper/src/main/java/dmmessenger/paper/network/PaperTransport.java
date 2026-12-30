@@ -102,20 +102,18 @@ public final class PaperTransport implements PluginMessageListener, Listener, Au
     }
 
     public boolean send(Player player, Object message) {
-        return switch (message) {
-            case Messages.TabsSync value -> send(player, V5Protocol.TABS_SYNC, value);
-            case Messages.OpenGroupsGui value -> send(player, V5Protocol.OPEN_GROUPS_GUI, value);
-            case Messages.GroupsSnapshot value -> send(player, V5Protocol.GROUPS_SNAPSHOT, value);
-            case Messages.GroupDetails value -> send(player, V5Protocol.GROUP_DETAILS, value);
-            case Messages.OpenMessenger value -> send(player, V5Protocol.OPEN_MESSENGER, value);
-            case Messages.MessengerDialogs value -> send(player, V5Protocol.MESSENGER_DIALOGS, value);
-            case Messages.MessengerHistory value -> send(player, V5Protocol.MESSENGER_HISTORY, value);
-            case Messages.MessengerEvent value -> send(player, V5Protocol.MESSENGER_EVENT, value);
-            case Messages.VoiceAvailability value -> send(player, V5Protocol.VOICE_AVAILABILITY, value);
-            case Messages.VoiceData value -> send(player, V5Protocol.VOICE_DATA, value);
-            case CallMessages.CallSnapshot value -> send(player, V5Protocol.CALL_SNAPSHOT, value);
-            default -> throw new IllegalArgumentException("Invalid server message " + message.getClass().getName());
-        };
+        if (message instanceof Messages.TabsSync value) return send(player, V5Protocol.TABS_SYNC, value);
+        if (message instanceof Messages.OpenGroupsGui value) return send(player, V5Protocol.OPEN_GROUPS_GUI, value);
+        if (message instanceof Messages.GroupsSnapshot value) return send(player, V5Protocol.GROUPS_SNAPSHOT, value);
+        if (message instanceof Messages.GroupDetails value) return send(player, V5Protocol.GROUP_DETAILS, value);
+        if (message instanceof Messages.OpenMessenger value) return send(player, V5Protocol.OPEN_MESSENGER, value);
+        if (message instanceof Messages.MessengerDialogs value) return send(player, V5Protocol.MESSENGER_DIALOGS, value);
+        if (message instanceof Messages.MessengerHistory value) return send(player, V5Protocol.MESSENGER_HISTORY, value);
+        if (message instanceof Messages.MessengerEvent value) return send(player, V5Protocol.MESSENGER_EVENT, value);
+        if (message instanceof Messages.VoiceAvailability value) return send(player, V5Protocol.VOICE_AVAILABILITY, value);
+        if (message instanceof Messages.VoiceData value) return send(player, V5Protocol.VOICE_DATA, value);
+        if (message instanceof CallMessages.CallSnapshot value) return send(player, V5Protocol.CALL_SNAPSHOT, value);
+        throw new IllegalArgumentException("Invalid server message " + message.getClass().getName());
     }
 
     public boolean sendTabMessage(Player player, String tabId, Component message) {

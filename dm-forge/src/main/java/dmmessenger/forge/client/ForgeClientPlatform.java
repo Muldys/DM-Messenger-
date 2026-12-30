@@ -6,13 +6,15 @@ import dmmessenger.forge.ForgeNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.KeyMapping;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
-import net.minecraftforge.client.event.SystemMessageReceivedEvent;
+import net.minecraftforge.client.event.ClientChatReceivedEvent;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -23,8 +25,8 @@ import java.util.function.UnaryOperator;
 
 public final class ForgeClientPlatform implements ClientPlatform {
     @Override public boolean externalVoiceClientInstalled() {
-        return net.minecraftforge.fml.ModList.isLoaded("plasmovoice")
-                || net.minecraftforge.fml.ModList.isLoaded("voicechat");
+        return net.minecraftforge.fml.ModList.get().isLoaded("plasmovoice")
+                || net.minecraftforge.fml.ModList.get().isLoaded("voicechat");
     }
     private ClientPacketListener connection;
 
@@ -32,7 +34,7 @@ public final class ForgeClientPlatform implements ClientPlatform {
 
     public static void initialize() { DMMessengerClient.initialize(new ForgeClientPlatform()); }
 
-    @Override public <T extends CustomPacketPayload> void registerPayload(CustomPacketPayload.Type<T> id, StreamCodec<RegistryFriendlyByteBuf, T> codec) {
+    @Override public <T extends CustomPacketPayload> void registerPayload(CustomPacketPayload.Type<T> id, StreamCodec<FriendlyByteBuf, T> codec) {
         ForgeNetwork.registerPayload(id, codec);
     }
     @Override public <T extends CustomPacketPayload> void registerReceiver(CustomPacketPayload.Type<T> id, BiConsumer<T, ClientPacketListener> receiver) {
@@ -43,7 +45,7 @@ public final class ForgeClientPlatform implements ClientPlatform {
         });
     }
     @Override public void onJoin(Consumer<ClientPacketListener> callback) {
-        ClientPlayerNetworkEvent.LoggingIn.BUS.addListener(event -> {
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingIn event) -> {
             ClientPacketListener handler = Minecraft.getInstance().getConnection();
             if (handler == null || handler.getConnection() != event.getConnection()) return;
             connection = handler;
@@ -51,7 +53,7 @@ public final class ForgeClientPlatform implements ClientPlatform {
         });
     }
     @Override public void onDisconnect(Consumer<ClientPacketListener> callback) {
-        ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> {
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
             ClientPacketListener previous = connection;
             if (previous == null || previous.getConnection() != event.getConnection()) return;
             callback.accept(previous);
@@ -59,7 +61,9 @@ public final class ForgeClientPlatform implements ClientPlatform {
         });
     }
     @Override public void onTick(Consumer<Minecraft> callback) {
-        TickEvent.ClientTickEvent.Post.BUS.addListener(event -> callback.accept(Minecraft.getInstance()));
+        MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent event) -> {
+            if (event.phase == TickEvent.Phase.END) callback.accept(Minecraft.getInstance());
+        });
     }
     @Override public boolean canSend(CustomPacketPayload.Type<?> id) {
         return connection != null && connection == Minecraft.getInstance().getConnection()
@@ -74,11 +78,11 @@ public final class ForgeClientPlatform implements ClientPlatform {
             ForgeNetwork.sendVoiceControl(handler.getConnection(), payload);
     }
     @Override public KeyMapping registerKeyBinding(KeyMapping key) {
-        RegisterKeyMappingsEvent.BUS.addListener(event -> event.register(key));
+        FMLJavaModLoadingContext.get().getModEventBus().addListener((RegisterKeyMappingsEvent event) -> event.register(key));
         return key;
     }
     @Override public void modifyGameMessage(UnaryOperator<Component> modifier) {
-        SystemMessageReceivedEvent.BUS.addListener(event -> {
+        MinecraftForge.EVENT_BUS.addListener((ClientChatReceivedEvent.System event) -> {
             event.setMessage(modifier.apply(event.getMessage()));
         });
     }

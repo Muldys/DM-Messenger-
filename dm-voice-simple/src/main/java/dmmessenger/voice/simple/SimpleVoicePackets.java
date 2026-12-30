@@ -14,7 +14,7 @@ import java.util.UUID;
 /** Independent, bounded wire codec for Simple Voice Chat compatibility version 20. */
 public final class SimpleVoicePackets {
     public static final int COMPATIBILITY = 20;
-    public static final String VERSION = "2.6.28+26.3";
+    public static final String VERSION = "1.20.1-2.6.28";
     public static final String REQUEST_SECRET = "voicechat:request_secret", SECRET = "voicechat:secret";
     public static final String UPDATE_STATE = "voicechat:update_state", STATE = "voicechat:state";
     public static final String STATES = "voicechat:states", REMOVE_STATE = "voicechat:remove_state";

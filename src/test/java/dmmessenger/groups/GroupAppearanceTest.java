@@ -41,10 +41,10 @@ class GroupAppearanceTest {
             return Optional.empty();
         }, Style.EMPTY);
         assertEquals(List.of(0x55FFFF, 0x680CC3, 0xD200FF, 0x00FF00, 0x55FFFF), colors);
-        assertFalse(bold.getFirst());
+        assertFalse(bold.get(0));
         assertTrue(bold.get(1));
         assertTrue(bold.get(2));
-        assertFalse(bold.getLast());
+        assertFalse(bold.get(bold.size() - 1));
     }
 
     @Test

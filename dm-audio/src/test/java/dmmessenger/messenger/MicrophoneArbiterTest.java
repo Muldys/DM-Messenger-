@@ -32,7 +32,8 @@ class MicrophoneArbiterTest {
         var attempted = new CountDownLatch(contenders);
         var release = new CountDownLatch(1);
         var winners = new AtomicInteger();
-        try (var workers = Executors.newFixedThreadPool(contenders)) {
+        var workers = Executors.newFixedThreadPool(contenders);
+        try {
             for (int i = 0; i < contenders; i++) workers.submit(() -> {
                 try {
                     start.await();
@@ -48,6 +49,10 @@ class MicrophoneArbiterTest {
                 assertTrue(attempted.await(5, TimeUnit.SECONDS));
                 assertEquals(1, winners.get());
             } finally { release.countDown(); }
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
         }
         assertNull(MicrophoneArbiter.currentOwner());
     }

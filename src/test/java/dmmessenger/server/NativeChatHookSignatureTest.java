@@ -58,7 +58,7 @@ class NativeChatHookSignatureTest {
                 .findFirst().orElseThrow();
         assertEquals(List.of("broadcastChatMessage" + PUBLIC_BROADCAST), annotationValue(inject, "method"));
         assertEquals(Boolean.TRUE, annotationValue(inject, "cancellable"));
-        var at = (AnnotationNode) ((List<?>) annotationValue(inject, "at")).getFirst();
+        var at = (AnnotationNode) ((List<?>) annotationValue(inject, "at")).get(0);
         assertEquals("INVOKE", annotationValue(at, "value"), "HEAD takeover can suppress another mod's authentication handler");
         assertEquals("Lnet/minecraft/server/players/PlayerList;broadcastChatMessage" + PRIVATE_BROADCAST,
                 annotationValue(at, "target"));

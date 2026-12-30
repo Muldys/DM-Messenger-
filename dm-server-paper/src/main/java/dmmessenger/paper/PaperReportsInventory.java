@@ -7,6 +7,8 @@ import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
@@ -111,7 +113,10 @@ final class PaperReportsInventory implements PaperReportsMenu.View {
                 .append(text(" (" + count + ")", MUTED).decoration(TextDecoration.BOLD, false)),
                 List.of(text(selected ? "✔ Выбрана эта категория" : "Нажмите, чтобы отфильтровать", selected ? GREEN : HINT)));
         var meta = item.getItemMeta();
-        meta.setEnchantmentGlintOverride(selected);
+        if (selected) {
+            meta.addEnchant(Enchantment.DURABILITY, 1, true);
+            meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+        }
         item.setItemMeta(meta);
         return item;
     }

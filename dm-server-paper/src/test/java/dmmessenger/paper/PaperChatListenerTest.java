@@ -169,7 +169,7 @@ class PaperChatListenerTest {
             f.listener.submit(sender, "group:7", "next private body");
             f.listener.drain();
             assertEquals(1, f.deliveries.size());
-            assertEquals("group:7", f.deliveries.getFirst().tab());
+            assertEquals("group:7", f.deliveries.get(0).tab());
         } finally {
             handlers.unregister(own);
             handlers.unregister(auth);
@@ -201,9 +201,9 @@ class PaperChatListenerTest {
             f.listener.submit(sender, "group:7", "accepted group body");
             f.listener.drain();
             assertEquals(1, f.deliveries.size());
-            assertEquals("edited by auth", f.deliveries.getFirst().text());
-            assertEquals("group:7", f.deliveries.getFirst().tab());
-            assertFalse(f.deliveries.getFirst().viewers().contains(f.ids.get(denied)));
+            assertEquals("edited by auth", f.deliveries.get(0).text());
+            assertEquals("group:7", f.deliveries.get(0).tab());
+            assertFalse(f.deliveries.get(0).viewers().contains(f.ids.get(denied)));
         } finally {
             handlers.unregister(own);
             handlers.unregister(auth);
@@ -231,7 +231,7 @@ class PaperChatListenerTest {
             f.listener.submit(sender, "general", "hello");
             f.listener.drain();
             assertEquals(1, f.deliveries.size());
-            assertEquals("accepted after login", f.deliveries.getFirst().text());
+            assertEquals("accepted after login", f.deliveries.get(0).text());
         } finally {
             handlers.unregister(own);
             handlers.unregister(auth);
@@ -340,8 +340,8 @@ class PaperChatListenerTest {
         f.beforeLegacy = event -> event.setMessage("legacy filtered body");
         f.listener.submit(sender, "group:7", "raw group body");
         f.listener.drain();
-        assertEquals("group:7", f.deliveries.getFirst().tab());
-        assertEquals("legacy filtered body", f.deliveries.getFirst().text());
+        assertEquals("group:7", f.deliveries.get(0).tab());
+        assertEquals("legacy filtered body", f.deliveries.get(0).text());
     }
 
     @Test void cancelledAuthPasswordNeverReachesDmDelivery() {
@@ -366,7 +366,7 @@ class PaperChatListenerTest {
         f.before = event -> { };
         f.listener.submit(sender, "general:global", "hello after login");
         f.listener.drain();
-        assertEquals("general:global", f.deliveries.getFirst().tab());
+        assertEquals("general:global", f.deliveries.get(0).tab());
     }
 
     @Test void vanillaPasswordRetainsDeniedStateAcrossAsyncAndSynchronousAuth() {
@@ -434,7 +434,7 @@ class PaperChatListenerTest {
                 f.listener.finishStartupRegistration();
                 var lowest = java.util.Arrays.stream(handlers.getRegisteredListeners())
                         .filter(registration -> registration.getPriority() == EventPriority.LOWEST).toList();
-                assertSame(capture, lowest.getFirst());
+                assertSame(capture, lowest.get(0));
             } finally {
                 handlers.unregister(auth);
                 handlers.unregister(capture);
@@ -455,7 +455,7 @@ class PaperChatListenerTest {
         f.listener.submit(sender, "general", "new admission");
         f.epochs.put(receiver, 2L);
         f.listener.drain();
-        assertEquals(List.of(f.ids.get(sender)), f.deliveries.getFirst().viewers());
+        assertEquals(List.of(f.ids.get(sender)), f.deliveries.get(0).viewers());
     }
 
     @Test void commandsInvalidTargetsOversizeAndDisconnectedSendersNeverReachNativeDispatch() {
@@ -483,7 +483,7 @@ class PaperChatListenerTest {
         f.listener.chat(vanilla);
         finish(vanilla);
         f.listener.drain();
-        assertEquals("admin", f.deliveries.getFirst().tab());
+        assertEquals("admin", f.deliveries.get(0).tab());
         assertNull(f.deliveries.get(1).tab());
     }
 
@@ -497,7 +497,7 @@ class PaperChatListenerTest {
         f.original = java.util.function.UnaryOperator.identity();
         f.listener.submit(sender, "group:7", "next private group body");
         f.listener.drain();
-        assertEquals("group:7", f.deliveries.getFirst().tab());
+        assertEquals("group:7", f.deliveries.get(0).tab());
     }
 
     @Test void synchronousAuthSeesUnchangedPlayerViewersAndCanCancelOrRewriteBeforeTakeover() {
@@ -529,8 +529,8 @@ class PaperChatListenerTest {
             finish(accepted);
             f.drain();
             assertEquals(1, f.deliveries.size());
-            assertEquals("sync-filtered body", f.deliveries.getFirst().text());
-            assertEquals(Set.of(f.sessions.get(sender), f.sessions.get(allowed)), Set.copyOf(f.deliveries.getFirst().viewers()));
+            assertEquals("sync-filtered body", f.deliveries.get(0).text());
+            assertEquals(Set.of(f.sessions.get(sender), f.sessions.get(allowed)), Set.copyOf(f.deliveries.get(0).viewers()));
             assertTrue(f.warnings.isEmpty());
         } finally {
             handlers.unregister(auth);
@@ -552,11 +552,11 @@ class PaperChatListenerTest {
         try {
             f.listener.submit(sender, "group:7", "group message");
             assertTrue(f.deliveries.isEmpty());
-            java.util.concurrent.CompletableFuture.runAsync(callbacks.removeFirst()).join();
+            java.util.concurrent.CompletableFuture.runAsync(callbacks.remove(0)).join();
             f.listener.drain();
             assertEquals(1, f.deliveries.size());
-            assertEquals("group:7", f.deliveries.getFirst().tab(), "a group message must never become public chat");
-            assertEquals("edited group message", f.deliveries.getFirst().text());
+            assertEquals("group:7", f.deliveries.get(0).tab(), "a group message must never become public chat");
+            assertEquals("edited group message", f.deliveries.get(0).text());
         } finally { ChatEvent.getHandlerList().unregister(editor); }
     }
 
@@ -572,14 +572,14 @@ class PaperChatListenerTest {
         try {
             f.beforeSync = event -> event.setCancelled(true);
             f.listener.submit(sender, "group:7", "cancelled group message");
-            java.util.concurrent.CompletableFuture.runAsync(callbacks.removeFirst()).join();
+            java.util.concurrent.CompletableFuture.runAsync(callbacks.remove(0)).join();
             f.listener.drain();
             assertTrue(f.deliveries.isEmpty());
 
             f.beforeSync = event -> { };
             f.listener.submit(sender, "group:7", "old group admission");
             f.epochs.put(sender, 2L);
-            java.util.concurrent.CompletableFuture.runAsync(callbacks.removeFirst()).join();
+            java.util.concurrent.CompletableFuture.runAsync(callbacks.remove(0)).join();
             f.listener.drain();
             assertTrue(f.deliveries.isEmpty());
         } finally { ChatEvent.getHandlerList().unregister(editor); }

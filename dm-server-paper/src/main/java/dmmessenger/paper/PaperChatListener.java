@@ -198,7 +198,7 @@ final class PaperChatListener implements Listener {
             var lowest = java.util.Arrays.stream(handlers.getRegisteredListeners())
                     .filter(registration -> registration.getPriority() == EventPriority.LOWEST).toList();
             var capture = lowest.stream().filter(registration -> registration.getListener() == this).findFirst().orElse(null);
-            if (capture == null || lowest.getFirst() == capture) return;
+            if (capture == null || lowest.get(0) == capture) return;
             lowest.forEach(handlers::unregister);
             handlers.register(capture);
             lowest.stream().filter(registration -> registration != capture).forEach(handlers::register);

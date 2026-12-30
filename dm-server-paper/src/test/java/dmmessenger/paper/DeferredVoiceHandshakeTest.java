@@ -17,7 +17,7 @@ class DeferredVoiceHandshakeTest {
         assertTrue(received.isEmpty());
         queue.drain(5, (player, owner) -> player.equals(id) && owner == connection, received::add);
         assertEquals(1, received.size());
-        assertArrayEquals(new byte[]{0, 0, 0, 20}, received.getFirst().payload());
+        assertArrayEquals(new byte[]{0, 0, 0, 20}, received.get(0).payload());
         queue.drain(6, (player, owner) -> true, received::add);
         assertEquals(1, received.size(), "No second authentication from one request");
     }
@@ -31,7 +31,7 @@ class DeferredVoiceHandshakeTest {
         queue.remove(id);
         queue.offer(id, fresh, new byte[]{0, 0, 0, 20}, 2);
         queue.drain(3, (player, owner) -> owner == fresh, received::add);
-        assertSame(fresh, received.getFirst().connection());
+        assertSame(fresh, received.get(0).connection());
         queue.offer(id, fresh, new byte[]{0, 0, 0, 20}, 4);
         queue.drain(204, (player, owner) -> true, received::add);
         assertEquals(1, received.size());

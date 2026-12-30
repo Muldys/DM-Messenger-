@@ -3,10 +3,10 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.WireLimits;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import dmmessenger.protocol.V4Codecs;
 
 /**
@@ -15,9 +15,9 @@ import dmmessenger.protocol.V4Codecs;
 public record VoiceSendPayload(String targetUuid, int durationMs, byte[] audioData) implements CustomPacketPayload {
     public static final int MAX_BYTES = WireLimits.MAX_VOICE_BYTES;
 
-    public static final Type<VoiceSendPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "voice_send"));
+    public static final Type<VoiceSendPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "voice_send"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
+    public static final StreamCodec<FriendlyByteBuf, VoiceSendPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.VOICE_SEND, VoiceSendPayload::toProtocol, VoiceSendPayload::fromProtocol
     );
 

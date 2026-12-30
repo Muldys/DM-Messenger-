@@ -11,7 +11,7 @@ import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.GuiMessage;
 import net.minecraft.network.chat.Component;
 
 /** Session-only native chat. Never interprets server-formatted messages as private conversations. */
@@ -35,7 +35,7 @@ public final class ClientFallbackMessenger {
             if (++ticks % 20 == 0) refreshDialogs();
             if (ticks >= 60 && !noticed && client.player != null) {
                 noticed = true;
-                client.gui.hud.getChat().addClientSystemMessage(Component.literal(
+                client.gui.getChat().addMessage(Component.literal(
                         tr("[DM Messenger] Серверный DM Messenger недоступен: работает общий чат. Группы и голосовые сообщения недоступны; ЛС зависят от команд сервера.",
                                 "[DM Messenger] Server DM Messenger is unavailable: general chat works. Groups and recorded messages are unavailable; private messages require a server command.")));
             }
@@ -64,7 +64,7 @@ public final class ClientFallbackMessenger {
         }
         reset();
         var client = Minecraft.getInstance();
-        if (wasFallback && client != null && client.gui.screen() instanceof MessengerScreen screen) {
+        if (wasFallback && client != null && client.screen instanceof MessengerScreen screen) {
             screen.onServerReady();
         }
     }
@@ -97,10 +97,10 @@ public final class ClientFallbackMessenger {
             case "OPEN_BY_NAME" -> {
                 PlayerInfo player = connection.getPlayerInfo(text);
                 if (player != null) {
-                    String uuid = player.getProfile().id().toString();
-                    ClientMessengerStore.get().selectPeer(uuid, player.getProfile().name());
+                    String uuid = player.getProfile().getId().toString();
+                    ClientMessengerStore.get().selectPeer(uuid, player.getProfile().getName());
                     showHistory(uuid);
-                    Minecraft.getInstance().gui.setScreen(new MessengerScreen());
+                    Minecraft.getInstance().setScreen(new MessengerScreen());
                 }
             }
             default -> { }
@@ -112,7 +112,7 @@ public final class ClientFallbackMessenger {
         if (!active() || peer == null || peer.isEmpty()) return false;
         if (peer.equals("general")) return true;
         PlayerInfo player = player(peer);
-        return player != null && FallbackCommandSupport.safePlayerName(player.getProfile().name()) && !privateCommand().isEmpty();
+        return player != null && FallbackCommandSupport.safePlayerName(player.getProfile().getName()) && !privateCommand().isEmpty();
     }
 
     public static String status(String peer) {
@@ -125,7 +125,7 @@ public final class ClientFallbackMessenger {
     public static String status(String peer, String text) {
         if (canMessage(peer) && text != null && !text.isBlank() && !canSendText(peer, text)) {
             int limit = peer.equals("general") ? 256
-                    : FallbackCommandSupport.privateMessageLimit(privateCommand(), player(peer).getProfile().name());
+                    : FallbackCommandSupport.privateMessageLimit(privateCommand(), player(peer).getProfile().getName());
             return tr("Максимум ", "Maximum ") + limit
                     + tr(" символов; переводы строк и управляющие символы запрещены", " characters; newlines and control characters are unsupported");
         }
@@ -135,7 +135,7 @@ public final class ClientFallbackMessenger {
     public static boolean canSendText(String peer, String text) {
         if (!canMessage(peer) || !FallbackCommandSupport.safeMessage(text)) return false;
         return peer.equals("general") || !FallbackCommandSupport.composePrivateMessage(privateCommand(),
-                player(peer).getProfile().name(), text).isEmpty();
+                player(peer).getProfile().getName(), text).isEmpty();
     }
 
     public static boolean sendText(String peer, String text) {
@@ -147,7 +147,7 @@ public final class ClientFallbackMessenger {
             String command = privateCommand();
             PlayerInfo recipient = player(peer);
             if (command.isEmpty() || recipient == null) return false;
-            String composed = FallbackCommandSupport.composePrivateMessage(command, recipient.getProfile().name(), text);
+            String composed = FallbackCommandSupport.composePrivateMessage(command, recipient.getProfile().getName(), text);
             if (composed.isEmpty()) return false;
             connection.sendCommand(composed);
             append(peer, Component.literal(text), true);
@@ -169,7 +169,7 @@ public final class ClientFallbackMessenger {
         var entry = history.append(peer, text, outgoing, System.currentTimeMillis());
         if (peer.equals(ClientMessengerStore.get().activePeerUuid())) {
             ClientMessengerStore.get().replaceLocalHistory(peer, name(peer), history.entries(peer));
-            if (Minecraft.getInstance().gui.screen() instanceof MessengerScreen screen) screen.onNewMessage(entry);
+            if (Minecraft.getInstance().screen instanceof MessengerScreen screen) screen.onNewMessage(entry);
         }
     }
 
@@ -185,11 +185,11 @@ public final class ClientFallbackMessenger {
                 tr("Обычный чат сервера · только этот сеанс", "Native server chat · this session only"), 0, 0));
         var client = Minecraft.getInstance();
         connection.getOnlinePlayers().stream()
-                .filter(info -> client.player == null || !info.getProfile().id().equals(client.player.getUUID()))
-                .sorted(Comparator.comparing(info -> info.getProfile().name(), String.CASE_INSENSITIVE_ORDER))
+                .filter(info -> client.player == null || !info.getProfile().getId().equals(client.player.getUUID()))
+                .sorted(Comparator.comparing(info -> info.getProfile().getName(), String.CASE_INSENSITIVE_ORDER))
                 .limit(512).forEach(info -> {
-                    String uuid = info.getProfile().id().toString();
-                    String name = info.getProfile().name();
+                    String uuid = info.getProfile().getId().toString();
+                    String name = info.getProfile().getName();
                     dialogs.add(new MessengerDialogsPayload.DialogEntry(uuid, name, "", true, "", 0, 0));
                     if (name.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT)))
                         search.add(new MessengerDialogsPayload.PlayerSearchEntry(uuid, name, "", true));
@@ -209,6 +209,6 @@ public final class ClientFallbackMessenger {
     private static String name(String peer) {
         if (peer.equals("general")) return tr("Общий чат", "General chat");
         PlayerInfo player = player(peer);
-        return player == null ? "" : player.getProfile().name();
+        return player == null ? "" : player.getProfile().getName();
     }
 }

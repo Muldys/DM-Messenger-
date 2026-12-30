@@ -1,8 +1,5 @@
 package dmmessenger.client.ui;
 
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.KeyEvent;
 import static dmmessenger.client.ui.ModText.tr;
 
 import dmmessenger.client.network.ClientTransport;
@@ -20,7 +17,7 @@ import dmmessenger.groups.GroupAppearance;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
@@ -190,8 +187,13 @@ public final class GroupsScreen extends Screen {
         }
     }
 
-    @Override
-    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    @Override public void tick() {
+        if (primaryInput != null) primaryInput.tick();
+        if (secondaryInput != null) secondaryInput.tick();
+        textColorPicker.tick();
+    }
+
+    private void drawBackdrop(GuiGraphics context, int mouseX, int mouseY, float delta) {
         int px = (this.width - PANEL_W) / 2;
         int py = (this.height - PANEL_H) / 2;
         int dim = 0x70080C12;
@@ -202,7 +204,8 @@ public final class GroupsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics ctx, int mouseX, int mouseY, float delta) {
+        drawBackdrop(ctx, mouseX, mouseY, delta);
         this.buttons.clear();
         this.palette = MessengerScreen.theme();
 
@@ -231,7 +234,7 @@ public final class GroupsScreen extends Screen {
         renderStatusBanner(ctx, px, py);
         renderButtons(ctx, pendingAdminDeleteId > 0 || emojiPickerOpen || textColorPicker.isOpen() ? -1 : mouseX,
                 pendingAdminDeleteId > 0 || emojiPickerOpen || textColorPicker.isOpen() ? -1 : mouseY);
-        super.extractRenderState(ctx, mouseX, mouseY, delta);
+        super.render(ctx, mouseX, mouseY, delta);
         if (this.view == View.BROWSE && this.pendingAdminDeleteId > 0) {
             renderAdminDeleteModal(ctx, px, py, mouseX, mouseY);
         }
@@ -252,15 +255,15 @@ public final class GroupsScreen extends Screen {
         return palette.shadowText() ? palette.datePillText() : palette.muted();
     }
 
-    private void fillBackground(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
+    private void fillBackground(GuiGraphics ctx, int x, int y, int w, int h, int color) {
         ChatUiRenderer.fillRoundedRect(ctx, x, y, w, h, background(color));
     }
 
-    private void drawText(GuiGraphicsExtractor ctx, String value, int x, int y, int color) {
-        ctx.text(this.font, value, x, y, color, palette.shadowText());
+    private void drawText(GuiGraphics ctx, String value, int x, int y, int color) {
+        ctx.drawString(this.font, value, x, y, color, palette.shadowText());
     }
 
-    private void drawCenteredText(GuiGraphicsExtractor ctx, String value, int centerX, int y, int color) {
+    private void drawCenteredText(GuiGraphics ctx, String value, int centerX, int y, int color) {
         drawText(ctx, value, centerX - this.font.width(value) / 2, y, color);
     }
 
@@ -269,7 +272,7 @@ public final class GroupsScreen extends Screen {
         return this.font.plainSubstrByWidth(value, Math.max(8, maxWidth - 8)) + "...";
     }
 
-    private void renderFields(GuiGraphicsExtractor ctx) {
+    private void renderFields(GuiGraphics ctx) {
         for (EditBox field : new EditBox[]{this.primaryInput, this.secondaryInput}) {
             if (field == null || !field.visible) continue;
             field.setBordered(false);
@@ -282,7 +285,7 @@ public final class GroupsScreen extends Screen {
         }
     }
 
-    private void renderMain(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderMain(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         var store = ClientGroupsStore.get();
         List<GroupsSnapshotPayload.GroupEntry> myGroups = store.myGroups();
         int count = myGroups.size();
@@ -337,7 +340,7 @@ public final class GroupsScreen extends Screen {
         });
     }
 
-    private void renderCreate(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderCreate(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         addBtn(px + PANEL_W - 60, py + 61, 20, 20, "palette", STYLE_SECONDARY, true, this::openTextColorPicker);
         addBtn(px + PANEL_W - 36, py + 61, 20, 20, "☺", STYLE_SECONDARY, true,
                 () -> this.emojiPickerOpen = true);
@@ -351,7 +354,7 @@ public final class GroupsScreen extends Screen {
         int counterColor = len == 0 ? secondaryText() : (len >= MAX_NAME_LEN ? 0xFFF2C964 : palette.online());
         drawText(ctx, counter,
                 px + PANEL_W - 18 - this.font.width(counter), py + 48, counterColor);
-        if (!rawName.isBlank()) ctx.text(this.font,
+        if (!rawName.isBlank()) ctx.drawString(this.font,
                 ChatUiRenderer.clipText(this.font, GroupAppearance.renderName(rawName, GroupAppearance.DEFAULT_COLOR), PANEL_W - 36), px + 18, py + 81,
                 palette.text(), palette.shadowText());
 
@@ -382,7 +385,7 @@ public final class GroupsScreen extends Screen {
         });
     }
 
-    private void renderBrowse(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderBrowse(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         drawText(ctx, tr("Поиск групп", "Search Groups"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
@@ -463,14 +466,14 @@ public final class GroupsScreen extends Screen {
         addBtn(px + 16, py + PANEL_H - 30, 120, 20, tr("Назад", "Back"), STYLE_SECONDARY, true, () -> switchView(View.MAIN));
     }
 
-    private void renderAdminDeleteModal(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderAdminDeleteModal(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         int mw = 240;
         int mh = 84;
         int mx = px + (PANEL_W - mw) / 2;
         int my = py + (PANEL_H - mh) / 2;
         // Text uses depth testing too: the complete modal must be above the underlying widgets.
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
         // Preserve the overlay's alpha; background() replaces it with the user's panel opacity.
         ctx.fill(px + 1, py + 1, px + PANEL_W - 1, py + PANEL_H - 1, 0x30000000);
         ctx.fill(mx - 2, my - 2, mx + mw + 2, my + mh + 2, 0xFFE05252);
@@ -478,14 +481,14 @@ public final class GroupsScreen extends Screen {
         drawCenteredText(ctx, tr("Удалить группу?", "Delete group?"), mx + mw / 2, my + 12, palette.text());
         Component groupLabel = ChatUiRenderer.clipText(this.font,
                 GroupAppearance.renderName(pendingAdminDeleteName, GroupAppearance.DEFAULT_COLOR), mw - 24);
-        ctx.text(this.font, groupLabel, mx + (mw - this.font.width(groupLabel)) / 2,
+        ctx.drawString(this.font, groupLabel, mx + (mw - this.font.width(groupLabel)) / 2,
                 my + 26, palette.text(), palette.shadowText());
         renderButton(ctx, new UiButton(mx + 20, my + 50, 92, 20, tr("Подтвердить", "Confirm"), STYLE_DANGER, true, () -> {}), mouseX, mouseY);
         renderButton(ctx, new UiButton(mx + mw - 112, my + 50, 92, 20, tr("Отмена", "Cancel"), STYLE_SECONDARY, true, () -> {}), mouseX, mouseY);
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
     }
 
-    private void renderPasswordPrompt(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderPasswordPrompt(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         drawText(ctx, tr("Вход в закрытую группу", "Join Private Group"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
 
@@ -500,7 +503,7 @@ public final class GroupsScreen extends Screen {
                 sendAction("JOIN", pendingJoinGroupId, primaryInput.getValue(), ""));
     }
 
-    private void renderManage(GuiGraphicsExtractor ctx, int px, int py, int mouseX, int mouseY) {
+    private void renderManage(GuiGraphics ctx, int px, int py, int mouseX, int mouseY) {
         GroupDetailsPayload d = ClientGroupsStore.get().currentDetails();
         if (d == null || d.groupId() != activeManageGroupId) {
             drawCenteredText(ctx, tr("Загрузка данных группы...", "Loading group data..."),
@@ -511,7 +514,7 @@ public final class GroupsScreen extends Screen {
 
         boolean isOwner = isSelfOwner(d);
         boolean canManage = canManage(d);
-        ctx.text(this.font, ChatUiRenderer.clipText(this.font,
+        ctx.drawString(this.font, ChatUiRenderer.clipText(this.font,
                 Component.literal(tr("Группа: ", "Group: ")).append(GroupAppearance.renderName(d.name(), d.chatColor())),
                 PANEL_W - CLOSE_RIGHT - 20),
                 px + 16, py + 11, palette.text(), palette.shadowText());
@@ -527,7 +530,7 @@ public final class GroupsScreen extends Screen {
             addBtn(px + 148, py + 57, 18, 18, "☺", STYLE_SECONDARY, this.primaryInput != null,
                     () -> this.emojiPickerOpen = true);
             if (this.primaryInput != null) {
-                ctx.text(this.font, ChatUiRenderer.clipText(this.font,
+                ctx.drawString(this.font, ChatUiRenderer.clipText(this.font,
                         GroupAppearance.renderName(this.primaryInput.getValue(), d.chatColor()), PANEL_W - 110),
                         px + 90, py + 47, palette.text(), palette.shadowText());
             }
@@ -582,7 +585,7 @@ public final class GroupsScreen extends Screen {
             String role = memberRole(d, m);
             int roleRight = px + PANEL_W - (actionable ? 112 : 22);
             int roleX = roleRight - this.font.width(role);
-            ctx.text(this.font, ChatUiRenderer.clipText(this.font,
+            ctx.drawString(this.font, ChatUiRenderer.clipText(this.font,
                     Component.literal(m.name()), roleX - px - 30), px + 22, ry + 5,
                     memberIsOwner ? 0xFFF2C964 : palette.text(), palette.shadowText());
             drawText(ctx, role, roleX, ry + 5, secondaryText());
@@ -611,7 +614,7 @@ public final class GroupsScreen extends Screen {
         }
     }
 
-    private void renderMemberActions(GuiGraphicsExtractor ctx, int px, int py) {
+    private void renderMemberActions(GuiGraphics ctx, int px, int py) {
         drawText(ctx, tr("Действия с участником", "Member actions"), px + 16, py + 11, palette.text());
         ctx.fill(px + 12, py + 28, px + PANEL_W - 12, py + 29, palette.divider());
         addBtn(px + 16, py + PANEL_H - 30, 100, 20, tr("Назад", "Back"), STYLE_SECONDARY, true,
@@ -623,7 +626,7 @@ public final class GroupsScreen extends Screen {
                 .findFirst().orElse(null);
         if (member == null || !canManageMember(details, member)) return;
 
-        ctx.text(this.font, ChatUiRenderer.clipText(this.font,
+        ctx.drawString(this.font, ChatUiRenderer.clipText(this.font,
                 Component.literal(member.name()), PANEL_W - 32), px + 16, py + 45, palette.text(), palette.shadowText());
         drawText(ctx, memberRole(details, member), px + 16, py + 60, secondaryText());
 
@@ -657,7 +660,7 @@ public final class GroupsScreen extends Screen {
     }
 
     private void renderGroupRow(
-            GuiGraphicsExtractor ctx, int x, int y, int w, int h, int reservedRight,
+            GuiGraphics ctx, int x, int y, int w, int h, int reservedRight,
             GroupsSnapshotPayload.GroupEntry g, int mouseX, int mouseY) {
         boolean hovered = pendingAdminDeleteId <= 0
                 && mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
@@ -671,14 +674,14 @@ public final class GroupsScreen extends Screen {
             textX += 12;
         }
         int maxTextWidth = Math.max(60, x + w - reservedRight - textX - 4);
-        ctx.text(this.font, ChatUiRenderer.clipText(this.font,
+        ctx.drawString(this.font, ChatUiRenderer.clipText(this.font,
                 GroupAppearance.renderName(g.name(), g.chatColor()), maxTextWidth),
                 textX, y + 4, palette.text(), palette.shadowText());
         String meta = tr("Участников: ", "Members: ") + g.memberCount() + "  •  Владелец: " + g.ownerName();
         drawText(ctx, clipText(meta, maxTextWidth), textX, y + 14, secondaryText());
     }
 
-    private void drawLockIcon(GuiGraphicsExtractor ctx, int x, int y, int color) {
+    private void drawLockIcon(GuiGraphics ctx, int x, int y, int color) {
         ctx.fill(x + 2, y, x + 6, y + 1, color);
         ctx.fill(x + 1, y + 1, x + 2, y + 4, color);
         ctx.fill(x + 6, y + 1, x + 7, y + 4, color);
@@ -686,7 +689,7 @@ public final class GroupsScreen extends Screen {
         ctx.fill(x + 3, y + 5, x + 5, y + 7, palette.panelBar());
     }
 
-    private void renderStatusBanner(GuiGraphicsExtractor ctx, int px, int py) {
+    private void renderStatusBanner(GuiGraphics ctx, int px, int py) {
         String msg = ClientGroupsStore.get().statusMessage();
         if ((msg == null || msg.isEmpty()) && (view == View.MANAGE || view == View.MEMBER_ACTIONS))
             msg = ClientCallStore.groupStatus(activeManageGroupId);
@@ -700,14 +703,14 @@ public final class GroupsScreen extends Screen {
         drawCenteredText(ctx, msg, px + PANEL_W / 2, by + 4, palette.text());
     }
 
-    private void renderButtons(GuiGraphicsExtractor ctx, int mouseX, int mouseY) {
+    private void renderButtons(GuiGraphics ctx, int mouseX, int mouseY) {
         for (UiButton btn : this.buttons) {
             renderButton(ctx, btn, pendingAdminDeleteId > 0 ? -1 : mouseX,
                     pendingAdminDeleteId > 0 ? -1 : mouseY);
         }
     }
 
-    private void renderButton(GuiGraphicsExtractor ctx, UiButton btn, int mouseX, int mouseY) {
+    private void renderButton(GuiGraphics ctx, UiButton btn, int mouseX, int mouseY) {
         if ("palette".equals(btn.label())) {
             TextColorPicker.renderButton(ctx, btn.x(), btn.y(), btn.w(), btn.h(), mouseX, mouseY);
             return;
@@ -763,10 +766,9 @@ public final class GroupsScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseClicked(event, doubleClick);
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseClicked(mouseX, mouseY, button);
         if (this.emojiPickerOpen) {
             String glyph = button == InputConstants.MOUSE_BUTTON_LEFT ? this.emojiPicker.glyphAt(mouseX, mouseY) : null;
             if (glyph != null && this.primaryInput != null) {
@@ -812,38 +814,36 @@ public final class GroupsScreen extends Screen {
                 }
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(event, deltaX, deltaY);
-        return this.emojiPickerOpen || this.pendingAdminDeleteId > 0 || super.mouseDragged(event, deltaX, deltaY);
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+        return this.emojiPickerOpen || this.pendingAdminDeleteId > 0 || super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        return this.textColorPicker.isOpen() || this.emojiPickerOpen || this.pendingAdminDeleteId > 0 || super.mouseReleased(event);
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+
+        return this.textColorPicker.isOpen() || this.emojiPickerOpen || this.pendingAdminDeleteId > 0 || super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+    public boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount) {
         if (this.textColorPicker.isOpen() || this.emojiPickerOpen || this.pendingAdminDeleteId > 0) return true;
         if (verticalAmount != 0) {
             if (view != View.MEMBER_ACTIONS) listScroll = Math.max(0, listScroll - (int) Math.signum(verticalAmount));
             return true;
         }
-        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        return super.mouseScrolled(mouseX, mouseY, verticalAmount);
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        int keyCode = event.key(), scanCode = event.keycode(), modifiers = event.modifiers();
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.keyPressed(event);
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.keyPressed(keyCode, scanCode, modifiers);
         if (keyCode == InputConstants.KEY_ESCAPE && this.emojiPickerOpen) {
             this.emojiPickerOpen = false;
             return true;
@@ -867,13 +867,13 @@ public final class GroupsScreen extends Screen {
             sendAction("SEARCH", 0, this.primaryInput.getValue().trim(), "");
             return true;
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
-    public boolean charTyped(CharacterEvent event) {
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.charTyped(event);
-        return this.pendingAdminDeleteId > 0 || super.charTyped(event);
+    public boolean charTyped(char character, int modifiers) {
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.charTyped(character, modifiers);
+        return this.pendingAdminDeleteId > 0 || super.charTyped(character, modifiers);
     }
 
     private void openTextColorPicker() {
@@ -887,7 +887,7 @@ public final class GroupsScreen extends Screen {
         if (this.primaryInput == null || !canManage(details)) return;
         this.emojiPickerOpen = false;
         this.setFocused(this.primaryInput);
-        this.primaryInput.moveCursorToEnd(false);
+        this.primaryInput.moveCursorToEnd();
         this.textColorPicker.openGroupAppearance(this.font, this.primaryInput,
                 GroupAppearance.MAX_RAW_NAME_LENGTH, details.chatColor(),
                 () -> sendAction("RENAME", details.groupId(), this.primaryInput.getValue().trim(), ""));

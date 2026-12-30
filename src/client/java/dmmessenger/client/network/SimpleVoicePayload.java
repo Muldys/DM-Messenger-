@@ -1,9 +1,9 @@
 package dmmessenger.client.network;
 
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -15,7 +15,7 @@ public record SimpleVoicePayload(String channel, byte[] bytes) implements Custom
     static {
         for (String channel : Set.of(REQUEST_SECRET, UPDATE_STATE, "voicechat:secret", "voicechat:state", "voicechat:states",
                 "voicechat:remove_state", "voicechat:add_group", "voicechat:remove_group", "voicechat:joined_group"))
-            TYPES.put(channel, new Type<>(Identifier.parse(channel)));
+            TYPES.put(channel, new Type<>(new ResourceLocation(channel)));
     }
     public SimpleVoicePayload {
         if (!TYPES.containsKey(channel)) throw new IllegalArgumentException("Unsupported voice control channel");
@@ -27,7 +27,7 @@ public record SimpleVoicePayload(String channel, byte[] bytes) implements Custom
         if (type == null) throw new IllegalArgumentException("Unsupported voice control channel");
         return type;
     }
-    public static StreamCodec<RegistryFriendlyByteBuf, SimpleVoicePayload> codec(String channel) {
+    public static StreamCodec<FriendlyByteBuf, SimpleVoicePayload> codec(String channel) {
         return StreamCodec.of((buffer, payload) -> buffer.writeBytes(payload.bytes), buffer -> {
             int size = buffer.readableBytes();
             if (size < 1 || size > 65_536) {

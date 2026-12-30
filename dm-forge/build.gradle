@@ -1,23 +1,14 @@
 plugins {
     id 'java'
-    id 'net.minecraftforge.gradle' version '7.0.42'
-    id 'net.minecraftforge.jarjar' version '0.2.3'
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.spongepowered.mixin' version '0.7.38'
 }
-
 group = rootProject.group
 version = rootProject.version
 base { archivesName = 'DM-Messenger-forge' }
-
-repositories {
-    minecraft.mavenizer(it)
-    maven fg.forgeMaven
-    maven fg.minecraftLibsMaven
-    mavenCentral()
-}
-
+repositories { mavenCentral() }
 def sharedProjects = [':dm-core', ':dm-storage-sqlite', ':dm-protocol', ':dm-audio']
 sharedProjects.each { evaluationDependsOn it }
-
 sourceSets.main {
     java {
         srcDir rootProject.file('src/main/java')
@@ -30,84 +21,75 @@ sourceSets.main {
         srcDir rootProject.file('src/client/resources')
         exclude 'fabric.mod.json'
     }
-    runtimeClasspath += files(sharedProjects.collect { project(it).sourceSets.main.output })
 }
-
-def mixinConfigs = ['dmmessenger.client.mixins.json', 'dmmessenger.server.mixins.json',
-                    'dmmessenger.forge.mixins.json']
-
+def mixinConfigs = ['dmmessenger.client.mixins.json', 'dmmessenger.server.mixins.json']
+mixin {
+    add sourceSets.main, 'dmmessenger.refmap.json'
+    mixinConfigs.each { config it }
+}
 minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    copyIdeResources = true
     runs {
         configureEach {
-            systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
-            mixinConfigs.each { args "--mixin.config=${it}" }
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            mixinConfigs.each { arg "--mixin.config=${it}" }
+            mods { dm_messenger { source sourceSets.main } }
         }
-        register('server') {
-            workingDir = layout.projectDirectory.dir('run/server')
-            args '--nogui'
-        }
-        register('client') { workingDir = layout.projectDirectory.dir('run/client') }
+        server { workingDirectory project.file('run/server'); arg '--nogui' }
+        client { workingDirectory project.file('run/client') }
     }
 }
-
-jarJar.register()
-
+jarJar.enable()
 dependencies {
-    implementation minecraft.dependency('net.minecraftforge:forge:26.3-66.1.13')
-    annotationProcessor 'net.minecraftforge:eventbus-validator:7.0.6'
-    annotationProcessor 'org.spongepowered:mixin:0.8.7:processor'
-    sharedProjects.each { shared -> compileOnly project(shared) }
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.32'
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    sharedProjects.each { implementation project(it) }
     implementation project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
-    jarJar project(path: ':dm-voice-plasmo', configuration: 'bundledRuntimeElements')
     implementation project(':dm-voice-simple')
-    jarJar project(':dm-voice-simple')
     compileOnly 'net.luckperms:api:5.4'
-    ['org.yaml:snakeyaml:2.7',
-     'org.xerial:sqlite-jdbc:3.54.1.0',
-     'io.github.jaredmdobson:concentus:1.0.2'].each { library ->
-        implementation library
-        jarJar library
-    }
-    ['com.zaxxer:HikariCP:7.1.0', 'com.mysql:mysql-connector-j:26.10.0'].each { library ->
+    ['org.yaml:snakeyaml:2.7', 'org.xerial:sqlite-jdbc:3.54.1.0',
+     'io.github.jaredmdobson:concentus:1.0.2', 'com.zaxxer:HikariCP:5.1.0',
+     'com.mysql:mysql-connector-j:26.10.0', 'de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3'].each { library ->
         implementation(library) { transitive = false }
-        jarJar(library) { transitive = false }
+        def pieces = library.split(':')
+        jarJar("${pieces[0]}:${pieces[1]}:[${pieces[2]},)") { jarJar.pin(it, pieces[2]); transitive = false }
     }
-    implementation('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
-    jarJar('de.maxhenkel.rnnoise4j:rnnoise4j:2.1.3') { transitive = false }
+    implementation fg.deobf('io.github.llamalad7:mixinextras-forge:0.5.4')
     compileOnly 'io.github.llamalad7:mixinextras-common:0.5.4'
+    jarJar('io.github.llamalad7:mixinextras-forge:[0.5.4,)') { jarJar.pin(it, '0.5.4'); transitive = false }
     annotationProcessor 'io.github.llamalad7:mixinextras-common:0.5.4'
 }
-
 tasks.named('jar', Jar) {
     archiveClassifier = 'slim'
     manifest.attributes 'MixinConfigs': mixinConfigs.join(',')
-    sharedProjects.each { shared ->
-        dependsOn "${shared}:jar"
-        from({ zipTree(project(shared).tasks.named('jar').get().archiveFile.get().asFile) }) {
+    finalizedBy 'reobfJar'
+}
+tasks.withType(Jar).matching { it.name in ['jar', 'jarJar'] }.configureEach {
+    (sharedProjects + [':dm-voice-simple', ':dm-voice-plasmo']).each { shared ->
+        def artifactTask = shared == ':dm-voice-plasmo' ? 'shadowJar' : 'jar'
+        dependsOn "${shared}:${artifactTask}"
+        from({ zipTree(project(shared).tasks.named(artifactTask).get().archiveFile.get().asFile) }) {
             exclude 'META-INF/MANIFEST.MF', 'module-info.class', '**/module-info.class'
             exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
         }
     }
 }
-
 tasks.named('jarJar') {
     archiveFileName = "DM-Messenger-${project.version}-forge.jar"
     archiveClassifier = ''
+    manifest.attributes 'MixinConfigs': mixinConfigs.join(',')
+    finalizedBy 'reobfJarJar'
 }
+reobf { jarJar { } }
 tasks.named('assemble') { dependsOn tasks.named('jarJar') }
-
-java {
-    toolchain.languageVersion = JavaLanguageVersion.of(25)
-    withSourcesJar()
-}
-tasks.withType(JavaCompile).configureEach {
-    options.release = 25
-    options.encoding = 'UTF-8'
-}
+java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
+tasks.withType(JavaCompile).configureEach { options.release = 17; options.encoding = 'UTF-8' }
 processResources {
     inputs.property 'version', project.version
     filesMatching('META-INF/mods.toml') { expand version: project.version }
-    filesMatching('dmmessenger.*.mixins.json') {
-        filter { line -> line.replace('"JAVA_25"', '"JAVA_21"') }
+    filesMatching('dmmessenger.client.mixins.json') {
+        filter { line -> line.replace('client-dmmessenger.refmap.json', 'dmmessenger.refmap.json') }
     }
 }

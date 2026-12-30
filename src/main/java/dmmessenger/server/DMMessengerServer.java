@@ -32,20 +32,39 @@ public final class DMMessengerServer implements DedicatedServerModInitializer {
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> controller.registerCommands(dispatcher));
         ServerTickEvents.END_SERVER_TICK.register(server -> controller.tick());
-        ServerPlayNetworking.registerGlobalReceiver(HelloPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(TabChatSendPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(GroupActionPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(MessengerActionPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(VoiceSendPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(VoiceRequestPayload.ID, (payload, context) ->
-                controller.receive(context.player(), payload));
+        registerReceiver(HelloPayload.ID);
+        registerReceiver(TabChatSendPayload.ID);
+        registerReceiver(GroupActionPayload.ID);
+        registerReceiver(MessengerActionPayload.ID);
+        registerReceiver(VoiceSendPayload.ID);
+        registerReceiver(VoiceRequestPayload.ID);
+        registerReceiver(VoiceFragmentPayload.ID);
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> controller.join(handler.player));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> controller.disconnect(handler.player));
         DMMessenger.LOGGER.info("DM Messenger: адаптер Fabric зарегистрирован; протокол {}", HelloPayload.PROTOCOL);
+    }
+    private <T extends CustomPacketPayload> void registerReceiver(CustomPacketPayload.Type<T> id) {
+        ServerPlayNetworking.registerGlobalReceiver(id.id(), (server, player, handler, buffer, responseSender) -> {
+            long admission = controller.packetAdmission(player);
+            T payload;
+            FabricPacketIngress.enter(player);
+            try {
+                FabricPacketIngress.beforeDecode(buffer.readableBytes());
+                payload = PayloadRegistry.decode(id, buffer);
+            } finally {
+                FabricPacketIngress.exit();
+            }
+            server.execute(() -> {
+                if (player.connection != handler || !handler.isAcceptingMessages()) return;
+                if (!(payload instanceof HelloPayload) && !controller.packetStillAdmitted(player, admission)) return;
+                if (payload instanceof HelloPayload value) controller.receive(player, value);
+                else if (payload instanceof TabChatSendPayload value) controller.receive(player, value);
+                else if (payload instanceof GroupActionPayload value) controller.receive(player, value);
+                else if (payload instanceof MessengerActionPayload value) controller.receive(player, value);
+                else if (payload instanceof VoiceSendPayload value) controller.receive(player, value);
+                else if (payload instanceof VoiceRequestPayload value) controller.receive(player, value);
+                else if (payload instanceof VoiceFragmentPayload value) controller.receive(player, value);
+            });
+        });
     }
 }

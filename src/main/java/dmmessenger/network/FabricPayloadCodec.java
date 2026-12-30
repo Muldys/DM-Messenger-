@@ -6,23 +6,26 @@ import dmmessenger.protocol.WireDecodeException;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
 import java.util.function.Function;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
 
 final class FabricPayloadCodec {
     private FabricPayloadCodec() { }
 
-    static <P, M> StreamCodec<RegistryFriendlyByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
+    static final StreamCodec<FriendlyByteBuf, net.minecraft.network.chat.Component> COMPONENT = StreamCodec.of(
+            FriendlyByteBuf::writeComponent, FriendlyByteBuf::readComponent);
+
+    static <P, M> StreamCodec<FriendlyByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
                                                        Function<M, P> fromProtocol) {
         return bind(codec, toProtocol, fromProtocol, false);
     }
 
-    static <P, M> StreamCodec<RegistryFriendlyByteBuf, P> bindServerbound(WireCodec<M> codec, Function<P, M> toProtocol,
+    static <P, M> StreamCodec<FriendlyByteBuf, P> bindServerbound(WireCodec<M> codec, Function<P, M> toProtocol,
                                                                  Function<M, P> fromProtocol) {
         return bind(codec, toProtocol, fromProtocol, true);
     }
 
-    private static <P, M> StreamCodec<RegistryFriendlyByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
+    private static <P, M> StreamCodec<FriendlyByteBuf, P> bind(WireCodec<M> codec, Function<P, M> toProtocol,
                                                             Function<M, P> fromProtocol, boolean serverbound) {
         return StreamCodec.of((buffer, payload) -> {
             try {
@@ -43,16 +46,16 @@ final class FabricPayloadCodec {
         });
     }
 
-    static <T> WireCodec<T> platformCodec(StreamCodec<? super RegistryFriendlyByteBuf, T> codec) {
+    static <T> WireCodec<T> platformCodec(StreamCodec<? super FriendlyByteBuf, T> codec) {
         // The text codec runs during bind(), with its original registry-aware buffer.
         return WireCodec.of((buffer, text) -> codec.encode(((FabricBuffer) buffer).delegate, text),
                 buffer -> codec.decode(((FabricBuffer) buffer).delegate));
     }
 
     private static final class FabricBuffer extends WireBuffer {
-        private final RegistryFriendlyByteBuf delegate;
+        private final FriendlyByteBuf delegate;
 
-        private FabricBuffer(RegistryFriendlyByteBuf delegate) {
+        private FabricBuffer(FriendlyByteBuf delegate) {
             this.delegate = delegate;
         }
 

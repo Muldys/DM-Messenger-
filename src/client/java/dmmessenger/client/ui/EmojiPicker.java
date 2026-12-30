@@ -5,25 +5,25 @@ import static dmmessenger.client.ui.ModText.tr;
 import dmmessenger.chat.EmojiCatalog;
 import dmmessenger.chat.EmojiCatalog.Entry;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 
 /** Shared picker: uses the same font glyphs as messages and text fields. */
 final class EmojiPicker {
     private int x, y, columns;
 
-    void render(GuiGraphicsExtractor ctx, Font font, MessengerScreen.ThemePalette palette,
+    void render(GuiGraphics ctx, Font font, MessengerScreen.ThemePalette palette,
                 int x, int y, int columns, int mouseX, int mouseY) {
         this.x = x;
         this.y = y;
         this.columns = columns;
         int width = width(columns);
         int height = height(columns);
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
         ChatUiRenderer.drawDropShadow(ctx, x, y, width, height, 4);
         ChatUiRenderer.fillRoundedRect(ctx, x, y, width, height, 0xFF000000 | palette.panelBar());
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, width, height, palette.divider());
-        ctx.text(font, tr("Эмоджи", "Emoji"), x + 7, y + 5, palette.text(), palette.shadowText());
+        ctx.drawString(font, tr("Эмоджи", "Emoji"), x + 7, y + 5, palette.text(), palette.shadowText());
         String hint = tr("Выберите символ", "Choose a symbol");
         String hoveredGlyph = glyphAt(mouseX, mouseY);
         for (int i = 0; i < EmojiCatalog.entries().size(); i++) {
@@ -33,13 +33,13 @@ final class EmojiPicker {
             boolean hovered = emoji.glyph().equals(hoveredGlyph);
             ChatUiRenderer.fillRoundedRect(ctx, bx, by, 22, 22, hovered ? palette.dialogHover() : palette.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, bx, by, 22, 22, hovered ? palette.accent() : palette.divider());
-            ctx.text(font, emoji.glyph(), bx + 11 - font.width(emoji.glyph()) / 2,
+            ctx.drawString(font, emoji.glyph(), bx + 11 - font.width(emoji.glyph()) / 2,
                     by + 7, palette.text(), palette.shadowText());
             if (hovered) hint = emoji.alias() + " " + tr(emoji.labelRu(), emoji.labelEn());
         }
-        ctx.text(font, font.plainSubstrByWidth(hint, width - 12), x + 6, y + height - 11,
+        ctx.drawString(font, font.plainSubstrByWidth(hint, width - 12), x + 6, y + height - 11,
                 palette.muted(), palette.shadowText());
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
     }
 
     String glyphAt(double mouseX, double mouseY) {

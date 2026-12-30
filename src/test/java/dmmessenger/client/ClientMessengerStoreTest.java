@@ -37,8 +37,8 @@ class ClientMessengerStoreTest {
                 new MessengerHistoryPayload.MessageEntry(9, true, "latest", 0, 0, 30, false)));
         store.onDialogs(new MessengerDialogsPayload(List.of(entry("general", 1), entry("pm", 10)), List.of()));
         assertEquals(List.of("general", "pm"), ids());
-        assertEquals(30, store.dialogs().getLast().lastMessageAt());
-        assertEquals("Вы: latest", store.dialogs().getLast().lastPreview());
+        assertEquals(30, store.dialogs().get(store.dialogs().size() - 1).lastMessageAt());
+        assertEquals("Вы: latest", store.dialogs().get(store.dialogs().size() - 1).lastPreview());
     }
 
     @Test void serviceChatsCannotBeRemovedLocallyAndTiesHaveStableOrder() {

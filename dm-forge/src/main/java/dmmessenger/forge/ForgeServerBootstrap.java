@@ -9,30 +9,31 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
-import net.minecraftforge.eventbus.api.listener.Priority;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.loading.FMLPaths;
-import net.minecraftforge.network.ChannelListManager;
+import net.minecraftforge.network.NetworkHooks;
 
 public final class ForgeServerBootstrap {
     private final ServerController controller = new ServerController();
     private final ForgeServerPlatform platform = new ForgeServerPlatform();
 
     public ForgeServerBootstrap() {
-        ServerStartedEvent.BUS.addListener(this::started);
-        ServerStoppingEvent.BUS.addListener(this::stopping);
-        RegisterCommandsEvent.BUS.addListener(this::commands);
-        TickEvent.ServerTickEvent.Post.BUS.addListener(this::tick);
+        MinecraftForge.EVENT_BUS.addListener(this::started);
+        MinecraftForge.EVENT_BUS.addListener(this::stopping);
+        MinecraftForge.EVENT_BUS.addListener(this::commands);
+        MinecraftForge.EVENT_BUS.addListener(this::tick);
         // Establish the DM permission session after other player lifecycle hooks.
-        PlayerEvent.PlayerLoggedInEvent.BUS.addListener(Priority.LOWEST, this::joined);
-        PlayerEvent.Clone.BUS.addListener(Priority.LOWEST, this::cloned);
-        PlayerEvent.PlayerLoggedOutEvent.BUS.addListener(this::disconnected);
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::joined);
+        MinecraftForge.EVENT_BUS.addListener(EventPriority.LOWEST, this::cloned);
+        MinecraftForge.EVENT_BUS.addListener(this::disconnected);
     }
 
     private void started(ServerStartedEvent event) {
         if (!event.getServer().isDedicatedServer()) return;
-        if (!ModList.isLoaded("luckperms"))
-            throw new IllegalStateException("DM Messenger requires server LuckPerms for Forge 26.3");
+        if (!ModList.get().isLoaded("luckperms"))
+            throw new IllegalStateException("DM Messenger requires server LuckPerms for Forge 1.20.1");
         if (!controller.start(event.getServer(), ConfigPaths.serverDirectory(FMLPaths.CONFIGDIR.get()), platform)) return;
         ForgeNetwork.activateServer(controller);
     }
@@ -48,8 +49,8 @@ public final class ForgeServerBootstrap {
             controller.registerCommands(event.getDispatcher());
     }
 
-    private void tick(TickEvent.ServerTickEvent.Post event) {
-        if (event.server().isDedicatedServer()) controller.tick();
+    private void tick(TickEvent.ServerTickEvent event) {
+        if (event.phase == TickEvent.Phase.END && event.getServer().isDedicatedServer()) controller.tick();
     }
 
     private void joined(PlayerEvent.PlayerLoggedInEvent event) {
@@ -59,7 +60,7 @@ public final class ForgeServerBootstrap {
         // Rebuild commands now that the player's permission session is ready.
         player.level().getServer().getCommands().sendCommands(player);
         // Forge skips its configuration handshake for Fabric and vanilla clients.
-        ChannelListManager.addChannels(player.connection.getConnection());
+        NetworkHooks.sendMCRegistryPackets(player.connection.connection, "PLAY_TO_CLIENT");
         controller.join(player);
     }
 

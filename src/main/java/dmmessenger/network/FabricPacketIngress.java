@@ -35,6 +35,11 @@ public final class FabricPacketIngress {
 
     public static void exit() { DECODING.remove(); }
 
+    public static void enter(net.minecraft.server.level.ServerPlayer player) {
+        PacketIngressGuard guard = active;
+        if (guard != null) DECODING.set(new Context(guard, player.getUUID()));
+    }
+
     public static boolean isDecoding() { return DECODING.get() != null; }
 
     public static void beforeDecode(int bytes) {

@@ -8,14 +8,14 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.FriendlyByteBuf;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GroupAppearancePayloadTest {
     @Test
     void formattedNameAndColorSurviveTabSynchronization() {
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             var value = new TabsSyncPayload(List.of(new TabsSyncPayload.TabEntry("group:7",
                     "<gradient:#680CC3:#D200FF>Team</gradient>", "group:7", true, 0x680CC3)));
@@ -27,7 +27,7 @@ class GroupAppearancePayloadTest {
 
     @Test
     void groupSnapshotAndDetailsPreserveAppearanceAndMembers() {
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        FriendlyByteBuf buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             var snapshot = new GroupsSnapshotPayload(5, List.of(new GroupsSnapshotPayload.GroupEntry(
                     7, "<bold>Team</bold>", "owner", "Owner", true, 2, true, 0xD200FF)), List.of(), "", false, false);

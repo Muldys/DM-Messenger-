@@ -9,7 +9,7 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.LiteralContents;
 
 /** Supplies vanilla link actions for plain HTTP(S) URLs without replacing existing actions. */
 public final class ChatLinks {
@@ -55,7 +55,7 @@ public final class ChatLinks {
         offset[0] = end;
         MutableComponent result = MutableComponent.create(original.getContents()).setStyle(original.getStyle());
         boolean changed = false;
-        if (original.getContents() instanceof PlainTextContents && effective.getClickEvent() == null) {
+        if (original.getContents() instanceof LiteralContents && effective.getClickEvent() == null) {
             MutableComponent replacement = Component.empty().setStyle(original.getStyle());
             int cursor = start;
             for (Link link : links) {
@@ -63,7 +63,7 @@ public final class ChatLinks {
                 if (left >= right) continue;
                 changed = true;
                 if (cursor < left) replacement.append(Component.literal(literal.substring(cursor - start, left - start)));
-                Style action = Style.EMPTY.withClickEvent(new ClickEvent.OpenUrl(java.net.URI.create(link.url))).withUnderlined(true);
+                Style action = Style.EMPTY.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, link.url)).withUnderlined(true);
                 if (effective.getInsertion() == null) action = action.withInsertion(link.url);
                 replacement.append(Component.literal(literal.substring(left - start, right - start)).setStyle(action));
                 cursor = right;

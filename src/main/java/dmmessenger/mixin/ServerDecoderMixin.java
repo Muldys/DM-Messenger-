@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import java.util.List;
 import net.minecraft.network.PacketDecoder;
 
-@Mixin(value = PacketDecoder.class, remap = false)
+@Mixin(value = PacketDecoder.class)
 public abstract class ServerDecoderMixin {
     @WrapMethod(method = "decode")
     private void dmmessenger$decode(ChannelHandlerContext context, ByteBuf buffer, List<Object> output,

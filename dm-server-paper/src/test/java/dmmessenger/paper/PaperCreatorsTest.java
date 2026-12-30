@@ -24,8 +24,8 @@ class PaperCreatorsTest {
         f.commands.command(creator, CreatorPlatform.YOUTUBE, new String[]{"url", "\"https://youtube.com/@creator\""});
         assertEquals(1, f.repository.requests.size());
         assertEquals(1, f.adminMessages.size());
-        assertSame(moderator, f.adminMessages.getFirst().getKey());
-        assertTrue(visible(f.adminMessages.getFirst().getValue()).contains("https://www.youtube.com/@creator"));
+        assertSame(moderator, f.adminMessages.get(0).getKey());
+        assertTrue(visible(f.adminMessages.get(0).getValue()).contains("https://www.youtube.com/@creator"));
         assertTrue(f.adminMessages.stream().noneMatch(entry -> entry.getKey() == ordinary));
 
         f.commands.command(creator, CreatorPlatform.YOUTUBE, new String[]{"on"});
@@ -108,8 +108,7 @@ class PaperCreatorsTest {
     private static String visible(Component component) { return PlainTextComponentSerializer.plainText().serialize(component); }
     private static List<String> clickCommands(Component component) {
         var result = new ArrayList<String>();
-        if (component.clickEvent() != null && component.clickEvent().payload() instanceof net.kyori.adventure.text.event.ClickEvent.Payload.Text text)
-            result.add(text.value());
+        if (component.clickEvent() != null) result.add(component.clickEvent().value());
         for (Component child : component.children()) result.addAll(clickCommands(child));
         return result;
     }
@@ -168,7 +167,7 @@ class PaperCreatorsTest {
         }
         public CompletableFuture<CreatorProfile> confirmLink(CreatorPlatform platform, String name) {
             confirmCalls++;
-            var request = requests.getFirst();
+            var request = requests.get(0);
             return CompletableFuture.completedFuture(new CreatorProfile(request.playerUuid(), name, null,
                     platform == CreatorPlatform.YOUTUBE ? request.url() : "", platform == CreatorPlatform.TWITCH ? request.url() : "", false, false));
         }

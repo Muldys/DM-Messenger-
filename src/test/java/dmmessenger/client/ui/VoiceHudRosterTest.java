@@ -26,50 +26,50 @@ class VoiceHudRosterTest {
         UUID sixth = members.get(5).id();
         assertFalse(ids(quiet).contains(sixth));
         var speaking = roster.update(connection, scope, members, Set.of(sixth), 1);
-        assertEquals(sixth, speaking.getFirst().member().id());
-        assertTrue(speaking.getFirst().speaking());
+        assertEquals(sixth, speaking.get(0).member().id());
+        assertTrue(speaking.get(0).speaking());
         assertEquals(5, speaking.size());
     }
 
     @Test void newestUtteranceWinsWithoutContinuousTalkOrPacketGapsReorderingEachFrame() {
         var roster = new VoiceHudRoster();
-        UUID first = members.getFirst().id(), sixth = members.getLast().id();
+        UUID first = members.get(0).id(), sixth = members.get(members.size() - 1).id();
         roster.update(connection, scope, members, Set.of(first), 0);
         var promoted = roster.update(connection, scope, members, Set.of(first, sixth), 1);
-        assertEquals(sixth, promoted.getFirst().member().id());
+        assertEquals(sixth, promoted.get(0).member().id());
         assertEquals(ids(promoted), ids(roster.update(connection, scope, members, Set.of(first, sixth), 2)));
         var gap = roster.update(connection, scope, members, Set.of(first), 3);
-        assertTrue(gap.getFirst().speaking());
+        assertTrue(gap.get(0).speaking());
         assertEquals(ids(promoted), ids(gap));
         assertEquals(ids(promoted), ids(roster.update(connection, scope, members, Set.of(first, sixth), 4)));
         var afterHangover = roster.update(connection, scope, members, Set.of(first), VoiceHudRoster.HANGOVER + 5);
-        assertEquals(first, afterHangover.getFirst().member().id());
+        assertEquals(first, afterHangover.get(0).member().id());
         var newUtterance = roster.update(connection, scope, members, Set.of(first, sixth), VoiceHudRoster.HANGOVER + 6);
-        assertEquals(sixth, newUtterance.getFirst().member().id());
+        assertEquals(sixth, newUtterance.get(0).member().id());
     }
 
     @Test void proximityShowsOnlyRecentAudibleSpeakersThenExpiresThem() {
         var roster = new VoiceHudRoster();
         assertTrue(roster.update(connection, null, members, Set.of(), 0).isEmpty());
-        UUID sixth = members.getLast().id();
+        UUID sixth = members.get(members.size() - 1).id();
         var entries = roster.update(connection, null, members, Set.of(sixth), 1);
         assertEquals(List.of(sixth), ids(entries));
         var quiet = roster.update(connection, null, List.of(), Set.of(), VoiceHudRoster.HANGOVER + 2);
         assertEquals(List.of(sixth), ids(quiet));
-        assertFalse(quiet.getFirst().speaking());
+        assertFalse(quiet.get(0).speaking());
         assertTrue(roster.update(connection, null, List.of(), Set.of(), VoiceHudRoster.RECENT + 1).isEmpty());
     }
 
     @Test void leavingChannelOrChangingConnectionCannotRetainOldMembersOrPromotions() {
         var roster = new VoiceHudRoster();
-        UUID sixth = members.getLast().id();
+        UUID sixth = members.get(members.size() - 1).id();
         roster.update(connection, scope, members, Set.of(sixth), 0);
         assertTrue(roster.update(connection, null, List.of(), Set.of(), 1).isEmpty());
         roster.update(connection, null, members, Set.of(sixth), 2);
         assertTrue(roster.update(new Object(), null, List.of(), Set.of(), 3).isEmpty());
         roster.update(connection, scope, members, Set.of(sixth), 4);
-        assertEquals(members.getFirst().id(), roster.update(connection, new UUID(2, 2), members, Set.of(), 5)
-                .getFirst().member().id());
+        assertEquals(members.get(0).id(), roster.update(connection, new UUID(2, 2), members, Set.of(), 5)
+                .get(0).member().id());
         roster.clear();
         assertEquals(0, roster.trackedCount());
         assertTrue(roster.update(null, null, members, Set.of(sixth), 6).isEmpty());
@@ -77,13 +77,13 @@ class VoiceHudRosterTest {
 
     @Test void serverMembershipAndMuteUpdatesImmediatelyRemoveStaleTalkers() {
         var roster = new VoiceHudRoster();
-        var sixth = members.getLast();
+        var sixth = members.get(members.size() - 1);
         roster.update(connection, scope, members, Set.of(sixth.id()), 0);
         var changed = new ArrayList<>(members);
         changed.set(5, new VoiceHudRoster.Member(sixth.id(), sixth.name(), true, false));
         assertTrue(roster.update(connection, scope, changed, Set.of(sixth.id()), 1).stream()
                 .noneMatch(VoiceHudRoster.Entry::speaking));
-        changed.removeLast();
+        changed.remove(changed.size() - 1);
         assertFalse(ids(roster.update(connection, scope, changed, Set.of(sixth.id()), 2)).contains(sixth.id()));
     }
 
@@ -96,7 +96,7 @@ class VoiceHudRosterTest {
                     i * 1_000_000L);
             assertTrue(entries.size() <= VoiceHudRoster.MAX_VISIBLE);
             assertTrue(roster.trackedCount() <= VoiceHudRoster.MAX_TRACKED);
-            assertEquals(id, entries.getFirst().member().id());
+            assertEquals(id, entries.get(0).member().id());
         }
         assertEquals(VoiceHudRoster.MAX_TRACKED, roster.trackedCount());
     }

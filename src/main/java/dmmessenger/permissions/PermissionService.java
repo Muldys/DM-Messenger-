@@ -40,7 +40,7 @@ public final class PermissionService {
 
     public boolean allowed(CommandSourceStack source, String node) {
         ServerPlayer player = source.getPlayer();
-        if (player == null) return source.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_OWNER);
+        if (player == null) return source.hasPermission(4);
         return allowed(player, node);
     }
 

@@ -27,7 +27,7 @@ class V5FramesTest {
         assertTrue(V5Protocol.negotiate(new Messages.Hello(5, V5Protocol.CAP_FRAGMENTS)).isEmpty());
         assertTrue(V5Protocol.negotiate(new Messages.Hello(5, -1)).isEmpty());
         assertArrayEquals(HexFormat.of().parseHex("010000000100000002000503"),
-                frames(V5Protocol.HELLO, new Messages.Hello(5, flags)).getFirst());
+                frames(V5Protocol.HELLO, new Messages.Hello(5, flags)).get(0));
         assertRoundTrip(V5Protocol.HELLO, new Messages.Hello(5, flags));
         assertRoundTrip(V5Protocol.WELCOME, welcome);
     }
@@ -116,9 +116,9 @@ class V5FramesTest {
     @Test
     void sessionAndDirectionAreCheckedBeforeAssembly() {
         var reader = new V5Frames.Reader(CLIENT_TO_SERVER, quota(), bytes -> fail("upload was charged"));
-        var hello = frames(V5Protocol.HELLO, new Messages.Hello(5, V5Protocol.CAPABILITIES)).getFirst();
-        var voice = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[40_000])).getFirst();
-        var wrongDirection = frames(V5Protocol.VOICE_DATA, new Messages.VoiceData(5, 5, new byte[40_000])).getFirst();
+        var hello = frames(V5Protocol.HELLO, new Messages.Hello(5, V5Protocol.CAPABILITIES)).get(0);
+        var voice = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[40_000])).get(0);
+        var wrongDirection = frames(V5Protocol.VOICE_DATA, new Messages.VoiceData(5, 5, new byte[40_000])).get(0);
         assertThrows(WireDecodeException.class, () -> reader.accept(voice, false, 0));
         assertThrows(WireDecodeException.class, () -> reader.accept(wrongDirection, true, 0));
         assertThrows(WireDecodeException.class, () -> reader.accept(hello, true, 0));
@@ -129,7 +129,7 @@ class V5FramesTest {
     @Test
     void rejectsMalformedFramesAndIncompleteOrTrailingBodies() {
         var reader = new V5Frames.Reader(CLIENT_TO_SERVER, quota());
-        byte[] request = frames(V5Protocol.VOICE_REQUEST, new Messages.VoiceRequest(4)).getFirst();
+        byte[] request = frames(V5Protocol.VOICE_REQUEST, new Messages.VoiceRequest(4)).get(0);
         byte[] unknown = request.clone();
         unknown[0] = (byte) 200;
         byte[] truncatedVarLong = request.clone();
@@ -149,12 +149,12 @@ class V5FramesTest {
         var chunks = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[80_000]));
         assertEquals(3, chunks.size());
         assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(1), true, 0));
-        assertNull(reader.accept(chunks.getFirst(), true, 0));
-        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.getFirst(), true, 0));
+        assertNull(reader.accept(chunks.get(0), true, 0));
+        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(0), true, 0));
         assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(1), true, 0));
-        assertNull(reader.accept(chunks.getFirst(), true, 0));
-        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.getLast(), true, 0));
-        assertNull(reader.accept(chunks.getFirst(), true, 0));
+        assertNull(reader.accept(chunks.get(0), true, 0));
+        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(chunks.size() - 1), true, 0));
+        assertNull(reader.accept(chunks.get(0), true, 0));
         byte[] foreign = chunks.get(1).clone();
         ByteBuffer.wrap(foreign).putInt(1, 7);
         assertThrows(WireDecodeException.class, () -> reader.accept(foreign, true, 0));
@@ -168,10 +168,10 @@ class V5FramesTest {
         var quota = quota();
         try (var first = new V5Frames.Reader(SERVER_TO_CLIENT, quota);
              var second = new V5Frames.Reader(SERVER_TO_CLIENT, quota)) {
-            assertNull(first.accept(chunks.getFirst(), true, 0));
-            assertThrows(WireDecodeException.class, () -> second.accept(chunks.getFirst(), true, 0));
+            assertNull(first.accept(chunks.get(0), true, 0));
+            assertThrows(WireDecodeException.class, () -> second.accept(chunks.get(0), true, 0));
             first.expire(V5Frames.ASSEMBLY_TIMEOUT_NANOS);
-            assertNull(second.accept(chunks.getFirst(), true, V5Frames.ASSEMBLY_TIMEOUT_NANOS));
+            assertNull(second.accept(chunks.get(0), true, V5Frames.ASSEMBLY_TIMEOUT_NANOS));
             assertThrows(WireDecodeException.class, () -> first.accept(chunks.get(1), true, V5Frames.ASSEMBLY_TIMEOUT_NANOS));
             second.close();
             assertEquals(V5Protocol.VOICE_DATA, feed(first, chunks, true).type());
@@ -185,11 +185,11 @@ class V5FramesTest {
         var quota = quota();
         try (var first = new V5Frames.Reader(CLIENT_TO_SERVER, quota);
              var second = new V5Frames.Reader(CLIENT_TO_SERVER, quota)) {
-            assertNull(first.accept(firstUpload.getFirst(), true, 0));
-            assertNull(second.accept(secondUpload.getFirst(), true, 0));
+            assertNull(first.accept(firstUpload.get(0), true, 0));
+            assertNull(second.accept(secondUpload.get(0), true, 0));
             first.close();
-            assertThrows(WireDecodeException.class, () -> first.accept(firstUpload.getLast(), true, 0));
-            var received = (Messages.VoiceSend) second.accept(secondUpload.getLast(), true, 0).value();
+            assertThrows(WireDecodeException.class, () -> first.accept(firstUpload.get(firstUpload.size() - 1), true, 0));
+            var received = (Messages.VoiceSend) second.accept(secondUpload.get(secondUpload.size() - 1), true, 0).value();
             assertEquals("second", received.targetUuid());
             assertEquals(50_000, received.audioData().length);
         }
@@ -204,12 +204,12 @@ class V5FramesTest {
             attempts.incrementAndGet();
             return false;
         });
-        byte[] incorrectSize = chunks.getFirst().clone();
+        byte[] incorrectSize = chunks.get(0).clone();
         ByteBuffer header = ByteBuffer.wrap(incorrectSize);
         header.putInt(5, header.getInt(5) + 1);
         assertThrows(WireDecodeException.class, () -> reader.accept(incorrectSize, true, 0));
         assertEquals(0, attempts.get());
-        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.getFirst(), true, 0));
+        assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(0), true, 0));
         assertThrows(WireDecodeException.class, () -> reader.accept(chunks.get(1), true, 0));
         assertEquals(1, attempts.get());
     }
@@ -219,15 +219,15 @@ class V5FramesTest {
         var quota = new V5Frames.Quota(2 * V5Protocol.MAX_BODY_BYTES);
         try (var first = new V5Frames.Reader(CLIENT_TO_SERVER, quota);
              var second = new V5Frames.Reader(CLIENT_TO_SERVER, quota)) {
-            assertNull(first.accept(frames.getFirst(), true, 0));
-            assertNull(second.accept(frames.getFirst(), true, 0));
+            assertNull(first.accept(frames.get(0), true, 0));
+            assertNull(second.accept(frames.get(0), true, 0));
             quota.configure(V5Protocol.MAX_BODY_BYTES);
             try (var third = new V5Frames.Reader(CLIENT_TO_SERVER, quota)) {
-                assertThrows(WireDecodeException.class, () -> third.accept(frames.getFirst(), true, 0));
+                assertThrows(WireDecodeException.class, () -> third.accept(frames.get(0), true, 0));
                 first.close();
-                assertThrows(WireDecodeException.class, () -> third.accept(frames.getFirst(), true, 0));
+                assertThrows(WireDecodeException.class, () -> third.accept(frames.get(0), true, 0));
                 second.close();
-                assertNull(third.accept(frames.getFirst(), true, 0));
+                assertNull(third.accept(frames.get(0), true, 0));
             }
         }
     }
@@ -236,12 +236,12 @@ class V5FramesTest {
         var frames = frames(V5Protocol.VOICE_SEND, new Messages.VoiceSend("uuid", 5, new byte[40_000]));
         var timeout = new java.util.concurrent.atomic.AtomicLong(9_000_000_000L);
         try (var reader = new V5Frames.Reader(CLIENT_TO_SERVER, quota(), bytes -> true, timeout::get)) {
-            assertNull(reader.accept(frames.getFirst(), true, 0));
+            assertNull(reader.accept(frames.get(0), true, 0));
             reader.expire(6_000_000_000L);
-            assertNotNull(reader.accept(frames.getLast(), true, 6_000_000_000L));
-            assertNull(reader.accept(frames.getFirst(), true, 7_000_000_000L));
+            assertNotNull(reader.accept(frames.get(frames.size() - 1), true, 6_000_000_000L));
+            assertNull(reader.accept(frames.get(0), true, 7_000_000_000L));
             timeout.set(1_000_000_000L);
-            assertThrows(WireDecodeException.class, () -> reader.accept(frames.getLast(), true, 8_000_000_000L));
+            assertThrows(WireDecodeException.class, () -> reader.accept(frames.get(frames.size() - 1), true, 8_000_000_000L));
         }
     }
 
@@ -263,8 +263,8 @@ class V5FramesTest {
             assertEquals(V5Frames.MAX_FRAME_BYTES, frames.get(index).length);
             assertNull(reader.accept(frames.get(index), ready, 0));
         }
-        assertTrue(frames.getLast().length <= V5Frames.MAX_FRAME_BYTES);
-        return reader.accept(frames.getLast(), ready, 0);
+        assertTrue(frames.get(frames.size() - 1).length <= V5Frames.MAX_FRAME_BYTES);
+        return reader.accept(frames.get(frames.size() - 1), ready, 0);
     }
 
     private static V5Frames.Quota quota() {

@@ -326,7 +326,7 @@ class ConfigLoaderTest {
     @Test void snapshotCollectionsAreImmutable() {
         var config = new ConfigLoader(directory).load();
         assertThrows(UnsupportedOperationException.class, () -> config.channels().clear());
-        assertThrows(UnsupportedOperationException.class, () -> config.tabs().getFirst().channels().clear());
+        assertThrows(UnsupportedOperationException.class, () -> config.tabs().get(0).channels().clear());
     }
 
     @Test void unknownDefaultChannelIsRejected() throws Exception {

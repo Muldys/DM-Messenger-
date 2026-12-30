@@ -1,7 +1,7 @@
 package dmmessenger.forge;
 
 import dmmessenger.platform.ServerPlatform;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import dmmessenger.network.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.util.Map;
@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class ForgeServerPlatform implements ServerPlatform {
     @Override public net.minecraft.network.chat.Component prepareChat(ServerPlayer player, String text) {
-        return net.minecraftforge.common.ForgeHooks.onServerChatSubmittedEvent(player,
+        return net.minecraftforge.common.ForgeHooks.onServerChatSubmittedEvent(player, text,
                 net.minecraft.network.chat.Component.literal(text));
     }
     private final Map<UUID, ServerPlayer> permissionPlayers = new ConcurrentHashMap<>();
@@ -36,7 +36,7 @@ public final class ForgeServerPlatform implements ServerPlatform {
 
     @Override
     public boolean canSend(ServerPlayer player, CustomPacketPayload.Type<?> payload) {
-        return ForgeNetwork.canSend(player.connection.getConnection(), payload);
+        return ForgeNetwork.canSend(player.connection.connection, payload);
     }
 
     @Override

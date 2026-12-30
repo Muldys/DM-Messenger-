@@ -47,7 +47,7 @@ class VoiceSystemTest {
 
             var history = ms.loadHistory(bob, alice, 0L, 10).join();
             assertEquals(1, history.size());
-            assertEquals(5000, history.getFirst().voiceDurationMs());
+            assertEquals(5000, history.get(0).voiceDurationMs());
         }
     }
 
@@ -66,7 +66,7 @@ class VoiceSystemTest {
             assertNotNull(messages.getAuthorizedVoiceNote(localVoice, bob).join());
             assertNull(messages.getAuthorizedVoiceNote(localVoice, eve).join());
             assertEquals(localVoice, messages.loadChannelHistory(bob, "general", 0, 10)
-                    .join().getFirst().voiceId());
+                    .join().get(0).voiceId());
             assertEquals("Голосовое сообщение", messages.loadChannelDialogSummary(bob, "general").join().lastPreview());
             assertTrue(messages.loadChannelHistory(eve, "general", 0, 10).join().isEmpty());
 

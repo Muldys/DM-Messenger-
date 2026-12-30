@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Signed-message decoding precedes both Forge's decorator and Fabric's broadcast veto. */
-@Mixin(value = ServerGamePacketListenerImpl.class, remap = false)
+@Mixin(value = ServerGamePacketListenerImpl.class)
 public abstract class NativeChatCaptureMixin {
     @Shadow public ServerPlayer player;
 

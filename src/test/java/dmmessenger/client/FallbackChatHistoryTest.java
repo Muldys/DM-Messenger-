@@ -16,7 +16,7 @@ class FallbackChatHistoryTest {
     @Test
     void preservesNativeLinksAndStylesWithoutParsingPrivateMessages() {
         var history = new FallbackChatHistory();
-        var link = new ClickEvent.OpenUrl(URI.create("https://example.test/"));
+        var link = new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.test/");
         var nativeText = Component.literal("[Server] Alice whispers: ")
                 .append(Component.literal("link").withStyle(style -> style.withClickEvent(link).withBold(true)));
         var entry = history.append("general", nativeText, false, 1);
@@ -32,9 +32,9 @@ class FallbackChatHistoryTest {
         var history = new FallbackChatHistory();
         for (int i = 0; i < 250; i++) history.append("general", Component.literal("message " + i), false, i);
         assertEquals(200, history.entries("general").size());
-        assertEquals("message 50", history.entries("general").getFirst().body());
+        assertEquals("message 50", history.entries("general").get(0).body());
         history.append("recipient", Component.literal("private command"), true, 1);
-        assertFalse(history.entries("recipient").getFirst().read());
+        assertFalse(history.entries("recipient").get(0).read());
         history.clear();
         assertTrue(history.entries("general").isEmpty());
         assertTrue(history.entries("recipient").isEmpty());

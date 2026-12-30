@@ -85,7 +85,7 @@ class SharedVoiceChannelTest {
             var player = all.get(i); var result = calls.joinChannel(player.playerId(), player.sessionId(), "general");
             assertEquals(OK, result.code()); if (id == null) id = result.conversationId(); else assertEquals(id, result.conversationId());
         }
-        var extra = all.getLast();
+        var extra = all.get(all.size() - 1);
         assertEquals(FULL, calls.joinChannel(extra.playerId(), extra.sessionId(), "general").code());
         assertEquals(64, calls.snapshot().get(id).participants().size());
     }

@@ -2,9 +2,6 @@ package dmmessenger.client.ui;
 
 import dmmessenger.client.ClientFallbackMessenger;
 
-import net.minecraft.client.input.CharacterEvent;
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.KeyEvent;
 import static dmmessenger.client.ui.ModText.tr;
 
 import dmmessenger.client.network.ClientTransport;
@@ -35,13 +32,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
@@ -327,8 +324,13 @@ public final class MessengerScreen extends Screen {
         sendAction("LOAD_DIALOGS", "", 0L, "");
     }
 
-    @Override
-    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    @Override public void tick() {
+        if (searchField != null) searchField.tick();
+        if (messageField != null) messageField.tick();
+        textColorPicker.tick();
+    }
+
+    private void drawBackdrop(GuiGraphics context, int mouseX, int mouseY, float delta) {
         int px = panelX();
         int py = panelY();
         int right = px + panelW();
@@ -341,7 +343,8 @@ public final class MessengerScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor ctx, int mouseX, int mouseY, float delta) {
+    public void render(GuiGraphics ctx, int mouseX, int mouseY, float delta) {
+        drawBackdrop(ctx, mouseX, mouseY, delta);
         refreshVoiceAvailability();
         this.voiceHits.clear();
         this.seekHits.clear();
@@ -369,7 +372,7 @@ public final class MessengerScreen extends Screen {
         ctx.fill(dividerX, py + 1, dividerX + 1, py + ph - 1,
                 dividerHover ? t.accent() : t.divider());
         ctx.fill(px + 1, py + 50, px + lw, py + 51, t.divider());
-        ctx.text(this.font, clipPlain("DM Messenger", Math.max(20, lw - (ClientCallStore.active() ? 72 : 47))), px + 10, py + 10, t.text(), t.shadowText());
+        ctx.drawString(this.font, clipPlain("DM Messenger", Math.max(20, lw - (ClientCallStore.active() ? 72 : 47))), px + 10, py + 10, t.text(), t.shadowText());
 
         // Settings gear button
         int gearX = px + lw - 22;
@@ -378,8 +381,8 @@ public final class MessengerScreen extends Screen {
         boolean leaveHover = ClientCallStore.active() && mouseX >= leaveX && mouseX < leaveX + 21 && mouseY >= gearY && mouseY < gearY + 14;
         if (ClientCallStore.active()) {
             fillBackground(ctx, leaveX, gearY, 21, 14, leaveHover ? t.dialogHover() : t.buttonIdle());
-            ChatUiRenderer.drawRoundedBorder(ctx, leaveX, gearY, 21, 14, leaveHover ? t.accent() : t.divider());
-            ctx.text(this.font, "■", leaveX + 7, gearY + 3, t.text(), false);
+            ChatUiRenderer.drawRoundedBorder(ctx, leaveX, gearY, 21, 14, leaveHover ? 0xFFFF6262 : t.divider());
+            ChatUiRenderer.renderHangupIcon(ctx, leaveX + 3, gearY + 3, leaveHover ? 0xFFFF8585 : 0xFFFF6262);
             if (!ClientCallStore.transitionPending()) this.voiceLeaveHit = new SettingsActionHit(ClientCallStore::endOrLeave, leaveX, gearY, 21, 14);
         }
         boolean gearHover = mouseX >= gearX && mouseX <= gearX + 16 && mouseY >= gearY && mouseY <= gearY + 14;
@@ -387,7 +390,7 @@ public final class MessengerScreen extends Screen {
                 gearHover ? t.dialogHover() : t.buttonIdle());
         ChatUiRenderer.drawRoundedBorder(ctx, gearX, gearY, 16, 14,
                 this.showAudioSettings ? t.accent() : t.divider());
-        ctx.text(this.font, "⚙", gearX + 5, gearY + 3,
+        ctx.drawString(this.font, "⚙", gearX + 5, gearY + 3,
                 this.showAudioSettings ? t.text() : t.muted(), false);
 
         renderLeftList(ctx, t, px, py, lw, ph, mouseX, mouseY);
@@ -424,7 +427,7 @@ public final class MessengerScreen extends Screen {
             }
         }
 
-        super.extractRenderState(ctx, mouseX, mouseY, delta);
+        super.render(ctx, mouseX, mouseY, delta);
         if (this.emojiPickerOpen && hasPeer && !voiceActive && !this.showAudioSettings) {
             renderEmojiPicker(ctx, t, mouseX, mouseY);
         } else {
@@ -432,7 +435,7 @@ public final class MessengerScreen extends Screen {
         }
         this.textColorPicker.render(ctx, this.font, this.width, this.height, mouseX, mouseY, delta);
         if (!this.ctxMenuOpen && this.confirmDialogId.isEmpty() && leaveHover)
-            ctx.setTooltipForNextFrame(this.font, Component.literal(tr("Выйти из голоса", "Leave voice")), mouseX, mouseY);
+            ctx.renderTooltip(this.font, Component.literal(tr("Выйти из голоса", "Leave voice")), mouseX, mouseY);
         renderDialogOverlays(ctx, t, mouseX, mouseY);
     }
 
@@ -461,10 +464,10 @@ public final class MessengerScreen extends Screen {
                 Math.max(4, Math.min(this.ctxMenuY, this.height - h - 4)), w, h);
     }
 
-    private void renderDialogOverlays(GuiGraphicsExtractor ctx, ThemePalette t, int mouseX, int mouseY) {
+    private void renderDialogOverlays(GuiGraphics ctx, ThemePalette t, int mouseX, int mouseY) {
         if (!this.ctxMenuOpen && this.confirmDialogId.isEmpty()) return;
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
         if (!this.confirmDialogId.isEmpty()) {
             int mw = 230, mh = 80;
             int mx = (this.width - mw) / 2, my = (this.height - mh) / 2;
@@ -474,13 +477,13 @@ public final class MessengerScreen extends Screen {
             String title = "DELETE_DIALOG".equals(this.confirmDialogAction)
                     ? tr("Удалить диалог «", "Delete dialog «") + this.confirmDialogName + "»?"
                     : tr("Очистить историю «", "Clear history «") + this.confirmDialogName + "»?";
-            ctx.centeredText(this.font, clipPlain(title, mw - 16), mx + mw / 2, my + 14, t.text());
+            ctx.drawCenteredString(this.font, clipPlain(title, mw - 16), mx + mw / 2, my + 14, t.text());
             for (int i = 0; i < 2; i++) {
                 int bx = mx + (i == 0 ? 20 : mw - 106);
                 boolean hover = mouseX >= bx && mouseX < bx + 86 && mouseY >= my + 46 && mouseY < my + 66;
                 ctx.fill(bx, my + 46, bx + 86, my + 66, (hover ? t.dialogHover() : t.buttonIdle()) | 0xFF000000);
                 ChatUiRenderer.drawRoundedBorder(ctx, bx, my + 46, 86, 20, hover ? t.accent() : t.divider());
-                ctx.centeredText(this.font, i == 0 ? tr("Подтвердить", "Confirm") : tr("Отмена", "Cancel"),
+                ctx.drawCenteredString(this.font, i == 0 ? tr("Подтвердить", "Confirm") : tr("Отмена", "Cancel"),
                         bx + 43, my + 52, t.text());
             }
         } else {
@@ -491,11 +494,11 @@ public final class MessengerScreen extends Screen {
                 int y = box.y() + 3 + i * 18;
                 boolean hover = mouseX >= box.x() + 2 && mouseX < box.x() + box.width() - 2 && mouseY >= y && mouseY < y + 18;
                 if (hover) ctx.fill(box.x() + 2, y, box.x() + box.width() - 2, y + 18, t.dialogHover() | 0xFF000000);
-                ctx.text(this.font, clipPlain(contextMenuItem(i == 1), box.width() - 16),
+                ctx.drawString(this.font, clipPlain(contextMenuItem(i == 1), box.width() - 16),
                         box.x() + 8, y + 5, i == 1 ? 0xFFE05252 : t.text(), t.shadowText());
             }
         }
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
     }
 
     static int background(int color, int transparency) {
@@ -509,11 +512,11 @@ public final class MessengerScreen extends Screen {
         return background(color, transparency);
     }
 
-    private void fillBackground(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
+    private void fillBackground(GuiGraphics ctx, int x, int y, int w, int h, int color) {
         ChatUiRenderer.fillRoundedRect(ctx, x, y, w, h, background(color));
     }
 
-    private void drawFieldBackground(GuiGraphicsExtractor ctx, EditBox field, int background, int border) {
+    private void drawFieldBackground(GuiGraphics ctx, EditBox field, int background, int border) {
         fillBackground(ctx, field.getX() - 3, field.getY() - 2,
                 field.getWidth() + 6, field.getHeight() + 4, background);
         ChatUiRenderer.drawRoundedBorder(ctx, field.getX() - 3, field.getY() - 2,
@@ -521,10 +524,10 @@ public final class MessengerScreen extends Screen {
     }
 
     private void renderAudioSettings(
-            GuiGraphicsExtractor ctx, ThemePalette t, int rx, int py, int rw, int ph, int mouseX, int mouseY) {
+            GuiGraphics ctx, ThemePalette t, int rx, int py, int rw, int ph, int mouseX, int mouseY) {
         ctx.fill(rx, py + 1, rx + rw - 1, py + 36, background(t.panelBar()));
         ctx.fill(rx, py + 36, rx + rw - 1, py + 37, t.divider());
-        ctx.text(this.font, tr("Настройки мессенджера", "Messenger Settings"), rx + 14, py + 14, t.text(), t.shadowText());
+        ctx.drawString(this.font, tr("Настройки мессенджера", "Messenger Settings"), rx + 14, py + 14, t.text(), t.shadowText());
 
         renderCloseButton(ctx, t, rx + rw - 27, py + 9, mouseX, mouseY);
 
@@ -558,13 +561,13 @@ public final class MessengerScreen extends Screen {
         if (this.hudSettingsTab) {
             y = renderHudControls(ctx, t, rx + 14, y, rw - 28, top, bottom, mouseX, mouseY);
         } else if (!this.audioSettingsTab) {
-            ctx.text(this.font, tr("Тема оформления:", "Theme:"), rx + 14, y + 2, t.accent(), t.shadowText());
+            ctx.drawString(this.font, tr("Тема оформления:", "Theme:"), rx + 14, y + 2, t.accent(), t.shadowText());
             y += 15;
             String currentTheme = audio.selectedTheme();
             int btnW = (rw - 36) / 3;
             y = renderThemeButtons(ctx, t, currentTheme, rx + 14, y, btnW, mouseX, mouseY);
 
-            ctx.text(this.font, tr("Язык:", "Language:"), rx + 14, y + 2, t.accent(), t.shadowText());
+            ctx.drawString(this.font, tr("Язык:", "Language:"), rx + 14, y + 2, t.accent(), t.shadowText());
             y += 15;
             String[] languageIds = {"auto", "ru", "en"};
             String[] languageLabels = {tr("Авто", "Auto"), "Русский", "English"};
@@ -583,7 +586,7 @@ public final class MessengerScreen extends Screen {
             y += 10;
             int transparency = this.transparencyPreview >= 0
                     ? this.transparencyPreview : audio.messengerBackgroundTransparency();
-            ctx.text(this.font, tr("Прозрачность фона: ", "Background transparency: ") + transparency + "%",
+            ctx.drawString(this.font, tr("Прозрачность фона: ", "Background transparency: ") + transparency + "%",
                     rx + 14, y + 2, t.accent(), t.shadowText());
             y += 17;
             int sliderX = rx + 14;
@@ -594,8 +597,8 @@ public final class MessengerScreen extends Screen {
             int knobX = sliderX + (int) Math.round((sliderW - 10) * transparency / 100.0);
             fillBackground(ctx, knobX, sliderY, 10, 14, t.accent());
             ChatUiRenderer.drawRoundedBorder(ctx, knobX, sliderY, 10, 14, t.accent());
-            ctx.text(this.font, "0%", sliderX, sliderY + 17, t.muted(), t.shadowText());
-            ctx.text(this.font, "100%", sliderX + sliderW - this.font.width("100%"),
+            ctx.drawString(this.font, "0%", sliderX, sliderY + 17, t.muted(), t.shadowText());
+            ctx.drawString(this.font, "100%", sliderX + sliderW - this.font.width("100%"),
                     sliderY + 17, t.muted(), t.shadowText());
             this.transparencyHit = new SliderHit(sliderX, sliderY, sliderW, 14, top, bottom);
 
@@ -604,7 +607,7 @@ public final class MessengerScreen extends Screen {
             List<String> inputs = audio.listInputDevices();
             List<String> outputs = audio.listOutputDevices();
             y = renderLiveVoiceControls(ctx, t, rx + 14, y, rw - 28, top, bottom, mouseX, mouseY);
-            ctx.text(this.font, tr("Микрофон (устройство ввода):", "Microphone (input device):"), rx + 14, y + 2, t.accent(), t.shadowText());
+            ctx.drawString(this.font, tr("Микрофон (устройство ввода):", "Microphone (input device):"), rx + 14, y + 2, t.accent(), t.shadowText());
             y += 16;
             y = renderDeviceOption(ctx, t, true, "", tr("По умолчанию (система)", "Default (system)"),
                     audio.selectedInputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
@@ -616,7 +619,7 @@ public final class MessengerScreen extends Screen {
                     rx + 14, y + 4, rw - 28, top, bottom, mouseX, mouseY);
 
             y += 10;
-            ctx.text(this.font, tr("Наушники / Динамики (вывод):", "Headphones / Speakers (output):"), rx + 14, y + 2, t.accent(), t.shadowText());
+            ctx.drawString(this.font, tr("Наушники / Динамики (вывод):", "Headphones / Speakers (output):"), rx + 14, y + 2, t.accent(), t.shadowText());
             y += 16;
             y = renderDeviceOption(ctx, t, false, "", tr("По умолчанию (система)", "Default (system)"),
                     audio.selectedOutputDevice().isEmpty(), rx + 14, y, rw - 28, mouseX, mouseY);
@@ -630,7 +633,7 @@ public final class MessengerScreen extends Screen {
             for (FormattedCharSequence line : this.font.split(Component.literal(tr(
                     "Устройства и частоты общие для голосовых сообщений и живого голоса. Opus · до 48 кГц. Повышение частоты вывода не улучшает старые записи.",
                     "Devices and sample rates are shared by voice messages and live voice. Opus · up to 48 kHz. Higher playback rates do not restore detail in old recordings.")), rw - 28)) {
-                ctx.text(this.font, line, rx + 14, y, t.muted(), t.shadowText());
+                ctx.drawString(this.font, line, rx + 14, y, t.muted(), t.shadowText());
                 y += 10;
             }
         }
@@ -662,31 +665,26 @@ public final class MessengerScreen extends Screen {
         this.hudSettingsTab = true;
     }
 
-    private int renderHudControls(GuiGraphicsExtractor ctx, ThemePalette t, int x, int y, int width,
+    private int renderHudControls(GuiGraphics ctx, ThemePalette t, int x, int y, int width,
             int top, int bottom, int mouseX, int mouseY) {
-        ctx.text(this.font, "HUD", x, y + 2, t.accent(), t.shadowText()); y += 20;
+        ctx.drawString(this.font, "HUD", x, y + 2, t.accent(), t.shadowText()); y += 20;
         boolean indicators = dmmessenger.client.ClientHudSettings.voiceIndicators();
         renderLiveVoiceAction(ctx, t, tr("Микрофон и наушники: ", "Microphone and headphones: ") + tr(indicators ? "вкл." : "выкл.", indicators ? "on" : "off"),
                 indicators, dmmessenger.client.ClientHudSettings::toggleVoiceIndicators, x, y, width, top, bottom, mouseX, mouseY); y += 27;
         boolean speakers = dmmessenger.client.ClientHudSettings.speakerHeads();
         renderLiveVoiceAction(ctx, t, tr("Участники голоса слева: ", "Voice participants: ") + tr(speakers ? "вкл." : "выкл.", speakers ? "on" : "off"),
                 speakers, dmmessenger.client.ClientHudSettings::toggleSpeakerHeads, x, y, width, top, bottom, mouseX, mouseY); y += 27;
-        boolean locator = dmmessenger.client.ClientHudSettings.locatorMarkers();
-        renderLiveVoiceAction(ctx, t, tr("Головы на полоске поиска: ", "Heads on locator bar: ") + tr(locator ? "вкл." : "выкл.", locator ? "on" : "off"),
-                locator, dmmessenger.client.ClientHudSettings::toggleLocatorMarkers, x, y, width, top, bottom, mouseX, mouseY); y += 29;
-        String help = dmmessenger.client.ClientHudSettings.serverAllowsHeads()
-                ? tr("Сервер разрешает головы игроков на полоске поиска.", "The server allows player heads on the locator bar.")
-                : tr("На этом сервере полоска поиска использует обычные метки.", "This server uses normal locator markers.");
+        String help = tr("В Minecraft 1.20.1 нет полоски поиска игроков.", "Minecraft 1.20.1 has no player locator bar.");
         for (FormattedCharSequence line : this.font.split(Component.literal(help + " " + tr(
                 "Эти настройки меняют только отображение, не звук.", "These settings only change visuals, not audio.")), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText()); y += 10;
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText()); y += 10;
         }
         return y + 8;
     }
 
-    private int renderLiveVoiceControls(GuiGraphicsExtractor ctx, ThemePalette t, int x, int y, int width,
+    private int renderLiveVoiceControls(GuiGraphics ctx, ThemePalette t, int x, int y, int width,
             int top, int bottom, int mouseX, int mouseY) {
-        ctx.text(this.font, tr("Живой голос", "Live voice"), x, y + 2, t.accent(), t.shadowText());
+        ctx.drawString(this.font, tr("Живой голос", "Live voice"), x, y + 2, t.accent(), t.shadowText());
         y += 16;
         String status = LiveVoiceClientController.status();
         String localizedStatus = switch (status) {
@@ -697,14 +695,14 @@ public final class MessengerScreen extends Screen {
             default -> status;
         };
         for (FormattedCharSequence line : this.font.split(Component.literal(localizedStatus), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         if ("External voice client".equals(status)) return y + 14;
         if (LiveVoiceClientController.serverMuted()) {
             for (FormattedCharSequence line : this.font.split(Component.literal(tr(
                     "Микрофон ограничен сервером", "Microphone restricted by the server")), width)) {
-                ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+                ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
                 y += 10;
             }
         }
@@ -734,18 +732,18 @@ public final class MessengerScreen extends Screen {
                 "Talk hands-free. The voice key toggles the microphone.")
                 : tr("Говорите, удерживая кнопку голоса.", "Hold the voice key to talk.");
         for (FormattedCharSequence line : this.font.split(Component.literal(help), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         for (FormattedCharSequence line : this.font.split(Component.literal(
                 tr("Посмотреть и изменить кнопку: настройки Minecraft → Управление → DM Messenger.",
                         "View or change the voice key: Minecraft Options → Controls → DM Messenger.")), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         y += 12;
         int gain = this.micGainPreview >= 0 ? this.micGainPreview : VoiceAudioEngine.get().liveMicGainPercent();
-        ctx.text(this.font, tr("Усиление микрофона: ", "Microphone gain: ") + gain + "%",
+        ctx.drawString(this.font, tr("Усиление микрофона: ", "Microphone gain: ") + gain + "%",
                 x, y + 2, t.text(), t.shadowText());
         y += 18;
         this.micGainHit = new SliderHit(x, y, width, 14, top, bottom);
@@ -756,12 +754,12 @@ public final class MessengerScreen extends Screen {
         fillBackground(ctx, knobX, y, 10, 14, t.accent());
         ChatUiRenderer.drawRoundedBorder(ctx, knobX, y, 10, 14, hovered ? t.accent() : t.divider());
         y += 18;
-        ctx.text(this.font, "50%", x, y, t.muted(), t.shadowText());
-        ctx.text(this.font, "400%", x + width - this.font.width("400%"), y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "50%", x, y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "400%", x + width - this.font.width("400%"), y, t.muted(), t.shadowText());
         y += 12;
         y += 10;
         int threshold = this.micThresholdPreview != null ? this.micThresholdPreview : VoiceAudioEngine.get().liveMicThresholdDb();
-        ctx.text(this.font, tr("Порог микрофона: ", "Microphone threshold: ") + threshold + " dBFS",
+        ctx.drawString(this.font, tr("Порог микрофона: ", "Microphone threshold: ") + threshold + " dBFS",
                 x, y + 2, t.text(), t.shadowText());
         y += 18;
         this.micThresholdHit = new SliderHit(x, y, width, 14, top, bottom);
@@ -772,8 +770,8 @@ public final class MessengerScreen extends Screen {
         fillBackground(ctx, thresholdKnob, y, 10, 14, t.accent());
         ChatUiRenderer.drawRoundedBorder(ctx, thresholdKnob, y, 10, 14, thresholdHovered ? t.accent() : t.divider());
         y += 18;
-        ctx.text(this.font, "-60 dB", x, y, t.muted(), t.shadowText());
-        ctx.text(this.font, "-15 dB", x + width - this.font.width("-15 dB"), y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "-60 dB", x, y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "-15 dB", x + width - this.font.width("-15 dB"), y, t.muted(), t.shadowText());
         y += 14;
         double level = LiveVoiceClientController.microphoneLevelDb();
         boolean available = Double.isFinite(level);
@@ -782,7 +780,7 @@ public final class MessengerScreen extends Screen {
                 : LiveVoiceClientController.microphoneMonitorError().isEmpty()
                 ? tr("Запуск микрофона…", "Starting microphone…") : tr("Микрофон недоступен", "Microphone unavailable");
         int levelColor = available && level >= threshold ? 0xFF55E878 : t.muted();
-        ctx.text(this.font, levelText, x, y, levelColor, t.shadowText());
+        ctx.drawString(this.font, levelText, x, y, levelColor, t.shadowText());
         y += 14;
         fillBackground(ctx, x, y, width, 7, t.buttonIdle());
         int meterWidth = available ? Math.round((float) Math.max(0, Math.min(1, (level + 60) / 60)) * width) : 0;
@@ -791,8 +789,8 @@ public final class MessengerScreen extends Screen {
         int marker = x + Math.round((width - 1) * (threshold + 60) / 60F);
         ctx.fill(marker, y - 2, marker + 1, y + 9, t.accent());
         y += 11;
-        ctx.text(this.font, "-60", x, y, t.muted(), t.shadowText());
-        ctx.text(this.font, "0 dBFS", x + width - this.font.width("0 dBFS"), y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "-60", x, y, t.muted(), t.shadowText());
+        ctx.drawString(this.font, "0 dBFS", x + width - this.font.width("0 dBFS"), y, t.muted(), t.shadowText());
         y += 14;
         String meterHelp = LiveVoiceClientController.transmitting()
                 ? tr("Голос передаётся. Средний уровень после обработки и усиления.",
@@ -800,14 +798,14 @@ public final class MessengerScreen extends Screen {
                 : tr("Передача выключена. Средний уровень после обработки и усиления.",
                         "Transmission is off. Average level after processing and gain.");
         for (FormattedCharSequence line : this.font.split(Component.literal(meterHelp), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         y += 4;
         for (FormattedCharSequence line : this.font.split(Component.literal(tr(
                 "Выше порог — меньше тихих звуков. Настраивайте после усиления микрофона.",
                 "A higher threshold rejects quieter sounds. Set microphone gain first.")), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         y += 8;
@@ -820,21 +818,21 @@ public final class MessengerScreen extends Screen {
         for (FormattedCharSequence line : this.font.split(Component.literal(tr(
                 "RNNoise уменьшает фон и посторонние шумы. Микрофон остаётся открытым, даже когда передача выключена.",
                 "RNNoise reduces background noise. The microphone stays open even when transmission is off.")), width)) {
-            ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+            ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
             y += 10;
         }
         if (suppression && !LiveVoiceClientController.noiseSuppressionError().isEmpty()) {
             for (FormattedCharSequence line : this.font.split(Component.literal(tr(
                     "RNNoise недоступен. Шумоподавление не применяется; микрофон и порог продолжают работать.",
                     "RNNoise is unavailable. Suppression is bypassed; microphone and threshold still work.")), width)) {
-                ctx.text(this.font, line, x, y, 0xFFE6A35C, t.shadowText());
+                ctx.drawString(this.font, line, x, y, 0xFFE6A35C, t.shadowText());
                 y += 10;
             }
         }
         return y + 14;
     }
 
-    private void renderLiveVoiceAction(GuiGraphicsExtractor ctx, ThemePalette t, String label, boolean selected,
+    private void renderLiveVoiceAction(GuiGraphics ctx, ThemePalette t, String label, boolean selected,
             Runnable action, int x, int y, int width, int top, int bottom, int mouseX, int mouseY) {
         renderSettingsChoice(ctx, t, clipPlain(label, width - 8), selected, x, y, width, mouseX, mouseY);
         int visibleTop = Math.max(y, top);
@@ -845,7 +843,7 @@ public final class MessengerScreen extends Screen {
     }
 
     private int renderThemeButtons(
-            GuiGraphicsExtractor ctx, ThemePalette t, String currentTheme,
+            GuiGraphics ctx, ThemePalette t, String currentTheme,
             int x, int y, int btnW, int mouseX, int mouseY) {
         String[][] defs = {{"DARK", tr("Тёмная", "Dark")}, {"DUSK", tr("Сумерки", "Dusk")}, {"AMOLED", "AMOLED"},
                 {"LIGHT", tr("Белая", "Light")}, {"BRIGHT_LIGHT", tr("Светлая+", "Light+")}};
@@ -863,7 +861,7 @@ public final class MessengerScreen extends Screen {
         return y + 48;
     }
 
-    private void renderSettingsChoice(GuiGraphicsExtractor ctx, ThemePalette t, String label, boolean selected,
+    private void renderSettingsChoice(GuiGraphics ctx, ThemePalette t, String label, boolean selected,
             int x, int y, int width, int mouseX, int mouseY) {
         boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 20;
         int bg = hovered ? t.dialogHover() : t.buttonIdle();
@@ -873,12 +871,12 @@ public final class MessengerScreen extends Screen {
         }
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, width, 20, selected ? t.accent() : t.divider());
         int tw = this.font.width(label);
-        ctx.text(this.font, label, x + (width - tw) / 2, y + 6,
+        ctx.drawString(this.font, label, x + (width - tw) / 2, y + 6,
                 t.text(), t.shadowText());
     }
 
     private int renderDeviceOption(
-            GuiGraphicsExtractor ctx, ThemePalette t, boolean isInput, String devValue, String label, boolean selected,
+            GuiGraphics ctx, ThemePalette t, boolean isInput, String devValue, String label, boolean selected,
             int x, int y, int w, int mouseX, int mouseY) {
         int h = 20;
         boolean hovered = mouseX >= x && mouseX <= x + w && mouseY >= y && mouseY <= y + h;
@@ -886,15 +884,15 @@ public final class MessengerScreen extends Screen {
         fillBackground(ctx, x, y, w, h, bg);
         ChatUiRenderer.drawRoundedBorder(ctx, x, y, w, h, selected ? t.accent() : t.divider());
         String mark = selected ? "✓ " : "• ";
-        ctx.text(this.font, clipPlain(mark + label, w - 16), x + 8, y + 6,
+        ctx.drawString(this.font, clipPlain(mark + label, w - 16), x + 8, y + 6,
                 t.text(), t.shadowText());
         this.deviceHits.add(new DeviceHit(isInput, devValue, x, y, w, h));
         return y + h + 4;
     }
 
-    private int renderSampleRates(GuiGraphicsExtractor ctx, ThemePalette t, boolean input, List<Integer> supported,
+    private int renderSampleRates(GuiGraphics ctx, ThemePalette t, boolean input, List<Integer> supported,
             int selected, int x, int y, int width, int top, int bottom, int mouseX, int mouseY) {
-        ctx.text(this.font, input ? tr("Частота записи:", "Recording sample rate:")
+        ctx.drawString(this.font, input ? tr("Частота записи:", "Recording sample rate:")
                 : tr("Частота воспроизведения:", "Playback sample rate:"), x, y, t.accent(), t.shadowText());
         y += 14;
         List<Integer> options = new ArrayList<>();
@@ -922,7 +920,7 @@ public final class MessengerScreen extends Screen {
                 ? tr("Сохранённая частота недоступна: используется совместимая", "Saved rate unavailable: using a compatible rate") : "";
         if (!note.isEmpty()) {
             for (FormattedCharSequence line : this.font.split(Component.literal(note), width)) {
-                ctx.text(this.font, line, x, y, t.muted(), t.shadowText());
+                ctx.drawString(this.font, line, x, y, t.muted(), t.shadowText());
                 y += 10;
             }
         }
@@ -930,7 +928,7 @@ public final class MessengerScreen extends Screen {
     }
 
     private void renderLeftList(
-            GuiGraphicsExtractor ctx, ThemePalette t, int px, int py, int lw, int ph, int mouseX, int mouseY) {
+            GuiGraphics ctx, ThemePalette t, int px, int py, int lw, int ph, int mouseX, int mouseY) {
         ctx.fill(px + 1, py + 51, px + lw, py + ph - 1, background(t.panelBar()));
         var store = ClientMessengerStore.get();
         List<MessengerDialogsPayload.DialogEntry> dialogs = store.dialogs();
@@ -945,10 +943,10 @@ public final class MessengerScreen extends Screen {
         int y = listTop - this.dialogScroll;
 
         if (!query.isEmpty()) {
-            ctx.text(this.font, tr("Найденные игроки", "Found players"), px + 10, y + 4, t.muted(), false);
+            ctx.drawString(this.font, tr("Найденные игроки", "Found players"), px + 10, y + 4, t.muted(), false);
             y += 16;
             if (search.isEmpty()) {
-                ctx.text(this.font, tr("Никого не найдено", "No players found"), px + 10, y + 4, t.muted(), false);
+                ctx.drawString(this.font, tr("Никого не найдено", "No players found"), px + 10, y + 4, t.muted(), false);
             } else {
                 for (var p : search) {
                     if (y + rowH >= listTop && y <= listBottom) {
@@ -960,9 +958,9 @@ public final class MessengerScreen extends Screen {
                         }
                         drawAvatarWithStatus(ctx, t, p.uuid(), p.name(), p.online(), px + 8, y + 8, 22);
                         Component title = prefixAndName(p.prefix(), p.name());
-                        ctx.text(this.font, title, px + 36, y + 9,
+                        ctx.drawString(this.font, title, px + 36, y + 9,
                                 active ? t.activeText() : t.text(), t.shadowText());
-                        ctx.text(this.font, p.online() ? tr("в сети", "online") : tr("не в сети", "offline"),
+                        ctx.drawString(this.font, p.online() ? tr("в сети", "online") : tr("не в сети", "offline"),
                                 px + 36, y + 20, p.online() ? t.online() : (active ? 0xFFE6F2FC : t.muted()), false);
                     }
                     y += rowH;
@@ -974,9 +972,9 @@ public final class MessengerScreen extends Screen {
 
         this.dialogHits.clear();
         if (dialogs.isEmpty()) {
-            ctx.centeredText(this.font, tr("Диалогов пока нет", "No dialogs yet"),
+            ctx.drawCenteredString(this.font, tr("Диалогов пока нет", "No dialogs yet"),
                     px + lw / 2, listTop + 40, t.muted());
-            ctx.centeredText(this.font, tr("Найдите игрока выше", "Find a player above"),
+            ctx.drawCenteredString(this.font, tr("Найдите игрока выше", "Find a player above"),
                     px + lw / 2, listTop + 54, t.muted());
         } else {
             for (var d : dialogs) {
@@ -993,18 +991,18 @@ public final class MessengerScreen extends Screen {
 
                     String time = TIME_FMT.format(Instant.ofEpochMilli(d.lastMessageAt()));
                     int timeW = this.font.width(time);
-                    ctx.text(this.font, time, px + lw - timeW - 8, y + 8,
+                    ctx.drawString(this.font, time, px + lw - timeW - 8, y + 8,
                             active ? 0xFFE6F2FC : t.muted(), false);
 
                     Component title = prefixAndName(d.peerPrefix(), ModText.dialogText(d.peerUuid(), d.peerName()));
                     int maxTitleW = lw - 36 - timeW - 14;
-                    ctx.text(this.font, clipText(title, maxTitleW), px + 36, y + 8,
+                    ctx.drawString(this.font, clipText(title, maxTitleW), px + 36, y + 8,
                             active ? t.activeText() : t.text(), t.shadowText() && !active);
 
                     int badgeReserve = d.unreadCount() > 0 ? 22 : 8;
                     Component preview = clipText(ChatFormatter.parseLegacy(ModText.localizePreview(d.lastPreview()),
                             true, true, true, true), lw - 36 - badgeReserve - 4);
-                    ctx.text(this.font, preview, px + 36, y + 21,
+                    ctx.drawString(this.font, preview, px + 36, y + 21,
                             active ? 0xFFE6F2FC : t.muted(), false);
 
                     if (d.unreadCount() > 0) {
@@ -1014,7 +1012,7 @@ public final class MessengerScreen extends Screen {
                         int cx = px + lw - r - 6;
                         int cy = y + 24;
                         ChatUiRenderer.drawCircle(ctx, cx, cy, r, 0xFFE53935);
-                        ctx.text(this.font, badge, cx - bw / 2 + 1, cy - 4, 0xFFFFFFFF, false);
+                        ctx.drawString(this.font, badge, cx - bw / 2 + 1, cy - 4, 0xFFFFFFFF, false);
                     }
                 }
                 y += rowH;
@@ -1025,7 +1023,7 @@ public final class MessengerScreen extends Screen {
     }
 
     private void renderRightChat(
-            GuiGraphicsExtractor ctx, ThemePalette t, int rx, int py, int rw, int ph, int mouseX, int mouseY) {
+            GuiGraphics ctx, ThemePalette t, int rx, int py, int rw, int ph, int mouseX, int mouseY) {
         var store = ClientMessengerStore.get();
         String peerUuid = store.activePeerUuid();
 
@@ -1047,7 +1045,7 @@ public final class MessengerScreen extends Screen {
             int hx = rx + (rw - hw) / 2;
             int hy = py + ph / 2 - 10;
             fillBackground(ctx, hx, hy, hw, 20, t.datePillBg());
-            ctx.text(this.font, hint, rx + (rw - this.font.width(hint)) / 2,
+            ctx.drawString(this.font, hint, rx + (rw - this.font.width(hint)) / 2,
                     hy + 6, t.datePillText(), t.shadowText());
             return;
         }
@@ -1058,15 +1056,15 @@ public final class MessengerScreen extends Screen {
         int voiceButtonWidth = rw >= 250 ? 100 : 68;
         int headerWidth = rw - (rw >= 170 ? voiceButtonWidth + 80 : 72);
         if (headerWidth >= 20) {
-            ctx.text(this.font, clipText(headerName, headerWidth), rx + 38, py + 8, t.text(), t.shadowText());
+            ctx.drawString(this.font, clipText(headerName, headerWidth), rx + 38, py + 8, t.text(), t.shadowText());
             String subtitle = store.activePeerOnline() ? tr("в сети", "online") : tr("не в сети", "offline");
             String voiceStatus = ClientFallbackMessenger.active() ? ClientFallbackMessenger.status(peerUuid) : ClientCallStore.dialogStatus(peerUuid);
             if (!voiceStatus.isEmpty()) subtitle = voiceStatus;
-            ctx.text(this.font, clipPlain(subtitle, headerWidth),
+            ctx.drawString(this.font, clipPlain(subtitle, headerWidth),
                     rx + 38, py + 20, store.activePeerOnline() ? t.read() : t.muted(), false);
         }
         if (ClientFallbackMessenger.active()) {
-            ctx.text(this.font, clipPlain(ClientFallbackMessenger.status(peerUuid,
+            ctx.drawString(this.font, clipPlain(ClientFallbackMessenger.status(peerUuid,
                     this.messageField == null ? "" : this.messageField.getValue().trim()), rw - 20), rx + 10, py + 45, t.muted(), false);
         } else if ("general".equals(peerUuid)) {
             int textX = rx + 14;
@@ -1086,11 +1084,11 @@ public final class MessengerScreen extends Screen {
             ChatUiRenderer.drawRoundedBorder(ctx, buttonX, py + 10, voiceButtonWidth, 18, enabled && hover ? t.accent() : t.divider());
             String fullLabel = inVoice ? tr("Выйти из голоса", "Leave voice") : tr("Войти в голос", "Join voice");
             String label = voiceButtonWidth == 100 ? fullLabel : inVoice ? tr("Выйти", "Leave") : tr("Войти", "Join");
-            ctx.text(this.font, label, buttonX + (voiceButtonWidth - this.font.width(label)) / 2,
+            ctx.drawString(this.font, label, buttonX + (voiceButtonWidth - this.font.width(label)) / 2,
                     py + 15, enabled ? t.text() : t.muted(), t.shadowText());
             if (enabled) this.voiceJoinHit = new SettingsActionHit(() -> ClientCallStore.toggleDialog(peerUuid),
                     buttonX, py + 10, voiceButtonWidth, 18);
-            if (hover) ctx.setTooltipForNextFrame(this.font, Component.literal(!enabled && ClientCallStore.active() && !inVoice
+            if (hover) ctx.renderTooltip(this.font, Component.literal(!enabled && ClientCallStore.active() && !inVoice
                     ? tr("Сначала выйдите из текущего голоса", "Leave the current voice channel first")
                     : !groupEnabled && !inVoice ? tr("Голос группы недоступен", "Group voice is unavailable") : fullLabel), mouseX, mouseY);
         }
@@ -1105,20 +1103,20 @@ public final class MessengerScreen extends Screen {
             int elapsedSec = audio.recordingElapsedMs() / 1000;
             String recText = String.format(tr("Запись %d:%02d / 1:00", "Recording %d:%02d / 1:00"), elapsedSec / 60, elapsedSec % 60);
             ChatUiRenderer.drawCircle(ctx, rx + 16, barY + 9, 4, 0xFFE53935);
-            ctx.text(this.font, recText, rx + 26, barY + 5, 0xFFE55B5B, t.shadowText());
+            ctx.drawString(this.font, recText, rx + 26, barY + 5, 0xFFE55B5B, t.shadowText());
 
             int cancelX = rx + rw - 108;
             boolean cancelHover = mouseX >= cancelX && mouseX <= cancelX + 50 && mouseY >= barY && mouseY <= barY + 18;
             fillBackground(ctx, cancelX, barY, 50, 18, cancelHover ? 0xFF5C2626 : t.buttonIdle());
-            ctx.centeredText(this.font, tr("Отмена", "Cancel"), cancelX + 25, barY + 5, cancelHover ? 0xFFFFB4B4 : t.text());
+            ctx.drawCenteredString(this.font, tr("Отмена", "Cancel"), cancelX + 25, barY + 5, cancelHover ? 0xFFFFB4B4 : t.text());
 
             int stopX = rx + rw - 52;
             boolean stopHover = mouseX >= stopX && mouseX <= stopX + 44 && mouseY >= barY && mouseY <= barY + 18;
             fillBackground(ctx, stopX, barY, 44, 18, stopHover ? t.dialogHover() : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, stopX, barY, 44, 18, stopHover ? t.accent() : t.divider());
-            ctx.centeredText(this.font, tr("Стоп ■", "Stop ■"), stopX + 22, barY + 5, t.text());
+            ctx.drawCenteredString(this.font, tr("Стоп ■", "Stop ■"), stopX + 22, barY + 5, t.text());
         } else if (audio.isEncoding()) {
-            ctx.text(this.font, tr("Обработка записи…", "Processing recording…"),
+            ctx.drawString(this.font, tr("Обработка записи…", "Processing recording…"),
                     rx + 14, barY + 5, t.muted(), t.shadowText());
         } else if (audio.hasPreview()) {
             boolean previewPlaying = audio.isPlaying(-999L) && !audio.isPaused(-999L);
@@ -1134,20 +1132,20 @@ public final class MessengerScreen extends Screen {
             renderWaveform(ctx, t, -999L, progX, barY + 1, progW, 16, mouseX, mouseY);
             this.seekHits.add(new VoiceSeekHit(-999L, audio.previewDurationMs(), progX, barY + 1,
                     progW, 16, barY, barY + 18));
-            ctx.text(this.font, voiceTime(-999L, audio.previewDurationMs()),
+            ctx.drawString(this.font, voiceTime(-999L, audio.previewDurationMs()),
                     progX + progW + 6, barY + 5, t.muted(), false);
 
             int delX = rx + rw - 58;
             boolean delHover = mouseX >= delX && mouseX <= delX + 22 && mouseY >= barY && mouseY <= barY + 18;
             fillBackground(ctx, delX, barY, 22, 18, delHover ? 0xFF6B2929 : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, delX, barY, 22, 18, delHover ? 0xFFB84658 : t.divider());
-            ctx.centeredText(this.font, "✕", delX + 11, barY + 5, delHover ? 0xFFFFB4B4 : t.text());
+            ctx.drawCenteredString(this.font, "✕", delX + 11, barY + 5, delHover ? 0xFFFFB4B4 : t.text());
 
             int sendX = rx + rw - 32;
             boolean sendHover = mouseX >= sendX && mouseX <= sendX + 24 && mouseY >= barY && mouseY <= barY + 18;
             fillBackground(ctx, sendX, barY, 24, 18, sendHover ? t.dialogHover() : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, sendX, barY, 24, 18, sendHover ? t.accent() : t.divider());
-            ctx.centeredText(this.font, "➤", sendX + 12, barY + 5, t.text());
+            ctx.drawCenteredString(this.font, "➤", sendX + 12, barY + 5, t.text());
         } else {
             int emojiX = rx + rw - 80;
             TextColorPicker.renderButton(ctx, emojiX - 24, barY, 20, 18, mouseX, mouseY);
@@ -1155,16 +1153,16 @@ public final class MessengerScreen extends Screen {
             fillBackground(ctx, emojiX, barY, 20, 18, emojiHover ? t.dialogHover() : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, emojiX, barY, 20, 18,
                     emojiHover || this.emojiPickerOpen ? t.accent() : t.divider());
-            ctx.centeredText(this.font, "☺", emojiX + 10, barY + 6, t.text());
+            ctx.drawCenteredString(this.font, "☺", emojiX + 10, barY + 6, t.text());
             int micX = rx + rw - 56;
             boolean micHover = mouseX >= micX && mouseX <= micX + 20 && mouseY >= barY && mouseY <= barY + 18;
             boolean recordingAllowed = canRecordVoice();
             fillBackground(ctx, micX, barY, 20, 18, micHover && recordingAllowed ? 0xFF4A252A : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, micX, barY, 20, 18,
                     micHover && recordingAllowed ? 0xFFB84658 : t.divider());
-            ctx.text(this.font, "🎤", micX + 6, barY + 5,
+            ctx.drawString(this.font, "🎤", micX + 6, barY + 5,
                     recordingAllowed ? (micHover ? 0xFFFF7A7A : t.text()) : t.muted(), false);
-            if (micHover && !recordingAllowed) ctx.setTooltipForNextFrame(this.font, Component.literal(voiceRestrictionHint()), mouseX, mouseY);
+            if (micHover && !recordingAllowed) ctx.renderTooltip(this.font, Component.literal(voiceRestrictionHint()), mouseX, mouseY);
 
             int sendX = rx + rw - 32;
             boolean canSend = this.messageField != null && !this.messageField.getValue().trim().isEmpty()
@@ -1174,7 +1172,7 @@ public final class MessengerScreen extends Screen {
             fillBackground(ctx, sendX, barY, 24, 18,
                     sendHover && canSend ? t.dialogHover() : t.buttonIdle());
             ChatUiRenderer.drawRoundedBorder(ctx, sendX, barY, 24, 18, sendHover ? t.accent() : t.divider());
-            ctx.text(this.font, "➤", sendX + 9, barY + 5,
+            ctx.drawString(this.font, "➤", sendX + 9, barY + 5,
                     canSend ? t.text() : t.muted(), false);
         }
 
@@ -1229,7 +1227,7 @@ public final class MessengerScreen extends Screen {
         this.chatScroll = Math.max(0, Math.min(this.chatScroll, maxScroll));
 
         if (store.hasMoreHistory() && maxScroll > 0 && this.chatScroll >= maxScroll - 8 && !msgs.isEmpty()) {
-            long firstId = msgs.getFirst().id();
+            long firstId = msgs.get(0).id();
             if (!this.loadingOlder && firstId != this.lastLoadedBeforeId) {
                 this.loadingOlder = true;
                 this.lastLoadedBeforeId = firstId;
@@ -1244,7 +1242,7 @@ public final class MessengerScreen extends Screen {
         }
 
         if (store.hasMoreHistory()) {
-            ctx.text(this.font, tr("Загрузка ранних сообщений...", "Loading earlier messages..."),
+            ctx.drawString(this.font, tr("Загрузка ранних сообщений...", "Loading earlier messages..."),
                     rx + (rw - this.font.width(tr("Загрузка ранних сообщений...", "Loading earlier messages..."))) / 2,
                     curY + 4, t.muted(), false);
             curY += 22;
@@ -1256,7 +1254,7 @@ public final class MessengerScreen extends Screen {
                     int dw = this.font.width(b.dateHeader()) + 14;
                     int dx = rx + (rw - dw) / 2;
                     fillBackground(ctx, dx, curY + 2, dw, 14, t.datePillBg());
-                    ctx.text(this.font, b.dateHeader(),
+                    ctx.drawString(this.font, b.dateHeader(),
                             rx + (rw - this.font.width(b.dateHeader())) / 2,
                             curY + 5, t.datePillText(), t.shadowText());
                 }
@@ -1274,10 +1272,10 @@ public final class MessengerScreen extends Screen {
                 long vId = b.entry().voiceId();
                 if (vId > 0) {
                     String selfName = this.minecraft != null && this.minecraft.player != null
-                            ? this.minecraft.player.getGameProfile().name() : "";
+                            ? this.minecraft.player.getGameProfile().getName() : "";
                     String author = VoiceMessageAuthor.resolve(b.entry().body(), out, peerUuid, store.activePeerName(), selfName);
                     if (author.isEmpty()) author = tr("Неизвестный автор", "Unknown sender");
-                    ctx.text(this.font, clipText(Component.literal(author), b.w() - 16),
+                    ctx.drawString(this.font, clipText(Component.literal(author), b.w() - 16),
                             bx + 8, curY + 6, t.accent(), t.shadowText());
                     int btnX = bx + 8;
                     int btnY = curY + 21;
@@ -1296,18 +1294,18 @@ public final class MessengerScreen extends Screen {
                     renderWaveform(ctx, t, vId, barX, curY + 20, barW, 20, mouseX, mouseY);
                     this.seekHits.add(new VoiceSeekHit(vId, b.entry().voiceDurationMs(), barX, curY + 20,
                             barW, 20, chatTop, chatBottom));
-                    ctx.text(this.font, voiceTime(vId, b.entry().voiceDurationMs()),
+                    ctx.drawString(this.font, voiceTime(vId, b.entry().voiceDurationMs()),
                             barX, curY + 47, t.muted(), false);
                 } else {
                     int ly = curY + 6;
                     for (FormattedCharSequence line : b.lines()) {
-                        ctx.text(this.font, line, bx + 8, ly, t.text(), t.shadowText());
+                        ctx.drawString(this.font, line, bx + 8, ly, t.text(), t.shadowText());
                         ly += 10;
                     }
                 }
                 int metaW = this.font.width(b.meta());
                 int metaColor = out && b.entry().read() ? t.read() : t.muted();
-                ctx.text(this.font, b.meta(), bx + b.w() - metaW - 7, curY + b.h() - 11, metaColor, false);
+                ctx.drawString(this.font, b.meta(), bx + b.w() - metaW - 7, curY + b.h() - 11, metaColor, false);
             }
             curY += b.h() + 6;
         }
@@ -1326,10 +1324,9 @@ public final class MessengerScreen extends Screen {
     }
 
     @Override
-    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseClicked(event, doubleClick);
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseClicked(mouseX, mouseY, button);
         if (this.emojiPickerOpen) {
             if (button == InputConstants.MOUSE_BUTTON_LEFT) {
                 String glyph = this.emojiPicker.glyphAt(mouseX, mouseY);
@@ -1650,7 +1647,7 @@ public final class MessengerScreen extends Screen {
                         if (!canRecordVoice()) return true;
                         playClick();
                         if (!audio.startRecording(60) && this.minecraft != null && this.minecraft.player != null) {
-                            this.minecraft.player.sendOverlayMessage(Component.literal(audio.lastError()));
+                            this.minecraft.player.displayClientMessage(Component.literal(audio.lastError()), true);
                         }
                         return true;
                     }
@@ -1690,17 +1687,16 @@ public final class MessengerScreen extends Screen {
                 }
             }
         }
-        return super.mouseClicked(event, doubleClick);
+        return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+
         if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) return true;
         if (button == InputConstants.MOUSE_BUTTON_LEFT && this.draggingMicThreshold) { updateMicThresholdPreview(mouseX); return true; }
         if (button == InputConstants.MOUSE_BUTTON_LEFT && this.draggingMicGain) { updateMicGainPreview(mouseX); return true; }
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(event, deltaX, deltaY);
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
         if (button == InputConstants.MOUSE_BUTTON_LEFT && this.draggingSeek != null) {
             this.seekPreview = this.draggingSeek.fraction(mouseX);
             return true;
@@ -1722,13 +1718,12 @@ public final class MessengerScreen extends Screen {
             }
             return true;
         }
-        return super.mouseDragged(event, deltaX, deltaY);
+        return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        double mouseX = event.x(), mouseY = event.y();
-        int button = event.button();
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+
         if (button == InputConstants.MOUSE_BUTTON_LEFT && this.draggingMicThreshold) { saveMicrophoneSettings(); return true; }
         if (button == InputConstants.MOUSE_BUTTON_LEFT && this.draggingMicGain) { saveMicrophoneSettings(); return true; }
         if (this.textColorPicker.isOpen()) return true;
@@ -1758,11 +1753,11 @@ public final class MessengerScreen extends Screen {
             VoiceAudioEngine.get().setMessengerSidebarWidth(this.sidebarWidth);
             return true;
         }
-        return super.mouseReleased(event);
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+    public boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount) {
         if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty() || this.textColorPicker.isOpen()
                 || this.emojiPickerOpen || this.draggingSeek != null || this.draggingVolume) return true;
         if (verticalAmount != 0) {
@@ -1783,12 +1778,12 @@ public final class MessengerScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+        return super.mouseScrolled(mouseX, mouseY, verticalAmount);
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        int keyCode = event.key(), scanCode = event.keycode(), modifiers = event.modifiers();
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+
         if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) {
             if (keyCode == InputConstants.KEY_ESCAPE) {
                 this.ctxMenuOpen = false;
@@ -1798,7 +1793,7 @@ public final class MessengerScreen extends Screen {
             }
             return true;
         }
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.keyPressed(event);
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.keyPressed(keyCode, scanCode, modifiers);
         if (keyCode == InputConstants.KEY_ESCAPE && this.emojiPickerOpen) {
             this.emojiPickerOpen = false;
             return true;
@@ -1813,7 +1808,7 @@ public final class MessengerScreen extends Screen {
             sendCurrentMessage();
             return true;
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override
@@ -1828,10 +1823,10 @@ public final class MessengerScreen extends Screen {
     }
 
     @Override
-    public boolean charTyped(CharacterEvent event) {
+    public boolean charTyped(char character, int modifiers) {
         if (this.ctxMenuOpen || !this.confirmDialogId.isEmpty()) return true;
-        if (this.textColorPicker.isOpen()) return this.textColorPicker.charTyped(event);
-        return super.charTyped(event);
+        if (this.textColorPicker.isOpen()) return this.textColorPicker.charTyped(character, modifiers);
+        return super.charTyped(character, modifiers);
     }
 
     @Override
@@ -1919,7 +1914,7 @@ public final class MessengerScreen extends Screen {
         return Math.min(88, Math.max(40, (rightWidth - 32) / 2));
     }
 
-    private void renderGeneralToggle(GuiGraphicsExtractor ctx, ThemePalette t, int x, int y, int width,
+    private void renderGeneralToggle(GuiGraphics ctx, ThemePalette t, int x, int y, int width,
             boolean global, boolean voice, int mouseX, int mouseY) {
         boolean hovered = mouseX >= x && mouseX < x + width && mouseY >= y && mouseY < y + 18;
         fillBackground(ctx, x, y, width, 18, hovered ? t.dialogHover() : t.buttonIdle());
@@ -1927,8 +1922,8 @@ public final class MessengerScreen extends Screen {
         String kind = width < 82 ? (voice ? tr("ГС", "VM") : tr("Т", "T"))
                 : (voice ? tr("ГС", "Msg") : tr("Текст", "Text"));
         String channel = global ? tr("глоб.", "global") : tr("лок.", "local");
-        ctx.centeredText(this.font, clipPlain(kind + ": " + channel, width - 8), x + width / 2, y + 5, t.text());
-        if (hovered) ctx.setTooltipForNextFrame(this.font, Component.literal((voice ? tr("Голосовые сообщения", "Voice messages")
+        ctx.drawCenteredString(this.font, clipPlain(kind + ": " + channel, width - 8), x + width / 2, y + 5, t.text());
+        if (hovered) ctx.renderTooltip(this.font, Component.literal((voice ? tr("Голосовые сообщения", "Voice messages")
                 : tr("Текстовые сообщения", "Text messages")) + ": " + (global ? tr("глобальные", "global") : tr("локальные", "local"))), mouseX, mouseY);
     }
 
@@ -1948,9 +1943,9 @@ public final class MessengerScreen extends Screen {
     }
 
     private void drawAvatarWithStatus(
-            GuiGraphicsExtractor ctx, ThemePalette t, String uuidStr, String name, boolean online, int x, int y, int size) {
-        PlayerSkin skin = resolveSkin(uuidStr);
-        PlayerFaceExtractor.extractRenderState(ctx, skin, x, y, size);
+            GuiGraphics ctx, ThemePalette t, String uuidStr, String name, boolean online, int x, int y, int size) {
+        ResourceLocation skin = resolveSkin(uuidStr);
+        PlayerFaceRenderer.draw(ctx, skin, x, y, size);
         if (online) {
             int cx = x + size - 3;
             int cy = y + size - 3;
@@ -1959,18 +1954,18 @@ public final class MessengerScreen extends Screen {
         }
     }
 
-    private PlayerSkin resolveSkin(String uuidStr) {
+    private ResourceLocation resolveSkin(String uuidStr) {
         try {
             UUID uuid = UUID.fromString(uuidStr);
             if (this.minecraft != null && this.minecraft.getConnection() != null) {
                 PlayerInfo entry = this.minecraft.getConnection().getPlayerInfo(uuid);
                 if (entry != null) {
-                    return entry.getSkin();
+                    return entry.getSkinLocation();
                 }
             }
-            return DefaultPlayerSkin.get(uuid);
+            return DefaultPlayerSkin.getDefaultSkin(uuid);
         } catch (IllegalArgumentException e) {
-            return DefaultPlayerSkin.get(new UUID(0L, 0L));
+            return DefaultPlayerSkin.getDefaultSkin(new UUID(0L, 0L));
         }
     }
 
@@ -2039,7 +2034,7 @@ public final class MessengerScreen extends Screen {
         VoiceAudioEngine.get().previewLiveMicThresholdDb(this.micThresholdPreview);
     }
 
-    private void renderVoiceVolume(GuiGraphicsExtractor ctx, ThemePalette t, int rx, int y, int rw,
+    private void renderVoiceVolume(GuiGraphics ctx, ThemePalette t, int rx, int y, int rw,
                                    int mouseX, int mouseY) {
         int volume = this.volumePreview >= 0 ? this.volumePreview : VoiceAudioEngine.get().outputVolume();
         ctx.fill(rx, y, rx + rw - 1, y + 22, background(t.panelBar()));
@@ -2049,7 +2044,7 @@ public final class MessengerScreen extends Screen {
             label = tr("Громкость", "Volume") + ": " + volume + "%";
         }
         int labelWidth = this.font.width(label);
-        ctx.text(this.font, label, rx + 10, y + 7, t.text(), t.shadowText());
+        ctx.drawString(this.font, label, rx + 10, y + 7, t.text(), t.shadowText());
         int x = rx + 20 + labelWidth;
         int w = Math.max(20, rw - labelWidth - 32);
         this.volumeHit = new SliderHit(x, y + 4, w, 14, y, y + 22);
@@ -2102,10 +2097,10 @@ public final class MessengerScreen extends Screen {
         return String.format("%d:%02d", seconds / 60, seconds % 60);
     }
 
-    private void renderVoicePlaybackIcon(GuiGraphicsExtractor ctx, int centerX, int centerY,
+    private void renderVoicePlaybackIcon(GuiGraphics ctx, int centerX, int centerY,
             boolean playing, boolean pending, int color) {
         if (pending || playing) {
-            ctx.centeredText(this.font, pending ? "…" : "❚❚", centerX, centerY - 4, color);
+            ctx.drawCenteredString(this.font, pending ? "…" : "❚❚", centerX, centerY - 4, color);
         } else {
             // Draw at a fixed size instead of relying on the font's very small triangle glyph.
             for (int row = -4; row <= 4; row++) {
@@ -2115,7 +2110,7 @@ public final class MessengerScreen extends Screen {
         }
     }
 
-    private void renderWaveform(GuiGraphicsExtractor ctx, ThemePalette t, long voiceId,
+    private void renderWaveform(GuiGraphics ctx, ThemePalette t, long voiceId,
             int x, int y, int width, int height, int mouseX, int mouseY) {
         VoiceAudioEngine audio = VoiceAudioEngine.get();
         float[] levels = audio.waveform(voiceId);
@@ -2146,7 +2141,7 @@ public final class MessengerScreen extends Screen {
         }
     }
 
-    private void renderEmojiPicker(GuiGraphicsExtractor ctx, ThemePalette t, int mouseX, int mouseY) {
+    private void renderEmojiPicker(GuiGraphics ctx, ThemePalette t, int mouseX, int mouseY) {
         int rightWidth = panelW() - leftW(panelW()) - 1;
         int columns = Math.min(8, Math.max(4, (rightWidth - 24) / 24));
         int x = panelX() + panelW() - EmojiPicker.width(columns) - 8;
@@ -2154,7 +2149,7 @@ public final class MessengerScreen extends Screen {
         this.emojiPicker.render(ctx, this.font, t, x, y, columns, mouseX, mouseY);
     }
 
-    private void renderCloseButton(GuiGraphicsExtractor ctx, ThemePalette t, int x, int y, int mouseX, int mouseY) {
+    private void renderCloseButton(GuiGraphics ctx, ThemePalette t, int x, int y, int mouseX, int mouseY) {
         int transparency = this.transparencyPreview >= 0
                 ? this.transparencyPreview : VoiceAudioEngine.get().messengerBackgroundTransparency();
         ChatUiRenderer.renderCloseButton(ctx, t, x, y, mouseX, mouseY, transparency);

@@ -25,8 +25,8 @@ class VoiceGroupLifecycleTest {
             var sessions=new HashMap<UUID,UUID>(); for(var f:facts)sessions.put(f.playerId(),f.sessionId());
             service.joinGroup(earlyVoice,sessions.get(earlyVoice),id); service.joinGroup(earlyText,sessions.get(earlyText),id);
             service.joinGroup(owner,sessions.get(owner),id); service.leave(owner,sessions.get(owner));
-            assertEquals(earlyVoice,service.groupJoinOrder(id).getFirst());
-            assertTrue(groups.finishVoiceParticipation(id,owner,service.groupJoinOrder(id).getFirst()).join().ok());
+            assertEquals(earlyVoice,service.groupJoinOrder(id).get(0));
+            assertTrue(groups.finishVoiceParticipation(id,owner,service.groupJoinOrder(id).get(0)).join().ok());
             assertEquals(earlyVoice,groups.getGroupDetails(id).join().ownerUuid());
             assertTrue(groups.setVoiceMode(id,earlyVoice,GroupVoiceMode.OPEN).join().ok());
             assertEquals(GroupVoiceMode.OPEN,groups.getGroupDetails(id).join().voiceMode());

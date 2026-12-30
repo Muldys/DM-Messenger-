@@ -169,8 +169,7 @@ public final class ReportActions {
                 Player destination = player.getServer().getPlayer(uuid);
                 if (context.current(destination)) target = destination.getLocation();
                 else {
-                    // Paper reads the server's saved player data by UUID, never by display name.
-                    target = player.getServer().getOfflinePlayer(uuid).getLocation();
+                    target = offlineLocation(player, uuid);
                     if (target == null || target.getWorld() == null) {
                         context.notice(player, "§c[DM] Последнее место пребывания игрока недоступно."); return;
                     }
@@ -191,6 +190,19 @@ public final class ReportActions {
             if (context.current(player) && (!moved || feedback)) context.notice(player,
                     moved ? "§6[DM] Телепортация к репорту #" + id + "." : "§c[DM] Телепортация отменена.");
         }));
+    }
+
+    private static Location offlineLocation(Player player, UUID uuid) {
+        // 1.20.1 has no OfflinePlayer#getLocation. Read only the saved NBT position.
+        for (World storageWorld : player.getServer().getWorlds()) {
+            var file = storageWorld.getWorldFolder().toPath().resolve("playerdata").resolve(uuid + ".dat");
+            var saved = SavedPlayerPosition.read(file);
+            if (saved == null) continue;
+            World world = saved.worldId() == null ? reportWorld(player, saved.dimension())
+                    : player.getServer().getWorld(saved.worldId());
+            if (world != null) return new Location(world, saved.x(), saved.y(), saved.z(), saved.yaw(), saved.pitch());
+        }
+        return null;
     }
 
     private static World reportWorld(Player player, String dimension) {

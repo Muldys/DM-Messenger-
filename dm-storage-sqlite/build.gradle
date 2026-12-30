@@ -6,7 +6,7 @@ repositories { mavenCentral() }
 
 dependencies {
     api project(':dm-core')
-    implementation 'com.zaxxer:HikariCP:7.1.0'
+    implementation 'com.zaxxer:HikariCP:5.1.0'
     implementation('com.mysql:mysql-connector-j:26.10.0') {
         // Only JDBC is used; Connector/J's protobuf dependency serves X DevAPI.
         exclude group: 'com.google.protobuf', module: 'protobuf-java'
@@ -22,7 +22,7 @@ java {
     withSourcesJar()
 }
 tasks.withType(JavaCompile).configureEach {
-    options.release = 21
+    options.release = 17
     options.encoding = 'UTF-8'
 }
 test { useJUnitPlatform() }

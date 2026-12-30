@@ -155,7 +155,7 @@ class GroupAndReportActionsTest {
             new GroupActions(f).handle(f.player, request);
             assertTrue(f.calls.isEmpty(), request.action());
             assertEquals(1, f.notices.size());
-            assertTrue(f.notices.getFirst().contains("dmmessenger.groups."));
+            assertTrue(f.notices.get(0).contains("dmmessenger.groups."));
         }
     }
 
@@ -164,7 +164,7 @@ class GroupAndReportActionsTest {
         f.permissions.add("dmmessenger.groups.use");
         new GroupActions(f).command(f.player, new String[]{"rename", "7", "<red>Name</red>"});
         assertTrue(f.calls.isEmpty());
-        assertTrue(f.notices.getFirst().contains("dmmessenger.groups.color"));
+        assertTrue(f.notices.get(0).contains("dmmessenger.groups.color"));
     }
 
     @Test void gradientGroupCreationDoesNotNeedSolidColorOrMessageFormattingRights() {

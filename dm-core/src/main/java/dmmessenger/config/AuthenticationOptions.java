@@ -20,14 +20,14 @@ public record AuthenticationOptions(Mode mode, String permission) {
 
     public static AuthenticationOptions parse(Map<String, Object> raw) {
         Object modeValue = raw.getOrDefault("mode", "disabled");
-        Mode mode = switch (modeValue) {
-            case String value -> switch (value) {
+        if (!(modeValue instanceof String value)) {
+            throw new ConfigException("Expected string: security.authentication.mode");
+        }
+        Mode mode = switch (value) {
                 case "disabled" -> Mode.DISABLED;
                 case "permission" -> Mode.PERMISSION;
                 case "session" -> Mode.SESSION;
                 default -> throw new ConfigException("Invalid security.authentication.mode: expected disabled, permission or session");
-            };
-            case null, default -> throw new ConfigException("Expected string: security.authentication.mode");
         };
         Object permissionValue = raw.getOrDefault("permission", DEFAULTS.permission());
         if (!(permissionValue instanceof String permission)) {

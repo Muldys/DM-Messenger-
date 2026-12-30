@@ -89,7 +89,7 @@ public final class ChatRouter {
     public void notifyAdminSystem(String message) { service.notifyAdminSystem(message); }
     private PlayerSnapshot snapshot(ServerPlayer player) {
         return new PlayerSnapshot(player.getUUID(), player.getName().getString(),
-                player.level().dimension().identifier().toString(), player.getX(), player.getZ(), session.applyAsInt(player));
+                player.level().dimension().location().toString(), player.getX(), player.getZ(), session.applyAsInt(player));
     }
     private final class MinecraftChatPlatform implements ChatPlatform<Component> {
         private ServerPlayer online(UUID uuid) {
@@ -192,7 +192,7 @@ public final class ChatRouter {
         var gray = net.minecraft.network.chat.Style.EMPTY.withColor(0x9AA0B0);
         var selfStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xE887FF);
         var clickStyle = net.minecraft.network.chat.Style.EMPTY.withColor(0xFFFFFF)
-                .withClickEvent(new net.minecraft.network.chat.ClickEvent.SuggestCommand( "/msg " + otherRealName + " "));
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent(net.minecraft.network.chat.ClickEvent.Action.SUGGEST_COMMAND,  "/msg " + otherRealName + " "));
         var context = new ChatFormatter.Context(otherDisplay, otherRealName, "", "", "", "", "", "", "",
                 true, true, true, true);
         var otherText = Component.empty().setStyle(clickStyle)
@@ -253,7 +253,7 @@ public final class ChatRouter {
                 sender.getStringUUID(),
                 permissions.prefix(sender),
                 permissions.suffix(sender),
-                sender.level().dimension().identifier().toString(),
+                sender.level().dimension().location().toString(),
                 channelId,
                 "",
                 message,

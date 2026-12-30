@@ -289,7 +289,7 @@ final class PaperCalls implements AutoCloseable {
             var group = groups.get(id);
             if (group == null || !group.ownerUuid().equals(intent.owner())) { lifecycleIntents.remove(id); continue; }
             var order = coordinator.groupJoinOrder(id);
-            UUID replacement = order.isEmpty() ? null : order.getFirst();
+            UUID replacement = order.isEmpty() ? null : order.get(0);
             lifecycleWriting.add(id);
             runtime.groups().finishVoiceParticipation(id, intent.owner(), replacement).whenComplete((result, error) -> runtime.execute(() -> {
                 lifecycleWriting.remove(id);

@@ -4,10 +4,10 @@ import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
 import java.util.List;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * S2C payload synchronizing the player's own groups, search results, and status feedback.
@@ -20,9 +20,9 @@ public record GroupsSnapshotPayload(
         boolean isError,
         boolean canAdminDelete
 ) implements CustomPacketPayload {
-    public static final Type<GroupsSnapshotPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "groups_snapshot"));
+    public static final Type<GroupsSnapshotPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "groups_snapshot"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, GroupsSnapshotPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<FriendlyByteBuf, GroupsSnapshotPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.GROUPS_SNAPSHOT, GroupsSnapshotPayload::toProtocol, GroupsSnapshotPayload::fromProtocol
     );
 
@@ -36,7 +36,7 @@ public record GroupsSnapshotPayload(
             boolean isMember,
             int chatColor
     ) {
-        public static final StreamCodec<RegistryFriendlyByteBuf, GroupEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<FriendlyByteBuf, GroupEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.GROUP_ENTRY, GroupEntry::toProtocol, GroupEntry::fromProtocol
         );
 
@@ -51,7 +51,7 @@ public record GroupsSnapshotPayload(
         }
     }
 
-    private Messages.GroupsSnapshot toProtocol() {
+    public Messages.GroupsSnapshot toProtocol() {
         return new Messages.GroupsSnapshot(maxGroups, myGroups.stream().map(GroupEntry::toProtocol).toList(),
                 searchResults.stream().map(GroupEntry::toProtocol).toList(), statusMessage, isError, canAdminDelete);
     }

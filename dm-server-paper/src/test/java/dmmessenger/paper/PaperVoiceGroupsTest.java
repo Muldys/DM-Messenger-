@@ -98,7 +98,7 @@ class PaperVoiceGroupsTest {
             return new GroupRepository.GroupDetails(7, "Friends", id, "Alice", true, true, 0,
                     member ? List.of(new GroupRepository.GroupMember(id, "Alice", 0, false)) : List.of());
         }
-        VoiceGroupControl.Snapshot last() { return snapshots.getLast(); }
+        VoiceGroupControl.Snapshot last() { return snapshots.get(snapshots.size() - 1); }
         public GroupRepository groups() { return repository; }
         public RequestGuard guard() { return guard; }
         public SecurityOptions security() { return SecurityOptions.DEFAULTS; }

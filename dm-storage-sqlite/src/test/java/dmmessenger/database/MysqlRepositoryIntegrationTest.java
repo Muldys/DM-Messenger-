@@ -166,12 +166,12 @@ class MysqlRepositoryIntegrationTest {
             assertEquals("<red>[Creator]</red>", importedCreator.customPrefix());
             assertEquals("https://www.twitch.tv/imported_creator", importedCreator.twitchUrl());
             assertTrue(importedCreator.twitchLive());
-            assertEquals("https://www.youtube.com/@PendingCreator", await(creators.pending(CreatorPlatform.YOUTUBE)).getFirst().url());
+            assertEquals("https://www.youtube.com/@PendingCreator", await(creators.pending(CreatorPlatform.YOUTUBE)).get(0).url());
             assertTrue(await(target.loadActiveMutes()).containsKey(outsider));
             assertTrue(await(target.isIgnored(member, outsider)));
             assertEquals(Set.of(author, member), Set.copyOf(await(groups.getGroupMemberUuids(group))));
             var messages = new MessengerStore(target);
-            assertEquals(message, await(messages.loadHistory(member, author, 0, 10)).getFirst().id());
+            assertEquals(message, await(messages.loadHistory(member, author, 0, 10)).get(0).id());
             assertNotNull(await(messages.getAuthorizedVoiceNote(voice, member)));
             assertNull(await(messages.getAuthorizedVoiceNote(voice, outsider)));
             assertThrows(CompletionException.class, () -> DatabaseImport.copy(sourceFile, target));
@@ -410,7 +410,7 @@ class MysqlRepositoryIntegrationTest {
         }
         try (var db = open()) {
             var creators = new CreatorService(new SqlCreatorStore(db)); await(creators.load());
-            assertEquals("https://www.twitch.tv/creator_9", await(creators.pending(CreatorPlatform.TWITCH)).getFirst().url());
+            assertEquals("https://www.twitch.tv/creator_9", await(creators.pending(CreatorPlatform.TWITCH)).get(0).url());
             assertTrue(creators.profile(player).twitchLive());
             assertNotNull(creators.profile(player).customPrefix());
             var approved = await(creators.confirmLink(CreatorPlatform.TWITCH, "EXAMPLE"));

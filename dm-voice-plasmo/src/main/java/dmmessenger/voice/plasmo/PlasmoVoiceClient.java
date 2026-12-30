@@ -361,7 +361,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
 
     private void processUdp(byte[] payload) throws IOException, GeneralSecurityException {
         if (closed || secret == null) return;
-        var packet = PacketUdpCodec.decodeThrowing(ByteStreams.newDataInput(payload), PacketDirection.CLIENT);
+        var packet = PlasmoUdpCodec.decodeThrowing(ByteStreams.newDataInput(payload), PacketDirection.CLIENT);
         if (!secret.equals(packet.getSecret())) return;
         lastReceived = System.nanoTime();
         var value = packet.getPacketUntyped();
@@ -435,7 +435,7 @@ public final class PlasmoVoiceClient implements AutoCloseable {
     private void sendUdp(Packet<?> packet) throws IOException {
         DatagramSocket active = socket;
         if (closed || active == null || secret == null) return;
-        byte[] data = PacketUdpCodec.encodeThrowing(packet, secret);
+        byte[] data = PlasmoUdpCodec.encodeThrowing(packet, secret);
         if (data.length > mtu) { dropped.incrementAndGet(); return; }
         active.send(new DatagramPacket(data, data.length));
     }

@@ -28,11 +28,11 @@ class LiveVoiceHubTest {
         assertTrue(aliceFrames.isEmpty());
         assertEquals(1, bobFrames.size());
         assertEquals(1, carolFrames.size());
-        assertArrayEquals(new byte[]{1, 2, 3}, bobFrames.getFirst().frame().opus());
-        assertTrue(hub.canDeliver(simple, bobFrames.getFirst()));
-        assertEquals("Alice", bobFrames.getFirst().source().name());
+        assertArrayEquals(new byte[]{1, 2, 3}, bobFrames.get(0).frame().opus());
+        assertTrue(hub.canDeliver(simple, bobFrames.get(0)));
+        assertEquals("Alice", bobFrames.get(0).source().name());
         assertEquals(2, hub.send(simple, LiveVoiceFrame.end(bob.playerId(), bob.sessionId(), 2, 32)));
-        assertEquals(LiveVoiceFrame.Kind.END, aliceFrames.getFirst().frame().kind());
+        assertEquals(LiveVoiceFrame.Kind.END, aliceFrames.get(0).frame().kind());
         assertEquals(2, carolFrames.size());
     }
 
@@ -45,7 +45,7 @@ class LiveVoiceHubTest {
         hub.register(aliceOwner, alice, "Alice", UUID.randomUUID(), ignored -> {});
         hub.register(bobOwner, bob, "Bob", UUID.randomUUID(), pending::add);
         hub.send(aliceOwner, frame(alice));
-        var delivery = pending.getFirst();
+        var delivery = pending.get(0);
         assertTrue(hub.canDeliver(bobOwner, delivery));
         hub.update(bobOwner, changed(bob, "nether", 5, true, true, false, false));
         assertFalse(hub.canDeliver(bobOwner, delivery));
@@ -70,7 +70,7 @@ class LiveVoiceHubTest {
         hub.register(listenerOwner, listener, "Listener", UUID.randomUUID(), pending::add);
         hub.send(oldPlasmo, frame(alice));
         hub.register(newSimple, alice, "Alice", newSource, ignored -> {});
-        assertFalse(hub.canDeliver(listenerOwner, pending.getFirst()));
+        assertFalse(hub.canDeliver(listenerOwner, pending.get(0)));
         assertEquals(0, hub.send(oldPlasmo, frame(alice)));
         assertFalse(hub.update(oldPlasmo, alice));
         assertFalse(hub.disconnect(oldPlasmo, alice.playerId(), alice.sessionId()));
@@ -78,7 +78,7 @@ class LiveVoiceHubTest {
         assertEquals(newSource, hub.sourceForPlayer(alice.playerId()).sourceId());
         hub.send(newSimple, frame(alice));
         assertEquals(2, pending.size());
-        assertTrue(hub.canDeliver(listenerOwner, pending.getLast()));
+        assertTrue(hub.canDeliver(listenerOwner, pending.get(pending.size() - 1)));
     }
 
     @Test void replacingRecipientEvenWithSameGameSessionAndSourceIdInvalidatesQueuedFrame() {
@@ -92,11 +92,11 @@ class LiveVoiceHubTest {
         hub.register(oldOwner, bob, "Bob", sourceId, pending::add);
         hub.send(sender, frame(alice));
         hub.register(newOwner, bob, "Bob", sourceId, pending::add);
-        assertFalse(hub.canDeliver(oldOwner, pending.getFirst()));
-        assertFalse(hub.canDeliver(newOwner, pending.getFirst()));
+        assertFalse(hub.canDeliver(oldOwner, pending.get(0)));
+        assertFalse(hub.canDeliver(newOwner, pending.get(0)));
         hub.send(sender, frame(alice));
         assertEquals(2, pending.size());
-        assertTrue(hub.canDeliver(newOwner, pending.getLast()));
+        assertTrue(hub.canDeliver(newOwner, pending.get(pending.size() - 1)));
     }
 
     @Test void reconnectRejectsOldGameSessionAndSourceMetadataFollowsCurrentPolicy() {
@@ -141,7 +141,7 @@ class LiveVoiceHubTest {
         hub.register(sender, alice, "Alice", UUID.randomUUID(), ignored -> {});
         hub.register(listener, bob, "Bob", UUID.randomUUID(), pending::add);
         hub.send(sender, frame(alice));
-        var delivery = pending.getFirst();
+        var delivery = pending.get(0);
 
         hub.publishPlayers(List.of(changed(alice, "world", 0, true, true, true, false), bob));
         assertFalse(hub.canDeliver(listener, delivery));

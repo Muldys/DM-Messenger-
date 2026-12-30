@@ -4,18 +4,18 @@ import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
 import java.util.List;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * S2C payload synchronizing the list of chat tabs available to the player.
  */
 public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPacketPayload {
-    public static final Type<TabsSyncPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "tabs_sync"));
+    public static final Type<TabsSyncPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "tabs_sync"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, TabsSyncPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<FriendlyByteBuf, TabsSyncPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.TABS_SYNC, TabsSyncPayload::toProtocol, TabsSyncPayload::fromProtocol
     );
 
@@ -24,7 +24,7 @@ public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPacketPayloa
             this(id, displayName, defaultChannel, unreadCounter, dmmessenger.groups.GroupAppearance.DEFAULT_COLOR);
         }
 
-        public static final StreamCodec<RegistryFriendlyByteBuf, TabEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<FriendlyByteBuf, TabEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.TAB_ENTRY, TabEntry::toProtocol, TabEntry::fromProtocol
         );
 
@@ -38,7 +38,7 @@ public record TabsSyncPayload(List<TabEntry> tabs) implements CustomPacketPayloa
         }
     }
 
-    private Messages.TabsSync toProtocol() {
+    public Messages.TabsSync toProtocol() {
         return new Messages.TabsSync(tabs.stream().map(TabEntry::toProtocol).toList());
     }
 

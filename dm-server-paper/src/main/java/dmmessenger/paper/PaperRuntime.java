@@ -362,16 +362,14 @@ public final class PaperRuntime implements AutoCloseable, GroupActions.Context, 
             return;
         }
         if (!current(player)) return;
-        switch (message.value()) {
-            case Messages.GroupAction action -> groupActions.handle(player, action);
-            case Messages.MessengerAction action -> messengerActions.handle(player, action);
-            case Messages.VoiceSend action -> voice.upload(player, action);
-            case Messages.VoiceRequest action -> voice.download(player, action.voiceId());
-            case CallMessages.CallAction action -> {
+        Object value = message.value();
+        if (value instanceof Messages.GroupAction action) groupActions.handle(player, action);
+        else if (value instanceof Messages.MessengerAction action) messengerActions.handle(player, action);
+        else if (value instanceof Messages.VoiceSend action) voice.upload(player, action);
+        else if (value instanceof Messages.VoiceRequest action) voice.download(player, action.voiceId());
+        else if (value instanceof CallMessages.CallAction action) {
                 if (liveVoice != null && callCapability(player.getUniqueId())) liveVoice.callAction(player, action);
             }
-            default -> { }
-        }
     }
 
     public void send(UUID id, Object model) {

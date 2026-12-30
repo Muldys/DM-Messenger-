@@ -7,10 +7,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value = MouseHandler.class, remap = false)
+@Mixin(value = MouseHandler.class)
 public abstract class VoiceMouseMixin {
-    @Inject(method = "onButton", at = @At("HEAD"))
-    private void dmmessenger$voiceMouse(long window, net.minecraft.client.input.MouseButtonInfo info, int action, CallbackInfo callback) {
-        LiveVoiceClientController.voiceMouseEvent(info, action);
+    @Inject(method = "onPress", at = @At("HEAD"))
+    private void dmmessenger$voiceMouse(long window, int button, int action, int modifiers, CallbackInfo callback) {
+        LiveVoiceClientController.voiceMouseEvent(button, action);
     }
 }

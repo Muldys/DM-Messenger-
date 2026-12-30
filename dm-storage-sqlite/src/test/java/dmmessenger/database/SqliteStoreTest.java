@@ -226,7 +226,7 @@ class SqliteStoreTest {
             long id = store.createReport(author, "muldys", "Баг с чатом", "minecraft:overworld", 12.5, 64.0, -30.25).join();
             var list = store.listReports(author, 10).join();
             assertEquals(1, list.size());
-            var summary = list.getFirst();
+            var summary = list.get(0);
             assertEquals(id, summary.id());
             assertEquals(author.toString(), summary.authorUuid());
             assertEquals("OPEN", summary.status());
@@ -237,7 +237,7 @@ class SqliteStoreTest {
 
             assertTrue(store.updateReportStatus(id, author, "muldys", "IN_PROGRESS").join());
             var updated = store.listReports(null, 10).join();
-            assertEquals("IN_PROGRESS", updated.getFirst().status());
+            assertEquals("IN_PROGRESS", updated.get(0).status());
         }
     }
 
@@ -256,7 +256,7 @@ class SqliteStoreTest {
         }
         try (var store = open()) {
             var report = store.getReport(id).join();
-            assertEquals(report, store.listReports(author, 1).join().getFirst());
+            assertEquals(report, store.listReports(author, 1).join().get(0));
             assertEquals(target.toString(), report.targetUuid());
             assertEquals("TargetPlayer", report.targetName());
             assertEquals(assigned.toString(), report.assignedModeratorUuid());
@@ -407,7 +407,7 @@ class SqliteStoreTest {
             long first = store.createReport(author, "Author", "old report", "minecraft:the_nether", 12.5, 75.0, -3.25).join();
             assertTrue(store.updateReportStatus(first, author, "Author", "IN_PROGRESS").join());
             long latest = store.createReport(author, "Author", "latest report", "minecraft:overworld", 0, 64, 0).join();
-            assertEquals(latest, store.listReports(null, 1).join().getFirst().id());
+            assertEquals(latest, store.listReports(null, 1).join().get(0).id());
             var old = store.getReport(first).join();
             assertEquals(first, old.id());
             assertEquals(author.toString(), old.authorUuid());

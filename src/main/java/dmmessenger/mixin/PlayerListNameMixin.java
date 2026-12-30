@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value = ServerPlayer.class, remap = false)
+@Mixin(value = ServerPlayer.class)
 public abstract class PlayerListNameMixin implements PlayerListNameOverride {
     @Unique private Component dmmessenger$listName;
 

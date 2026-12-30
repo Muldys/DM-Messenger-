@@ -109,7 +109,7 @@ final class ConfigComments {
         MappingNode root = (MappingNode) yaml().compose(new StringReader(source));
         if (child(root, "custom_nickname_prefix") != null) return source;
         int[] offsets = characterOffsets(source);
-        int firstKey = offsets[root.getValue().getFirst().getKeyNode().getStartMark().getIndex()];
+        int firstKey = offsets[root.getValue().get(0).getKeyNode().getStartMark().getIndex()];
         String setting = "custom_nickname_prefix: \"\"";
         if (root.getFlowStyle() == FlowStyle.FLOW) {
             int brace = source.lastIndexOf('{', firstKey);
@@ -124,8 +124,8 @@ final class ConfigComments {
         Set<String> keys = moderation ? Set.of("admin_chat") : Set.of("local_chat", "global_chat");
         Set<String> missing = new java.util.HashSet<>(keys);
         for (Setting setting : settings(source)) {
-            if (setting.path.size() == 2 && setting.path.getFirst().equals("voice"))
-                missing.remove(setting.path.getLast());
+            if (setting.path.size() == 2 && setting.path.get(0).equals("voice"))
+                missing.remove(setting.path.get(setting.path.size() - 1));
         }
         if (!missing.isEmpty()) source = addMissingDefaults(source, template("messenger.yml", language), "voice", missing);
         Node root = yaml().compose(new StringReader(source));
@@ -140,8 +140,8 @@ final class ConfigComments {
         int[] offsets = characterOffsets(source);
         List<Replacement> edits = new ArrayList<>();
         for (Setting setting : all) {
-            if (setting.path.size() != 2 || !setting.path.getFirst().equals("voice")
-                    || !keys.contains(setting.path.getLast())) continue;
+            if (setting.path.size() != 2 || !setting.path.get(0).equals("voice")
+                    || !keys.contains(setting.path.get(setting.path.size() - 1))) continue;
             Node value = setting.value;
             int start = offsets[value.getStartMark().getIndex()], end = offsets[value.getEndMark().getIndex()];
             if (!(value instanceof ScalarNode) || !source.substring(start, end).matches("(?i:true|false|yes|no|on|off)"))
@@ -322,8 +322,8 @@ final class ConfigComments {
         int[] templateOffsets = characterOffsets(template);
         List<String> entries = new ArrayList<>();
         for (Setting setting : settings(template)) {
-            if (setting.path.size() != 2 || !section.equals(setting.path.getFirst())
-                    || !missing.contains(setting.path.getLast())) continue;
+            if (setting.path.size() != 2 || !section.equals(setting.path.get(0))
+                    || !missing.contains(setting.path.get(setting.path.size() - 1))) continue;
             int start = templateOffsets[setting.key.getStartMark().getIndex()];
             int valueEnd = templateOffsets[setting.value.getEndMark().getIndex()];
             int lineEnd = template.indexOf('\n', valueEnd);
@@ -354,7 +354,7 @@ final class ConfigComments {
         int position = source.substring(endLine, end).isBlank() ? endLine : end;
         int indentLine = lineStart(source, start);
         if (source.charAt(start) == '&' || source.charAt(start) == '!') {
-            int firstKey = offsets[mapping.getValue().getFirst().getKeyNode().getStartMark().getIndex()];
+            int firstKey = offsets[mapping.getValue().get(0).getKeyNode().getStartMark().getIndex()];
             indentLine = lineStart(source, firstKey);
         }
         int indentEnd = indentLine;
@@ -369,7 +369,7 @@ final class ConfigComments {
         Map<List<String>, List<Setting>> defaults = new LinkedHashMap<>();
         for (Setting setting : settings(template)) {
             List<String> path = setting.path;
-            if (path.getFirst().equals("transport") || path.getFirst().equals("repeat_text") || path.getFirst().equals("native_chat") || (path.getFirst().equals("rate_limits")
+            if (path.get(0).equals("transport") || path.get(0).equals("repeat_text") || path.get(0).equals("native_chat") || (path.get(0).equals("rate_limits")
                     && (path.size() == 1 || SecurityOptions.TRANSPORT_ACTIONS.contains(path.get(1))))) {
                 defaults.computeIfAbsent(path.subList(0, path.size() - 1), key -> new ArrayList<>()).add(setting);
             }
@@ -384,7 +384,7 @@ final class ConfigComments {
             if (existing == null) continue;
             List<Setting> missing = new ArrayList<>();
             for (Setting setting : entry.getValue()) {
-                if (!existing.containsKey(setting.path.getLast())) missing.add(setting);
+                if (!existing.containsKey(setting.path.get(setting.path.size() - 1))) missing.add(setting);
             }
             if (missing.isEmpty()) continue;
 
@@ -445,8 +445,8 @@ final class ConfigComments {
                         "mysql_database", "mysql_username", "mysql_password", "mysql_ssl_mode", "pool_size",
                         "worker_threads", "connection_timeout_ms"));
                 for (Setting setting : settings(prepared))
-                    if (setting.path.size() == 2 && setting.path.getFirst().equals("database"))
-                        databaseDefaults.remove(setting.path.getLast());
+                    if (setting.path.size() == 2 && setting.path.get(0).equals("database"))
+                        databaseDefaults.remove(setting.path.get(setting.path.size() - 1));
                 if (!databaseDefaults.isEmpty()) prepared = addMissingDefaults(prepared,
                         template(file, language), "database", databaseDefaults);
             }

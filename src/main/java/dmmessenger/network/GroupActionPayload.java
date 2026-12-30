@@ -3,18 +3,18 @@ package dmmessenger.network;
 import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * C2S payload for all group management actions triggered from the client UI.
  */
 public record GroupActionPayload(String action, long groupId, String arg1, String arg2) implements CustomPacketPayload {
-    public static final Type<GroupActionPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "group_action"));
+    public static final Type<GroupActionPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "group_action"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, GroupActionPayload> CODEC = FabricPayloadCodec.bindServerbound(
+    public static final StreamCodec<FriendlyByteBuf, GroupActionPayload> CODEC = FabricPayloadCodec.bindServerbound(
             V4Codecs.GROUP_ACTION, GroupActionPayload::toProtocol, GroupActionPayload::fromProtocol
     );
 

@@ -1,8 +1,8 @@
 name: DMMessenger
 version: '${version}'
 main: dmmessenger.paper.DMMessengerPlugin
-api-version: '26.3'
-description: DM Messenger server chat and optional mod integration for Paper 26.3
+api-version: '1.20'
+description: DM Messenger server chat and optional mod integration for Paper 1.20.1
 authors: [ItsDisa, Muldys]
 depend: [LuckPerms]
 softdepend: [PlaceholderAPI]

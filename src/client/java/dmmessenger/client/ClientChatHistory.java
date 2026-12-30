@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
-import net.minecraft.client.multiplayer.chat.GuiMessage;
+import net.minecraft.client.GuiMessage;
 import net.minecraft.network.chat.Component;
 
 /** Keeps shared HUD notices and tab messages in their original arrival order. */
@@ -51,7 +51,7 @@ final class ClientChatHistory {
         return visible.stream().limit(MAX_HISTORY).map(entry -> {
             GuiMessage line = entry.line();
             if (!entry.tabMessage()) return line;
-            return new GuiMessage(line.addedTime(), localizeTabMessage.apply(line.content()), null, line.source(), line.tag());
+            return new GuiMessage(line.addedTime(), localizeTabMessage.apply(line.content()), null, line.tag());
         }).toList();
     }
 

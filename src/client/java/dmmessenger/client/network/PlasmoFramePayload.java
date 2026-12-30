@@ -1,14 +1,14 @@
 package dmmessenger.client.network;
 
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /** Raw Plasmo control bytes; existing DM messenger frames keep their own transport. */
 public record PlasmoFramePayload(byte[] bytes) implements CustomPacketPayload {
-    public static final Type<PlasmoFramePayload> ID = new Type<>(Identifier.parse("plasmo:voice/v2"));
-    public static final StreamCodec<RegistryFriendlyByteBuf, PlasmoFramePayload> CODEC = StreamCodec.of(
+    public static final Type<PlasmoFramePayload> ID = new Type<>(new ResourceLocation("plasmo:voice/v2"));
+    public static final StreamCodec<FriendlyByteBuf, PlasmoFramePayload> CODEC = StreamCodec.of(
             (buffer, payload) -> buffer.writeBytes(payload.bytes),
             buffer -> {
                 int size = buffer.readableBytes();

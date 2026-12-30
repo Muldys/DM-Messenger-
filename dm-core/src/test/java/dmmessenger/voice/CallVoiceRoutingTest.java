@@ -93,10 +93,10 @@ class CallVoiceRoutingTest {
         hub.publishConversations(List.of(new VoiceConversation(roomId, VoiceConversation.Kind.GROUP, 7,
                 Map.of(a.playerId(), member(a, true, true), b.playerId(), member(b, true, true), c.playerId(), member(c, true, true)))));
         hub.send(ownerA, frame(a));
-        assertEquals(1, queued.size()); assertTrue(hub.canDeliver(ownerB, queued.getFirst()));
+        assertEquals(1, queued.size()); assertTrue(hub.canDeliver(ownerB, queued.get(0)));
         hub.publishConversations(List.of(new VoiceConversation(roomId, VoiceConversation.Kind.GROUP, 7,
                 Map.of(a.playerId(), member(a, true, true), c.playerId(), member(c, true, true)))));
-        assertFalse(hub.canDeliver(ownerB, queued.getFirst()));
+        assertFalse(hub.canDeliver(ownerB, queued.get(0)));
     }
 
     @Test void crossWorldSettingAndOverlappingMembershipFailClosed() {

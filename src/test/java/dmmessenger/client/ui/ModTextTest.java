@@ -14,6 +14,22 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModTextTest {
     @Test
+    void voiceDurationFromSerializedComponentShowsOnlyItsVisibleText() {
+        ClickEvent click = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "__dm_voice:123");
+        Component voice = Component.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]",
+                Component.literal("0:").append(Component.literal("04")))
+                .withStyle(style -> style.withColor(0x75B7FF).withClickEvent(click));
+        Component decoded = Component.Serializer.fromJson(Component.Serializer.toJson(voice));
+        assertNotNull(decoded);
+        for (boolean english : new boolean[]{false, true}) {
+            Component localized = ModText.localizeChatMessage(decoded, english);
+            assertEquals(english ? "[▶ Voice 0:04]" : "[▶ Голосовое 0:04]", localized.getString());
+            assertEquals(click, localized.getStyle().getClickEvent());
+            assertEquals(0x75B7FF, localized.getStyle().getColor().getValue());
+        }
+    }
+
+    @Test
     void throttlingNoticeFollowsModLanguage() {
         Component notice = Component.translatableWithFallback("dmmessenger.security.throttled", "fallback");
         assertEquals("[DM] Слишком много запросов. Повторите позже.", ModText.localizeChatMessage(notice, false).getString());
@@ -32,8 +48,8 @@ class ModTextTest {
 
     @Test
     void localizedVoiceDenialKeepsBodyStyleAndColorsOnlyThePrefix() {
-        ClickEvent click = new ClickEvent.SuggestCommand("/groups list");
-        HoverEvent hover = new HoverEvent.ShowText(Component.literal("Details"));
+        ClickEvent click = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/groups list");
+        HoverEvent hover = new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Details"));
         Component notice = ChatFormatter.translatableNotice("dmmessenger.voice.disabled_group", "Голосовые отключены.")
                 .withStyle(style -> style.withColor(0x55FFFF).withClickEvent(click).withHoverEvent(hover));
         assertEquals("[DM] Голосовые отключены.", notice.getString());
@@ -47,10 +63,10 @@ class ModTextTest {
                 return Optional.empty();
             }, Style.EMPTY);
             assertEquals(2, styles.size());
-            assertEquals(0xFFAA00, styles.getFirst().getColor().getValue());
-            assertEquals(0x55FFFF, styles.getLast().getColor().getValue());
-            assertEquals(click, styles.getLast().getClickEvent());
-            assertEquals(hover, styles.getLast().getHoverEvent());
+            assertEquals(0xFFAA00, styles.get(0).getColor().getValue());
+            assertEquals(0x55FFFF, styles.get(styles.size() - 1).getColor().getValue());
+            assertEquals(click, styles.get(styles.size() - 1).getClickEvent());
+            assertEquals(hover, styles.get(styles.size() - 1).getHoverEvent());
         }
     }
 
@@ -63,14 +79,14 @@ class ModTextTest {
 
     @Test
     void localizationPreservesVoiceClicksStylesAndLiteralPlayerContent() {
-        ClickEvent click = new ClickEvent.SuggestCommand("__dm_voice:123");
+        ClickEvent click = new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "__dm_voice:123");
         Component input = Component.literal("[L] Steve » ").append(Component.translatableWithFallback(
                 "dmmessenger.voice.play", "[▶ Голосовое %s]", "0:01")
                 .withStyle(style -> style.withColor(0x75B7FF).withClickEvent(click)));
         Component output = ModText.localizeChatMessage(input, true);
         assertEquals("[L] Steve » [▶ Voice 0:01]", output.getString());
-        assertEquals(click, output.getSiblings().getFirst().getStyle().getClickEvent());
-        assertEquals(0x75B7FF, output.getSiblings().getFirst().getStyle().getColor().getValue());
+        assertEquals(click, output.getSiblings().get(0).getStyle().getClickEvent());
+        assertEquals(0x75B7FF, output.getSiblings().get(0).getStyle().getColor().getValue());
         String literal = "[DM] Voice messages are disabled in this group.";
         Component playerText = Component.literal(literal).withStyle(style -> style.withColor(0x55FF55));
         Component unchanged = ModText.localizeChatMessage(playerText, false);

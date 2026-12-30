@@ -59,21 +59,20 @@ public final class PaperText {
     }
 
     private static Component render(ChatTemplate.Part part, Component channel, Component body, CreatorProfile profile) {
-        return switch (part) {
-            case ChatTemplate.Group group -> {
+        if (part instanceof ChatTemplate.Group group) {
                 Component result = Component.empty();
                 for (ChatTemplate.Part child : group.parts()) result = result.append(render(child, channel, body, profile));
-                yield result;
+                return result;
             }
-            case ChatTemplate.Styled styled -> render(styled.text());
-            case ChatTemplate.PrefixPart prefix -> Component.empty()
+        if (part instanceof ChatTemplate.Styled styled) return render(styled.text());
+        if (part instanceof ChatTemplate.PrefixPart prefix) return Component.empty()
                     .clickEvent(ClickEvent.suggestCommand("/msg " + prefix.clickName() + " "))
                     .append(render(prefix.text()));
-            case ChatTemplate.Player player -> Component.empty()
+        if (part instanceof ChatTemplate.Player player) return Component.empty()
                     .clickEvent(ClickEvent.suggestCommand("/msg " + player.clickName() + " "))
                     .append(render(player.text())).append(liveBadge(profile));
-            case ChatTemplate.Display display -> display == ChatTemplate.Display.CHANNEL ? channel : body;
-        };
+        if (part instanceof ChatTemplate.Display display) return display == ChatTemplate.Display.CHANNEL ? channel : body;
+        throw new IllegalArgumentException("Unknown template part: " + part);
     }
 
     static Component liveBadge(CreatorProfile profile) {

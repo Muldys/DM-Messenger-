@@ -36,8 +36,8 @@ class ConnectionAuthenticationTest {
         var gate = new ConnectionAuthentication<Object>(() -> settings(AuthenticationOptions.Mode.PERMISSION), (p, n) -> allowed.get());
         Object player = new Object(); gate.join(player);
         assertFalse(gate.setSession(player, true)); assertFalse(gate.allowed(player));
-        allowed.set(true); assertTrue(gate.allowed(player)); assertTrue(gate.changes().getFirst().allowed());
-        allowed.set(false); assertFalse(gate.allowed(player)); assertFalse(gate.changes().getFirst().allowed());
+        allowed.set(true); assertTrue(gate.allowed(player)); assertTrue(gate.changes().get(0).allowed());
+        allowed.set(false); assertFalse(gate.allowed(player)); assertFalse(gate.changes().get(0).allowed());
     }
 
     @Test void restoredProviderSessionCanAuthorizeNewConnectionBeforeDmJoinCallback() {

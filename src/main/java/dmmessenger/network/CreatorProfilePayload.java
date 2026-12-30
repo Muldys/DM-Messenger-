@@ -1,14 +1,14 @@
 package dmmessenger.network;
 
 import dmmessenger.protocol.CreatorProfileWire;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 public record CreatorProfilePayload(CreatorProfileWire.Profile profile) implements CustomPacketPayload {
-    public static final Type<CreatorProfilePayload> ID = new Type<>(Identifier.parse(CreatorProfileWire.CHANNEL));
-    public static final StreamCodec<RegistryFriendlyByteBuf, CreatorProfilePayload> CODEC = StreamCodec.of(
+    public static final Type<CreatorProfilePayload> ID = new Type<>(new ResourceLocation(CreatorProfileWire.CHANNEL));
+    public static final StreamCodec<FriendlyByteBuf, CreatorProfilePayload> CODEC = StreamCodec.of(
             (buffer, value) -> buffer.writeBytes(CreatorProfileWire.encode(value.profile())),
             buffer -> {
                 if (buffer.readableBytes() > CreatorProfileWire.MAX_BYTES)

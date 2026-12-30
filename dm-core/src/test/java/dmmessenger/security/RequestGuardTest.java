@@ -29,10 +29,14 @@ class RequestGuardTest {
         RequestGuard guard = new RequestGuard(SecurityOptions.DEFAULTS, time::get);
         UUID id = UUID.randomUUID();
         AtomicInteger accepted = new AtomicInteger();
-        try (var workers = Executors.newFixedThreadPool(8)) {
+        var workers = Executors.newFixedThreadPool(8);
+        try {
             for (int i = 0; i < 100; i++) workers.submit(() -> {
                 if (guard.reserveVoice(id, 5)) accepted.incrementAndGet();
             });
+        } finally {
+            workers.shutdown();
+            assertTrue(workers.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
         }
         assertEquals(1, accepted.get());
         // Same UUID after reconnect still shares the cooldown.

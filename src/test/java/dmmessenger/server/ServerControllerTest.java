@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.SQLException;
 import java.util.concurrent.CompletionException;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import dmmessenger.network.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
 import static org.junit.jupiter.api.Assertions.*;

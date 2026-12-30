@@ -4,10 +4,10 @@ import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
 import java.util.List;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * S2C payload delivering a page of private message history for an open dialog.
@@ -20,9 +20,9 @@ public record MessengerHistoryPayload(
         boolean hasMore,
         List<MessageEntry> messages
 ) implements CustomPacketPayload {
-    public static final Type<MessengerHistoryPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "messenger_history"));
+    public static final Type<MessengerHistoryPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "messenger_history"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, MessengerHistoryPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<FriendlyByteBuf, MessengerHistoryPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.MESSENGER_HISTORY, MessengerHistoryPayload::toProtocol, MessengerHistoryPayload::fromProtocol
     );
 
@@ -35,7 +35,7 @@ public record MessengerHistoryPayload(
             long createdAt,
             boolean read
     ) {
-        public static final StreamCodec<RegistryFriendlyByteBuf, MessageEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<FriendlyByteBuf, MessageEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.MESSAGE_ENTRY, MessageEntry::toProtocol, MessageEntry::fromProtocol
         );
 
@@ -49,7 +49,7 @@ public record MessengerHistoryPayload(
         }
     }
 
-    private Messages.MessengerHistory toProtocol() {
+    public Messages.MessengerHistory toProtocol() {
         return new Messages.MessengerHistory(peerUuid, peerName, peerPrefix, online, hasMore,
                 messages.stream().map(MessageEntry::toProtocol).toList());
     }

@@ -4,22 +4,20 @@ This distribution uses the following independent libraries. Their licenses apply
 to the respective libraries; this notice does not relicense other DM Messenger
 code. DM Messenger is not endorsed by these library authors.
 
-Plasmo Voice protocol 2.2.2
+Plasmo Voice protocol 2.1.17
   Copyright: Plasmo Voice contributors.
   License: GNU Lesser General Public License, version 3.
-  Exact upstream tag: https://github.com/plasmoapp/plasmo-voice/tree/2.2.2
-  Commit: 010495bbf94199f4210bb4d33c6fa9388ca63bec
-  Artifact: su.plo.voice:protocol:2.2.2
-  Sources: https://repo.plasmoverse.com/releases/su/plo/voice/protocol/2.2.2/protocol-2.2.2-sources.jar
+  Exact upstream tag: https://github.com/plasmoapp/plasmo-voice/tree/2.1.17
+  Artifact: su.plo.voice:protocol:2.1.17
+  Sources: https://repo.plasmoverse.com/releases/su/plo/voice/protocol/2.1.17/protocol-2.1.17-sources.jar
   Included licenses: LGPL-3.0.txt and GPL-3.0.txt.
 
-Plasmo Minecraft Server Library API Common 2.2.2
+Plasmo Minecraft Server Library API Common 1.7.5
   Copyright (c) 2023 Plasmo.
   License: MIT; included in slib-MIT.txt.
-  Exact upstream tag: https://github.com/plasmoapp/mc-slib/tree/2.2.2
-  Commit: 9985bcd991de674a5ccd3644dec40ac2db2dc1ef
-  Artifact: su.plo.slib:api-common:2.2.2
-  Sources: https://repo.plasmoverse.com/releases/su/plo/slib/api-common/2.2.2/api-common-2.2.2-sources.jar
+  Exact upstream tag: https://github.com/plasmoapp/mc-slib/tree/1.7.5
+  Artifact: su.plo.slib:api-common:1.7.5
+  Sources: https://repo.plasmoverse.com/releases/su/plo/slib/api-common/1.7.5/api-common-1.7.5-sources.jar
 
 Kotlin JVM standard library 2.4.20
   Copyright holders: JetBrains s.r.o. and respective authors and developers.
@@ -50,9 +48,9 @@ Replacement and relinking
   Extract a bundled sources JAR above or obtain the pinned upstream source.
   Build an interface-compatible replacement, then substitute its local binary
   in the bundledLibraries dependency in dm-voice-plasmo/build.gradle. Run with
-  Java 25: gradlew :dm-voice-plasmo:shadowJar. This regenerates the same private
+  Java 21: gradlew :dm-voice-plasmo:shadowJar. This regenerates the same private
   package relocation while linking the DM voice adapter to the replacement.
-  Rebuild the applicable distribution with :jar (Fabric),
+  Rebuild the applicable distribution with :remapJar (Fabric),
   :dm-forge:jarJar (Forge), or :dm-server-paper:shadowJar (Paper), then replace
   that application JAR. Keep the matching application source/build files with
   any redistributed modified combined work. No signature or activation check

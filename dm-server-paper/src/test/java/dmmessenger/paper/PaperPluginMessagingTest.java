@@ -5,8 +5,6 @@ import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
 import dmmessenger.voice.plasmo.PlasmoPackets;
 import dmmessenger.voice.simple.SimpleVoiceServer;
-import io.papermc.paper.connection.PlayerConnection;
-import io.papermc.paper.connection.PlayerGameConnection;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.messaging.ChannelNotRegisteredException;
@@ -20,12 +18,10 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PaperPluginMessagingTest {
-    @Test void paper263DispatchesBothVoiceProtocolsOnlyForJoinedPlayers() {
+    @Test void paper1201DispatchesBothVoiceProtocolsForPlayers() {
         var messenger = new StandardMessenger();
         Plugin plugin = proxy(Plugin.class, null);
         Player player = proxy(Player.class, null);
-        PlayerGameConnection joined = proxy(PlayerGameConnection.class, player);
-        PlayerConnection configuring = proxy(PlayerConnection.class, null);
         var incoming = new ArrayList<>(SimpleVoiceServer.INCOMING);
         incoming.add(PlasmoPackets.CHANNEL);
         incoming.add(PlasmoPackets.FLAG_CHANNEL);
@@ -36,9 +32,7 @@ class PaperPluginMessagingTest {
                 assertArrayEquals(new byte[]{1, 2, 3}, payload);
                 received.add(id);
             });
-            messenger.dispatchIncomingMessage(configuring, channel, new byte[]{1, 2, 3});
-            assertFalse(received.contains(channel));
-            messenger.dispatchIncomingMessage(joined, channel, new byte[]{1, 2, 3});
+            messenger.dispatchIncomingMessage(player, channel, new byte[]{1, 2, 3});
         }
         assertEquals(incoming, received);
         var outgoing = new ArrayList<>(SimpleVoiceServer.OUTGOING);
@@ -49,31 +43,27 @@ class PaperPluginMessagingTest {
         }
     }
 
-    @Test void paperConnectionDispatchDeliversProtocolFiveOnlyAfterJoiningAndOnlyOnce() {
+    @Test void paper1201DispatchDeliversProtocolFiveOnlyOnceAndRespectsUnregistration() {
         var messenger = new StandardMessenger();
         Plugin plugin = proxy(Plugin.class, null);
         Player player = proxy(Player.class, null);
-        PlayerGameConnection joined = proxy(PlayerGameConnection.class, player);
-        PlayerConnection configuring = proxy(PlayerConnection.class, null);
         var hello = new Messages.Hello(V5Protocol.VERSION, V5Protocol.CAPABILITIES);
         var frames = new ArrayList<byte[]>();
         new V5Frames.Sender(V5Protocol.Direction.CLIENT_TO_SERVER).send(V5Protocol.HELLO, hello, frames::add);
         var received = new ArrayList<Messages.Hello>();
         try (var reader = new V5Frames.Reader(V5Protocol.Direction.CLIENT_TO_SERVER,
                 new V5Frames.Quota(V5Protocol.MAX_BODY_BYTES))) {
-            // The adapter deliberately implements the Player overload: configuration payloads must not create sessions.
+            // 1.20.1 has no configuration phase: plugin messages belong to a joined Player.
             messenger.registerIncomingPluginChannel(plugin, V5Protocol.CHANNEL, (channel, source, frame) -> {
                 assertEquals(V5Protocol.CHANNEL, channel);
                 assertSame(player, source);
                 var message = reader.accept(frame, false, System.nanoTime());
                 if (message != null) received.add((Messages.Hello) message.value());
             });
-            messenger.dispatchIncomingMessage(configuring, V5Protocol.CHANNEL, frames.getFirst());
-            assertTrue(received.isEmpty());
-            messenger.dispatchIncomingMessage(joined, V5Protocol.CHANNEL, frames.getFirst());
+            messenger.dispatchIncomingMessage(player, V5Protocol.CHANNEL, frames.get(0));
             assertEquals(List.of(hello), received);
             messenger.unregisterIncomingPluginChannel(plugin, V5Protocol.CHANNEL);
-            messenger.dispatchIncomingMessage(joined, V5Protocol.CHANNEL, frames.getFirst());
+            messenger.dispatchIncomingMessage(player, V5Protocol.CHANNEL, frames.get(0));
             assertEquals(List.of(hello), received);
         }
     }

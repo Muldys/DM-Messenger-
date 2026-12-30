@@ -54,7 +54,7 @@ public final class ClientGroupsStore {
         this.canAdminDelete = payload.canAdminDelete();
         groupVoice.keySet().retainAll(myGroups.stream().map(GroupsSnapshotPayload.GroupEntry::id).toList());
         var client = Minecraft.getInstance();
-        if (client != null && client.gui.screen() instanceof GroupsScreen screen) {
+        if (client != null && client.screen instanceof GroupsScreen screen) {
             screen.onServerUpdated();
         }
     }
@@ -68,7 +68,7 @@ public final class ClientGroupsStore {
         requestedDetailsId = -1;
         this.currentDetails = payload;
         var client = Minecraft.getInstance();
-        if (client != null && client.gui.screen() instanceof GroupsScreen screen) {
+        if (client != null && client.screen instanceof GroupsScreen screen) {
             screen.onDetailsUpdated(payload);
         }
     }

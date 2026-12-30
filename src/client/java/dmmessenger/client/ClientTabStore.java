@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import net.minecraft.client.multiplayer.chat.GuiMessage;
-import net.minecraft.client.multiplayer.chat.GuiMessageTag;
+import net.minecraft.client.GuiMessage;
+import net.minecraft.client.GuiMessageTag;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.screens.ChatScreen;
@@ -53,7 +53,7 @@ public final class ClientTabStore {
             unread.putIfAbsent(tab.id(), 0);
         }
         if (!validIds.contains(activeTabId)) {
-            activeTabId = tabs.isEmpty() ? "general" : tabs.getFirst().id();
+            activeTabId = tabs.isEmpty() ? "general" : tabs.get(0).id();
             if (hadTabs) refreshChatHud();
         }
     }
@@ -80,18 +80,18 @@ public final class ClientTabStore {
     public synchronized void onTabMessage(String tabId, Component message) {
         Minecraft client = Minecraft.getInstance();
         var indicator = client.isLocalServer() ? GuiMessageTag.systemSinglePlayer() : GuiMessageTag.system();
-        var line = new GuiMessage(client.gui.hud.getGuiTicks(), message, null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, indicator);
+        var line = new GuiMessage(client.gui.getGuiTicks(), message, null, indicator);
         if (!history.addTabMessage(tabId, line)) return;
 
         boolean active = tabId.equals(activeTabId);
-        if (!active || !(client.gui.screen() instanceof ChatScreen)) {
+        if (!active || !(client.screen instanceof ChatScreen)) {
             unread.merge(tabId, 1, Integer::sum);
         }
         if (active) {
             Component localized = ModText.localizeChatMessage(message);
             displayingTabMessage = true;
             try {
-                client.gui.hud.getChat().addServerSystemMessage(localized);
+                client.gui.getChat().addMessage(localized);
             } finally {
                 displayingTabMessage = false;
             }
@@ -116,10 +116,13 @@ public final class ClientTabStore {
 
     private void refreshChatHud() {
         Minecraft client = Minecraft.getInstance();
-        var hud = client.gui.hud.getChat();
+        var hud = client.gui.getChat();
         var lines = history.visibleLines(activeTabId, ModText::localizeChatMessage);
         // Rebuild visible lines without logging or capturing the history again.
         hud.resetChatScroll();
-        hud.restoreState(new ChatComponent.State(lines, List.copyOf(hud.getRecentChat()), List.of()));
+        var access = (dmmessenger.client.mixin.ChatComponentAccessor) hud;
+        access.dmmessenger$messages().clear();
+        access.dmmessenger$messages().addAll(lines);
+        access.dmmessenger$refresh();
     }
 }

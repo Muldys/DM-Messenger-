@@ -18,6 +18,23 @@ public final class ServerController {
     private ServerRuntime runtime;
     private ServerPlatform platform;
     private CommandDispatcher<CommandSourceStack> pendingCommands;
+    private VoiceUploadAssembler voiceUploads;
+    private volatile java.util.Map<net.minecraft.server.network.ServerGamePacketListenerImpl, Long> packetAdmissions = java.util.Map.of();
+
+    /** Read-only snapshot for legacy loader callbacks on Netty threads. */
+    public long packetAdmission(ServerPlayer player) { return packetAdmissions.getOrDefault(player.connection, 0L); }
+
+    /** Validate on the server thread before consuming a queued, decoded request. */
+    public boolean packetStillAdmitted(ServerPlayer player, long revision) {
+        return runtime != null && revision != 0L && runtime.accessRevision(player) == revision;
+    }
+
+    private void publishPacketAdmissions() {
+        if (runtime == null) { packetAdmissions = java.util.Map.of(); return; }
+        var admissions = new java.util.IdentityHashMap<net.minecraft.server.network.ServerGamePacketListenerImpl, Long>();
+        for (var player : runtime.onlinePlayers()) admissions.put(player.connection, runtime.accessRevision(player));
+        packetAdmissions = java.util.Collections.unmodifiableMap(admissions);
+    }
 
     public ServerRuntime runtime() { return runtime; }
 
@@ -52,11 +69,22 @@ public final class ServerController {
     }
 
     public void stop() {
+        if (voiceUploads != null) voiceUploads.close();
+        voiceUploads = null;
+        packetAdmissions = java.util.Map.of();
         try { if (runtime != null) runtime.close(); }
         finally { NativeChatBridge.deactivate(runtime); runtime = null; platform = null; pendingCommands = null; }
     }
 
-    public void tick() { if (runtime != null) runtime.tick(); }
+    public void tick() {
+        if (runtime == null) return;
+        runtime.tick();
+        publishPacketAdmissions();
+        if (voiceUploads != null) voiceUploads.expire(System.nanoTime(), (key, revision) -> {
+            var connection = (net.minecraft.server.network.ServerGamePacketListenerImpl) key;
+            return connection.isAcceptingMessages() && runtime.accessRevision(connection.player) == revision;
+        });
+    }
 
     public boolean onChat(ServerPlayer sender, String message) {
         if (runtime == null) return true;
@@ -66,10 +94,13 @@ public final class ServerController {
 
     public void join(ServerPlayer player) {
         if (runtime != null) runtime.onPlayerJoin(player);
+        publishPacketAdmissions();
     }
 
     public void disconnect(ServerPlayer player) {
+        if (voiceUploads != null) voiceUploads.discard(player.connection);
         if (runtime != null) runtime.disconnect(player);
+        publishPacketAdmissions();
     }
 
     public void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -295,6 +326,19 @@ public final class ServerController {
 
     public void receive(ServerPlayer player, VoiceSendPayload payload) {
         if (runtime != null) runtime.handleVoiceSend(player, payload);
+    }
+
+    public void receive(ServerPlayer player, VoiceFragmentPayload payload) {
+        if (runtime == null || !runtime.hasClient(player.getUUID()) || !runtime.authorized(player)) return;
+        if (voiceUploads == null) voiceUploads = new VoiceUploadAssembler(() -> runtime.securityOptions().transport());
+        try {
+            var value = voiceUploads.accept(player.connection, runtime.accessRevision(player), payload.bytes(), System.nanoTime(),
+                    bytes -> runtime.requestGuard().allow(player.getUUID(), dmmessenger.security.RequestGuard.Action.UPLOAD_BYTES, bytes));
+            if (value != null)
+                runtime.handleVoiceSend(player, new VoiceSendPayload(value.targetUuid(), value.durationMs(), value.audioData()), true);
+        } catch (dmmessenger.protocol.WireDecodeException | IllegalArgumentException error) {
+            runtime.requestGuard().allow(player.getUUID(), dmmessenger.security.RequestGuard.Action.MALFORMED);
+        }
     }
 
     public void receive(ServerPlayer player, VoiceRequestPayload payload) {

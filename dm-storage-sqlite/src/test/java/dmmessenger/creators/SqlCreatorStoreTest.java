@@ -36,7 +36,7 @@ class SqlCreatorStoreTest {
         try (var db = open()) {
             var service = new CreatorService(new SqlCreatorStore(db)); service.load().join();
             assertEquals("<gradient:#680CC3:#D200FF>[VIP]</gradient>", service.profile(player).customPrefix());
-            assertEquals("https://www.twitch.tv/latest_channel", service.pending(CreatorPlatform.TWITCH).join().getFirst().url());
+            assertEquals("https://www.twitch.tv/latest_channel", service.pending(CreatorPlatform.TWITCH).join().get(0).url());
             assertEquals(1, service.pending(CreatorPlatform.YOUTUBE).join().size());
             var confirmed = service.confirmLink(CreatorPlatform.TWITCH, "Example").join();
             assertEquals("https://www.twitch.tv/latest_channel", confirmed.twitchUrl());
@@ -66,7 +66,7 @@ class SqlCreatorStoreTest {
             } return null; }).join();
             assertThrows(CompletionException.class, () -> repository.confirmLink(CreatorPlatform.YOUTUBE, "Example").join());
             assertEquals("https://www.youtube.com/@Example", repository.loadProfiles().join().get(player).youtubeUrl());
-            assertEquals("https://www.youtube.com/@NewExample", repository.pending(CreatorPlatform.YOUTUBE).join().getFirst().url());
+            assertEquals("https://www.youtube.com/@NewExample", repository.pending(CreatorPlatform.YOUTUBE).join().get(0).url());
         }
     }
 
@@ -97,7 +97,7 @@ class SqlCreatorStoreTest {
             CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).join();
             var pending = service.pending(CreatorPlatform.TWITCH).join();
             assertEquals(1, pending.size());
-            assertEquals("https://www.twitch.tv/channel_19", pending.getFirst().url());
+            assertEquals("https://www.twitch.tv/channel_19", pending.get(0).url());
             service.requestLink(UUID.randomUUID(), "EXAMPLE", CreatorPlatform.TWITCH, "https://twitch.tv/someone_else").join();
             var failure = assertThrows(CompletionException.class, () -> service.confirmLink(CreatorPlatform.TWITCH, "Example").join());
             assertEquals(CreatorException.Code.AMBIGUOUS_REQUEST, ((CreatorException) failure.getCause()).code());

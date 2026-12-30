@@ -348,7 +348,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
 
     private void processUdp(DatagramPacket datagram) throws IOException {
         var input = ByteStreams.newDataInput(Arrays.copyOf(datagram.getData(), datagram.getLength()));
-        var packet = PacketUdpCodec.decodeThrowing(input, PacketDirection.SERVER);
+        var packet = PlasmoUdpCodec.decodeThrowing(input, PacketDirection.SERVER);
         Connection connection = secrets.get(packet.getSecret());
         if (connection == null || current(connection.playerId, connection.sessionId) == null) return;
         if (!connection.allow(options.maxPacketsPerSecond())) { dropped.incrementAndGet(); return; }
@@ -472,7 +472,7 @@ public final class PlasmoVoiceServer implements AutoCloseable {
     private void sendUdp(Connection connection, Packet<?> packet) {
         if (!connection.ready || connection.address == null || current(connection.playerId, connection.sessionId) == null) return;
         try {
-            byte[] data = PacketUdpCodec.encodeThrowing(packet, connection.secret);
+            byte[] data = PlasmoUdpCodec.encodeThrowing(packet, connection.secret);
             if (data.length <= options.mtu()) socket.send(new DatagramPacket(data, data.length, connection.address));
             else dropped.incrementAndGet();
         } catch (IOException error) { if (!closed) dropped.incrementAndGet(); }

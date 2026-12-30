@@ -118,11 +118,10 @@ class PlasmoVoiceServerTest {
         assertEquals(2, end.getSequenceNumber());
     }
 
-    @Test void native263ClientVersionCompletesHandshakeAndRelaysAudio() throws Exception {
-        Client alice = addClient("Native263", "world", 0, 0, 0);
-        Client bob = addClient("DM263", "world", 5, 0, 0);
-        // Literal versions mirror PlayerInfoPacket from the official Fabric 26.3 / Plasmo 2.2.2 build.
-        handshake(alice, "26.3", "2.2.2");
+    @Test void native1201ClientVersionCompletesHandshakeAndRelaysAudio() throws Exception {
+        Client alice = addClient("Native1201", "world", 0, 0, 0);
+        Client bob = addClient("DM1201", "world", 5, 0, 0);
+        handshake(alice, "1.20.1", "2.1.17");
         handshake(bob);
         await(() -> server.connectedPlayers() == 2);
         sendAudio(alice, 1, 16, OPUS_TEST_BYTES);
@@ -133,7 +132,7 @@ class PlasmoVoiceServerTest {
     @Test void otherGameAndUntestedProtocolVersionsDoNotReceiveConnectionCredentials() throws Exception {
         Client client = addClient("Unsupported", "world", 0, 0, 0);
         for (String[] versions : List.of(new String[]{"1.21.1", "2.2.2"},
-                new String[]{"26.4", "2.2.2"}, new String[]{"26.3", "2.1.17"})) {
+                new String[]{"26.4", "2.2.2"}, new String[]{"1.20.1", "2.2.2"})) {
             sendTcp(client, new PlayerInfoPacket(versions[0], versions[1],
                     client.keys.getPublic().getEncoded(), false, false));
             barrier(client);
@@ -141,7 +140,7 @@ class PlasmoVoiceServerTest {
             assertEquals(0, server.connectedPlayers());
         }
         // A rejected attempt does not prevent a later supported handshake in the same game session.
-        handshake(client, "26.3", "2.2.2");
+        handshake(client, "1.20.1", "2.1.17");
         await(() -> server.connectedPlayers() == 1);
     }
 
@@ -615,7 +614,7 @@ class PlasmoVoiceServerTest {
     }
 
     private void send(Client client, Packet<?> packet, UUID secret) throws Exception {
-        sendRaw(client, PacketUdpCodec.encodeThrowing(packet, secret));
+        sendRaw(client, PlasmoUdpCodec.encodeThrowing(packet, secret));
     }
 
     private void sendRaw(Client client, byte[] bytes) throws Exception {
@@ -643,7 +642,7 @@ class PlasmoVoiceServerTest {
                 continue;
             }
             assertEquals(endpoint, datagram.getSocketAddress());
-            PacketUdp packet = PacketUdpCodec.decodeThrowing(ByteStreams.newDataInput(
+            PacketUdp packet = PlasmoUdpCodec.decodeThrowing(ByteStreams.newDataInput(
                     Arrays.copyOf(datagram.getData(), datagram.getLength())), PacketDirection.CLIENT);
             if (filter.test(packet.getPacketUntyped())) return packet;
         }

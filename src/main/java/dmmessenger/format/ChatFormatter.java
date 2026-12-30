@@ -67,29 +67,29 @@ public final class ChatFormatter {
 
     private static Component renderTemplate(ChatTemplate.Part part, Component channelDisplay, Component messageDisplay,
                                             dmmessenger.creators.CreatorProfile profile) {
-        return switch (part) {
-            case ChatTemplate.Group group -> {
-                MutableComponent result = Component.empty();
-                for (ChatTemplate.Part child : group.parts()) {
-                    result.append(renderTemplate(child, channelDisplay, messageDisplay, profile));
-                }
-                yield result;
+        if (part instanceof ChatTemplate.Group group) {
+            MutableComponent result = Component.empty();
+            for (ChatTemplate.Part child : group.parts()) {
+                result.append(renderTemplate(child, channelDisplay, messageDisplay, profile));
             }
-            case ChatTemplate.Styled styled -> render(styled.text());
-            case ChatTemplate.Player player -> Component.empty()
-                    .setStyle(Style.EMPTY.withClickEvent(
-                            new ClickEvent.SuggestCommand( "/msg " + player.clickName() + " ")))
-                    .append(render(player.text()))
-                    .append(CreatorBadge.color(profile) == 0 ? Component.empty()
-                            : Component.literal(CreatorBadge.TEXT).withStyle(style -> style.withColor(CreatorBadge.color(profile))));
-            case ChatTemplate.PrefixPart prefix -> Component.empty()
-                    .setStyle(Style.EMPTY.withClickEvent(new ClickEvent.SuggestCommand("/msg " + prefix.clickName() + " ")))
-                    .append(render(prefix.text()));
-            case ChatTemplate.Display display -> switch (display) {
-                case CHANNEL -> channelDisplay.copy();
-                case MESSAGE -> messageDisplay;
-            };
+            return result;
+        }
+        if (part instanceof ChatTemplate.Styled styled) return render(styled.text());
+        if (part instanceof ChatTemplate.Player player) return Component.empty()
+                .setStyle(Style.EMPTY.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND,
+                        "/msg " + player.clickName() + " ")))
+                .append(render(player.text()))
+                .append(CreatorBadge.color(profile) == 0 ? Component.empty()
+                        : Component.literal(CreatorBadge.TEXT).withStyle(style -> style.withColor(CreatorBadge.color(profile))));
+        if (part instanceof ChatTemplate.PrefixPart prefix) return Component.empty()
+                .setStyle(Style.EMPTY.withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND,
+                        "/msg " + prefix.clickName() + " ")))
+                .append(render(prefix.text()));
+        if (part instanceof ChatTemplate.Display display) return switch (display) {
+            case CHANNEL -> channelDisplay.copy();
+            case MESSAGE -> messageDisplay;
         };
+        throw new IllegalArgumentException("Unknown chat part: " + part);
     }
 
     public static MutableComponent parseLegacy(String input, boolean allowColor, boolean allowHex, boolean allowStyle) {

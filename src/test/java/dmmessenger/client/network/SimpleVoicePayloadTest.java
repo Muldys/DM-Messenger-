@@ -2,7 +2,7 @@ package dmmessenger.client.network;
 
 import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,7 +11,7 @@ class SimpleVoicePayloadTest {
         byte[] source = {0, 0, 0, 20};
         var payload = new SimpleVoicePayload(SimpleVoicePayload.REQUEST_SECRET, source);
         source[3] = 0;
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             var codec = SimpleVoicePayload.codec(SimpleVoicePayload.REQUEST_SECRET);
             codec.encode(buffer, payload);
@@ -25,7 +25,7 @@ class SimpleVoicePayloadTest {
     }
 
     @Test void oversizedControlIsConsumedWithoutAllocationOrProtocolDispatch() {
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             buffer.writeZero(65_537);
             assertEquals(0, SimpleVoicePayload.codec("voicechat:secret").decode(buffer).bytes().length);

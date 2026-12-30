@@ -1,14 +1,14 @@
 package dmmessenger.network;
 
 import dmmessenger.protocol.HudPolicy;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 public record HudPolicyPayload(boolean locatorHeads) implements CustomPacketPayload {
-    public static final Type<HudPolicyPayload> ID = new Type<>(Identifier.parse(HudPolicy.CHANNEL));
-    public static final StreamCodec<RegistryFriendlyByteBuf, HudPolicyPayload> CODEC = StreamCodec.of(
+    public static final Type<HudPolicyPayload> ID = new Type<>(new ResourceLocation(HudPolicy.CHANNEL));
+    public static final StreamCodec<FriendlyByteBuf, HudPolicyPayload> CODEC = StreamCodec.of(
             (buffer, value) -> buffer.writeBytes(HudPolicy.encode(value.locatorHeads)),
             buffer -> {
                 if (buffer.readableBytes() != 2) throw new IllegalArgumentException("Invalid HUD policy length");

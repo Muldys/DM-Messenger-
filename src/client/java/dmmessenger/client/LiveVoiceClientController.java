@@ -70,18 +70,18 @@ public final class LiveVoiceClientController {
             session = new Session(hooks, handler);
         });
         hooks.onDisconnect(handler -> { if (session != null && session.handler == handler) reset(); });
-        pushToTalk = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.ptt", InputConstants.Type.KEYBOARD,
+        pushToTalk = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.ptt", InputConstants.Type.KEYSYM,
                 InputConstants.KEY_LALT, DMMessengerClient.KEY_CATEGORY));
-        settings = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.voice_settings", InputConstants.Type.KEYBOARD,
+        settings = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.voice_settings", InputConstants.Type.KEYSYM,
                 InputConstants.KEY_V, DMMessengerClient.KEY_CATEGORY));
-        playerVolumes = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.player_volumes", InputConstants.Type.KEYBOARD,
+        playerVolumes = hooks.registerKeyBinding(new KeyMapping("key.dmmessenger.player_volumes", InputConstants.Type.KEYSYM,
                 InputConstants.KEY_B, DMMessengerClient.KEY_CATEGORY));
         hooks.onTick(client -> {
             while (playerVolumes.consumeClick()) {
-                if (client.player != null && client.gui.screen() == null) client.gui.setScreen(new PlayerVolumesScreen());
+                if (client.player != null && client.screen == null) client.setScreen(new PlayerVolumesScreen());
             }
             while (settings.consumeClick()) {
-                if (client.player != null && client.gui.screen() == null) client.gui.setScreen(MessengerScreen.audioSettings());
+                if (client.player != null && client.screen == null) client.setScreen(MessengerScreen.audioSettings());
             }
             Session current = session;
             long now = System.nanoTime();
@@ -107,11 +107,11 @@ public final class LiveVoiceClientController {
 
     public static boolean muted() { return muted; }
     /** Observe physical transitions before GUI widgets consume them; never consume the input itself. */
-    public static void voiceKeyEvent(net.minecraft.client.input.KeyEvent event, int action) {
-        if (pushToTalk != null && pushToTalk.matches(event)) rememberVoiceKey(action);
+    public static void voiceKeyEvent(int key, int scanCode, int action) {
+        if (pushToTalk != null && pushToTalk.matches(key, scanCode)) rememberVoiceKey(action);
     }
-    public static void voiceMouseEvent(net.minecraft.client.input.MouseButtonInfo info, int action) {
-        if (pushToTalk != null && pushToTalk.matchesMouse(new net.minecraft.client.input.MouseButtonEvent(0, 0, info))) rememberVoiceKey(action);
+    public static void voiceMouseEvent(int button, int action) {
+        if (pushToTalk != null && pushToTalk.matchesMouse(button)) rememberVoiceKey(action);
     }
     private static void rememberVoiceKey(int action) {
         boolean pressed = action == InputConstants.PRESS && !voiceKeyHeld;
@@ -121,7 +121,7 @@ public final class LiveVoiceClientController {
         if (!voiceKeyHeld) talkState.released(now);
         var client = net.minecraft.client.Minecraft.getInstance();
         if (pressed && VoiceAudioEngine.get().liveVoiceToggleMode() && client.player != null
-                && client.gui.screen() == null && client.isWindowActive() && connected()) toggleMuted();
+                && client.screen == null && client.isWindowActive() && connected()) toggleMuted();
         else updateCapture(now);
     }
     private static void updateCapture(long now) {
@@ -130,7 +130,7 @@ public final class LiveVoiceClientController {
         if (current == null || current.handler != client.getConnection()) return;
         boolean allowed = client.player != null && client.isWindowActive() && current.ready()
                 && !deafened && !serverMuted() && !ClientCallStore.transitionPending();
-        boolean monitor = client.isWindowActive() && client.gui.screen() instanceof MessengerScreen screen
+        boolean monitor = client.isWindowActive() && client.screen instanceof MessengerScreen screen
                 && screen.microphoneMonitorVisible();
         current.audio.setCaptureMode(talkState.transmit(voiceKeyHeld, allowed, now), monitor);
     }

@@ -51,7 +51,7 @@ class MessengerVoiceEntryTest {
         new V5Frames.Sender(SERVER_TO_CLIENT).send(type, message, frames::add);
         assertEquals(1, frames.size());
         try (var reader = new V5Frames.Reader(SERVER_TO_CLIENT, new V5Frames.Quota(V5Protocol.MAX_BODY_BYTES))) {
-            return reader.accept(frames.getFirst(), true, 0).value();
+            return reader.accept(frames.get(0), true, 0).value();
         }
     }
 }

@@ -25,12 +25,12 @@ class ChatFormatterTest {
                 true, true, true, true);
         Component voice = Component.translatableWithFallback("dmmessenger.voice.play", "[▶ Голосовое %s]", "0:01")
                 .withStyle(style -> style.withColor(0x75B7FF).withClickEvent(
-                        new ClickEvent.SuggestCommand( "__dm_voice:123")));
+                        new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND,  "__dm_voice:123")));
         Component result = new ChatFormatter().format("&7[&aL&7] {prefix}{player}&7 » {message}", context, null, voice);
         assertEquals("[L] [VIP] Legend » [▶ Голосовое 0:01]", result.getString());
         assertTrue(hasSuggestClick(result, "Legend", "/msg RealSteve "));
         assertTrue(hasSuggestClick(result, "[▶ Голосовое 0:01]", "__dm_voice:123"));
-        assertEquals(0x75B7FF, result.getSiblings().getLast().getStyle().getColor().getValue());
+        assertEquals(0x75B7FF, result.getSiblings().get(result.getSiblings().size() - 1).getStyle().getColor().getValue());
     }
 
 
@@ -58,7 +58,7 @@ class ChatFormatterTest {
 
         Component withHex = ChatFormatter.parseLegacy("&#FF00AAHi", false, true, false);
         assertEquals("Hi", withHex.getString());
-        assertEquals(0xFF00AA, withHex.getSiblings().getFirst().getStyle().getColor().getValue());
+        assertEquals(0xFF00AA, withHex.getSiblings().get(0).getStyle().getColor().getValue());
     }
 
     @Test
@@ -66,10 +66,10 @@ class ChatFormatterTest {
         Component colored = ChatFormatter.parseLegacy("A&#FF00AA😀я&rB", true, true, true, true);
         assertEquals("A😀яB", colored.getString());
         List<Component> parts = colored.getSiblings();
-        assertNull(parts.getFirst().getStyle().getColor());
+        assertNull(parts.get(0).getStyle().getColor());
         assertEquals("😀я", parts.get(1).getString());
         assertEquals(0xFF00AA, parts.get(1).getStyle().getColor().getValue());
-        assertNull(parts.getLast().getStyle().getColor());
+        assertNull(parts.get(parts.size() - 1).getStyle().getColor());
     }
 
     @Test
@@ -131,12 +131,12 @@ class ChatFormatterTest {
         assertEquals("Aд😀яB", gradient.getString());
         List<Component> parts = gradient.getSiblings();
         assertEquals(5, parts.size());
-        assertNull(parts.getFirst().getStyle().getColor());
+        assertNull(parts.get(0).getStyle().getColor());
         assertEquals(0xFF0000, parts.get(1).getStyle().getColor().getValue());
         assertEquals("😀", parts.get(2).getString());
         assertEquals(0x800080, parts.get(2).getStyle().getColor().getValue());
         assertEquals(0x0000FF, parts.get(3).getStyle().getColor().getValue());
-        assertNull(parts.getLast().getStyle().getColor());
+        assertNull(parts.get(parts.size() - 1).getStyle().getColor());
     }
 
     @Test
@@ -180,8 +180,9 @@ class ChatFormatterTest {
 
     private static boolean hasSuggestClick(Component text, String label, String command) {
         if (text.getString().equals(label)
-                && text.getStyle().getClickEvent() instanceof ClickEvent.SuggestCommand click
-                && click.command().equals(command)) {
+                && text.getStyle().getClickEvent() != null
+                && text.getStyle().getClickEvent().getAction() == ClickEvent.Action.SUGGEST_COMMAND
+                && text.getStyle().getClickEvent().getValue().equals(command)) {
             return true;
         }
         for (Component sibling : text.getSiblings()) {

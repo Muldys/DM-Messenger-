@@ -19,7 +19,7 @@ class ChatTemplateTest {
         ChatTemplate.Group rendered = ChatTemplate.format(
                 "{time} {prefix}{player}: {message}", context(payload), false, false, CLOCK);
 
-        ChatTemplate.Group header = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().getFirst());
+        ChatTemplate.Group header = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().get(0));
         assertEquals(4, header.parts().size());
         assertEquals("04:05 ", assertInstanceOf(ChatTemplate.Styled.class, header.parts().get(0)).text().plainText());
         var prefix = assertInstanceOf(ChatTemplate.PrefixPart.class, header.parts().get(1));
@@ -28,7 +28,7 @@ class ChatTemplateTest {
         ChatTemplate.Player player = assertInstanceOf(ChatTemplate.Player.class, header.parts().get(2));
         assertEquals("Display name", player.text().plainText());
         assertEquals("RealPlayer", player.clickName());
-        assertEquals(payload, assertInstanceOf(ChatTemplate.Styled.class, rendered.parts().getLast()).text().plainText());
+        assertEquals(payload, assertInstanceOf(ChatTemplate.Styled.class, rendered.parts().get(rendered.parts().size() - 1)).text().plainText());
     }
 
     @Test
@@ -38,12 +38,12 @@ class ChatTemplateTest {
 
         assertEquals(3, rendered.parts().size());
         assertEquals(ChatTemplate.Display.MESSAGE, rendered.parts().get(1));
-        ChatTemplate.Group header = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().getFirst());
+        ChatTemplate.Group header = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().get(0));
         assertEquals(ChatTemplate.Display.CHANNEL, header.parts().get(1));
-        ChatTemplate.Styled closing = assertInstanceOf(ChatTemplate.Styled.class, header.parts().getLast());
+        ChatTemplate.Styled closing = assertInstanceOf(ChatTemplate.Styled.class, header.parts().get(header.parts().size() - 1));
         assertEquals("]", closing.text().plainText());
-        assertEquals(0xAAAAAA, closing.text().children().getFirst().style().color().rgb());
-        ChatTemplate.Group tail = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().getLast());
+        assertEquals(0xAAAAAA, closing.text().children().get(0).style().color().rgb());
+        ChatTemplate.Group tail = assertInstanceOf(ChatTemplate.Group.class, rendered.parts().get(rendered.parts().size() - 1));
         assertEquals(List.of("/{message}"), tail.parts().stream()
                 .map(part -> assertInstanceOf(ChatTemplate.Styled.class, part).text().plainText())
                 .toList());

@@ -7,6 +7,6 @@ import java.util.UUID;
 public record VoiceGroupLifecyclePlan(boolean needed, UUID replacement) {
     public static VoiceGroupLifecyclePlan afterOwnershipWrite(UUID owner, List<UUID> currentVoiceJoinOrder) {
         if (currentVoiceJoinOrder.contains(owner)) return new VoiceGroupLifecyclePlan(false, null);
-        return new VoiceGroupLifecyclePlan(true, currentVoiceJoinOrder.isEmpty() ? null : currentVoiceJoinOrder.getFirst());
+        return new VoiceGroupLifecyclePlan(true, currentVoiceJoinOrder.isEmpty() ? null : currentVoiceJoinOrder.get(0));
     }
 }

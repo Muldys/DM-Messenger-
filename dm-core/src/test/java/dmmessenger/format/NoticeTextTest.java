@@ -9,10 +9,10 @@ class NoticeTextTest {
     void legacyStyleStillAppliesToBody() {
         StyledText notice = NoticeText.parse("§c§l[DM] Error [DM] §bDetails");
         assertEquals("[DM] Error [DM] Details", notice.plainText());
-        assertEquals(0xFFAA00, notice.children().getFirst().style().color().rgb());
+        assertEquals(0xFFAA00, notice.children().get(0).style().color().rgb());
         assertEquals(0xFF5555, notice.children().get(1).style().color().rgb());
-        assertEquals(0x55FFFF, notice.children().getLast().style().color().rgb());
-        assertEquals(notice.children().getFirst().style().decorations(), notice.children().get(1).style().decorations());
+        assertEquals(0x55FFFF, notice.children().get(notice.children().size() - 1).style().color().rgb());
+        assertEquals(notice.children().get(0).style().decorations(), notice.children().get(1).style().decorations());
     }
 
     @Test
@@ -20,8 +20,8 @@ class NoticeTextTest {
         String old = "§c[SoT] Report text contains [SoT] and [DM]";
         StyledText report = NoticeText.parseReportNotification(old);
         assertEquals("[DM] Report text contains [SoT] and [DM]", report.plainText());
-        assertEquals(0xFFAA00, report.children().getFirst().style().color().rgb());
-        assertEquals(0xFF5555, report.children().getLast().style().color().rgb());
+        assertEquals(0xFFAA00, report.children().get(0).style().color().rgb());
+        assertEquals(0xFF5555, report.children().get(report.children().size() - 1).style().color().rgb());
         assertEquals("[SoT] Report text contains [SoT] and [DM]", NoticeText.parse(old).plainText());
     }
 }

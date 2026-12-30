@@ -7,14 +7,14 @@ import java.util.function.UnaryOperator;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
 
 /** Loader hooks used by the shared client controller and transport. */
 public interface ClientPlatform {
-    <T extends CustomPacketPayload> void registerPayload(CustomPacketPayload.Type<T> id, StreamCodec<RegistryFriendlyByteBuf, T> codec);
+    <T extends CustomPacketPayload> void registerPayload(CustomPacketPayload.Type<T> id, StreamCodec<FriendlyByteBuf, T> codec);
     <T extends CustomPacketPayload> void registerReceiver(CustomPacketPayload.Type<T> id, BiConsumer<T, ClientPacketListener> receiver);
     void onJoin(Consumer<ClientPacketListener> callback);
     void onDisconnect(Consumer<ClientPacketListener> callback);

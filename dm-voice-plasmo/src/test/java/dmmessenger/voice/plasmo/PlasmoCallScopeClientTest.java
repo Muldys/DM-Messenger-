@@ -197,7 +197,7 @@ class PlasmoCallScopeClientTest {
                 try {
                     socket.receive(packet); byte[] data = Arrays.copyOf(packet.getData(), packet.getLength());
                     if (server.equals(packet.getSocketAddress())) {
-                        var envelope = PacketUdpCodec.decodeThrowing(ByteStreams.newDataInput(data), PacketDirection.CLIENT);
+                        var envelope = PlasmoUdpCodec.decodeThrowing(ByteStreams.newDataInput(data), PacketDirection.CLIENT);
                         if (envelope.getPacketUntyped() instanceof SourceAudioPacket && capture.compareAndSet(true, false)) { delayed.set(data); continue; }
                         if (client != null) socket.send(new DatagramPacket(data, data.length, client));
                     } else {

@@ -31,14 +31,14 @@ class CallVoiceCoordinatorTest {
     @Test void acceptAndEndChangeTheRealHubWithoutAnExtraAdapterPublicationStep() {
         setup(List.of());
         hub.send(ownerA, frame(a));
-        var oldPublic = toOut.getFirst(); toB.clear(); toOut.clear();
+        var oldPublic = toOut.get(0); toB.clear(); toOut.clear();
         UUID id = calls.invite(a.playerId(), a.sessionId(), b.playerId()).conversationId();
         assertTrue(calls.snapshot().isEmpty());
         assertEquals(CallSessionService.Code.OK, calls.accept(b.playerId(), b.sessionId(), id).code());
         assertFalse(hub.canDeliver(ownerOut, oldPublic));
         hub.send(ownerA, frame(a));
         assertEquals(1, toB.size()); assertTrue(toOut.isEmpty());
-        var queuedPrivate = toB.getFirst();
+        var queuedPrivate = toB.get(0);
         assertEquals(CallSessionService.Code.OK, calls.end(a.playerId(), a.sessionId(), id).code());
         assertFalse(hub.canDeliver(ownerB, queuedPrivate));
         toB.clear(); hub.send(ownerA, frame(a));
@@ -56,7 +56,7 @@ class CallVoiceCoordinatorTest {
         assertNotEquals(waitingScope, hub.audioScope(id));
         hub.send(ownerA, frame(a));
         assertEquals(1, toB.size()); assertTrue(toOut.isEmpty());
-        var queued = toB.getFirst();
+        var queued = toB.get(0);
         assertEquals(CallSessionService.Code.OK, calls.end(b.playerId(), b.sessionId(), id).code());
         assertFalse(hub.canDeliver(ownerB, queued));
         assertEquals(1, calls.snapshot().get(id).participants().size());
@@ -68,7 +68,7 @@ class CallVoiceCoordinatorTest {
         setup(List.of());
         UUID id = calls.invite(a.playerId(), a.sessionId(), b.playerId()).conversationId();
         calls.accept(b.playerId(), b.sessionId(), id); hub.send(ownerA, frame(a));
-        var queued = toB.getFirst(); assertTrue(hub.canDeliver(ownerB, queued));
+        var queued = toB.get(0); assertTrue(hub.canDeliver(ownerB, queued));
         allowed.set(false); calls.tick();
         assertFalse(hub.canDeliver(ownerB, queued)); assertTrue(calls.snapshot().isEmpty());
     }
@@ -76,7 +76,7 @@ class CallVoiceCoordinatorTest {
         setup(List.of(new CallSessionService.GroupAccess(7, true, Map.of(
                 a.playerId(), CallSessionService.Role.OWNER, b.playerId(), CallSessionService.Role.MEMBER))));
         calls.joinGroup(a.playerId(), a.sessionId(), 7); calls.joinGroup(b.playerId(), b.sessionId(), 7);
-        hub.send(ownerA, frame(a)); var queued = toB.getFirst();
+        hub.send(ownerA, frame(a)); var queued = toB.get(0);
         calls.kick(a.playerId(), a.sessionId(), 7, b.playerId());
         assertFalse(hub.canDeliver(ownerB, queued)); assertTrue(toOut.isEmpty());
         calls.joinGroup(b.playerId(), b.sessionId(), 7); toB.clear();
@@ -101,7 +101,7 @@ class CallVoiceCoordinatorTest {
         assertEquals(1, hub.send(ownerA, frame(a)), "Shared channels ignore distance and cross worlds");
         assertEquals(1, toB.size()); assertTrue(toOut.isEmpty());
         assertEquals(0, hub.send(ownerOut, frame(outsider)), "Moderation never reaches general listeners");
-        var queued = toB.getFirst(); UUID epoch = hub.audioScope(id);
+        var queued = toB.get(0); UUID epoch = hub.audioScope(id);
         var sendOnly = new CallSessionService.ChannelAccess("general", Map.of(
                 a.playerId(), new CallSessionService.ChannelPermissions(true, true),
                 b.playerId(), new CallSessionService.ChannelPermissions(true, false)));

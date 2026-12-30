@@ -9,9 +9,9 @@ import dmmessenger.network.TabsSyncPayload;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * Renders Cristalix-inspired chat tabs, notification badges, and player context menus.
@@ -24,7 +24,7 @@ public final class ChatUiRenderer {
                 && mouseY >= y && mouseY < y + CLOSE_BUTTON_SIZE;
     }
 
-    public static void renderCloseButton(GuiGraphicsExtractor ctx, MessengerScreen.ThemePalette palette,
+    public static void renderCloseButton(GuiGraphics ctx, MessengerScreen.ThemePalette palette,
             int x, int y, int mouseX, int mouseY, int transparency) {
         boolean hovered = closeButtonContains(x, y, mouseX, mouseY);
         int hoverColor = 0xFFB34E59;
@@ -54,8 +54,8 @@ public final class ChatUiRenderer {
     public static final int TAB_GAP = 6;
     public static final int TAB_PADDING_X = 10;
     public static final int TAB_BASE_X = 4;
-    private static final Identifier MESSENGER_ICON =
-            Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "icon.png");
+    private static final ResourceLocation MESSENGER_ICON =
+            new ResourceLocation(DMMessenger.MOD_ID, "icon.png");
 
     public static final int MENU_WIDTH = 144;
     public static final int MENU_HEADER_HEIGHT = 20;
@@ -106,6 +106,18 @@ public final class ChatUiRenderer {
     }
 
     private ChatUiRenderer() {
+    }
+
+    public static void renderHangupIcon(GuiGraphics ctx, int x, int y, int color) {
+        // A horizontal handset with downward earpieces, independent of the selected font.
+        ctx.fill(x + 4, y, x + 11, y + 2, color);
+        ctx.fill(x + 2, y + 1, x + 13, y + 3, color);
+        ctx.fill(x + 1, y + 2, x + 5, y + 5, color);
+        ctx.fill(x + 10, y + 2, x + 14, y + 5, color);
+        ctx.fill(x, y + 3, x + 4, y + 6, color);
+        ctx.fill(x + 11, y + 3, x + 15, y + 6, color);
+        ctx.fill(x + 1, y + 6, x + 4, y + 7, color);
+        ctx.fill(x + 11, y + 6, x + 14, y + 7, color);
     }
 
     public static int tabsTopY(int screenHeight) {
@@ -208,7 +220,7 @@ public final class ChatUiRenderer {
     }
 
     public static void renderTabBar(
-            GuiGraphicsExtractor ctx, Font textRenderer,
+            GuiGraphics ctx, Font textRenderer,
             TabBarLayout layout, String activeId, int mouseX, int mouseY) {
         if (layout.showScrollButtons()) {
             renderScrollButton(ctx, textRenderer, layout.leftArrowX(), layout.arrowY(), layout.arrowSize(),
@@ -244,11 +256,11 @@ public final class ChatUiRenderer {
             int textX = rect.x() + TAB_PADDING_X;
             int textY = rect.y() + (rect.height() - textRenderer.lineHeight) / 2 + 1;
             int textColor = active ? 0xFFFFFFFF : (hovered ? 0xFFF2F4F8 : 0xFFC5C9D3);
-            ctx.text(textRenderer, ModText.tabText(rect.tab()), textX, textY, textColor);
+            ctx.drawString(textRenderer, ModText.tabText(rect.tab()), textX, textY, textColor);
         }
 
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
         for (TabRect rect : layout.tabs()) {
             if (rect.badge() == null) continue;
             int badgeTextW = textRenderer.width(rect.badge());
@@ -258,9 +270,9 @@ public final class ChatUiRenderer {
             drawCircle(ctx, cx, cy, radius + 1, 0xE816171C);
             drawCircle(ctx, cx, cy, radius, 0xFFE53935);
             ctx.fill(cx - radius + 2, cy - radius + 1, cx + radius - 1, cy - radius + 2, 0x35FFFFFF);
-            ctx.text(textRenderer, rect.badge(), cx - badgeTextW / 2 + 1, cy - textRenderer.lineHeight / 2 + 1, 0xFFFFFFFF, false);
+            ctx.drawString(textRenderer, rect.badge(), cx - badgeTextW / 2 + 1, cy - textRenderer.lineHeight / 2 + 1, 0xFFFFFFFF, false);
         }
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
         ctx.disableScissor();
 
         if (!dmmessenger.client.ClientFallbackMessenger.active()) {
@@ -277,7 +289,7 @@ public final class ChatUiRenderer {
             ctx.fill(gx + 2, gy + 1, gx + gw - 2, gy + 2, 0x22FFFFFF);
             drawRoundedBorder(ctx, gx, gy, gw, gh, grpHovered ? 0xFF6B9EFF : 0xFF454B5C);
             int gty = gy + (gh - textRenderer.lineHeight) / 2 + 1;
-            ctx.text(textRenderer, tr("Группы", "Groups"), gx + TAB_PADDING_X, gty, grpHovered ? 0xFFFFFFFF : 0xFFD8DEE9);
+            ctx.drawString(textRenderer, tr("Группы", "Groups"), gx + TAB_PADDING_X, gty, grpHovered ? 0xFFFFFFFF : 0xFFD8DEE9);
         }
 
         // Messenger icon button at the far right above the chat bar.
@@ -290,11 +302,11 @@ public final class ChatUiRenderer {
                 msgHovered ? 0xEE35455C : 0xDD222630,
                 msgHovered ? 0xEE253244 : 0xDD181B22);
         drawRoundedBorder(ctx, mx, my, ms, ms, msgHovered ? 0xFF6B9EFF : 0xFF3E4454);
-        ctx.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, MESSENGER_ICON, mx + 2, my + 2, 0.0F, 0.0F, 16, 16, 64, 64, 64, 64);
+        ctx.blit(MESSENGER_ICON, mx + 2, my + 2, 16, 16, 0.0F, 0.0F, 64, 64, 64, 64);
     }
 
     private static void renderScrollButton(
-            GuiGraphicsExtractor ctx, Font textRenderer,
+            GuiGraphics ctx, Font textRenderer,
             int x, int y, int size, String label, boolean enabled, boolean hovered) {
         int top = !enabled ? 0x881A1B20 : (hovered ? 0xE6363A46 : 0xDC24262D);
         int bot = !enabled ? 0x8815161A : (hovered ? 0xE6282B34 : 0xDC1B1D23);
@@ -302,7 +314,7 @@ public final class ChatUiRenderer {
         drawRoundedBorder(ctx, x, y, size, size, !enabled ? 0x6630333B : (hovered ? 0xFF6B9EFF : 0xFF3A3D47));
         int tx = x + (size - textRenderer.width(label)) / 2;
         int ty = y + (size - textRenderer.lineHeight) / 2 + 1;
-        ctx.text(textRenderer, label, tx, ty, enabled ? 0xFFFFFFFF : 0xFF606573);
+        ctx.drawString(textRenderer, label, tx, ty, enabled ? 0xFFFFFFFF : 0xFF606573);
     }
 
     public static List<MenuOption> buildContextOptions(String targetPlayer) {
@@ -341,10 +353,10 @@ public final class ChatUiRenderer {
     }
 
     public static void renderContextMenu(
-            GuiGraphicsExtractor ctx, Font textRenderer,
+            GuiGraphics ctx, Font textRenderer,
             String targetPlayer, Integer nameColorRgb, MenuLayout layout, int mouseX, int mouseY) {
-        ctx.pose().pushMatrix();
-        ctx.nextStratum();
+        ctx.pose().pushPose();
+        ctx.pose().translate(0, 0, 100);
 
         int x = layout.x();
         int y = layout.y();
@@ -360,13 +372,13 @@ public final class ChatUiRenderer {
         int dotColor = nameColorRgb != null ? (0xFF000000 | nameColorRgb) : 0xFF55E67A;
         drawCircle(ctx, x + 10, y + 10, 2, dotColor);
         int nameColor = nameColorRgb != null ? (0xFF000000 | nameColorRgb) : 0xFFFFFFFF;
-        ctx.text(textRenderer, targetPlayer, x + 17, y + 6, nameColor);
+        ctx.drawString(textRenderer, targetPlayer, x + 17, y + 6, nameColor);
 
         boolean closeHovered = layout.closeContains(mouseX, mouseY);
         if (closeHovered) {
             fillRoundedRect(ctx, layout.closeX(), layout.closeY(), layout.closeSize(), layout.closeSize(), 0x80E55B5B);
         }
-        ctx.text(textRenderer, "×", layout.closeX() + 3, layout.closeY() + 2,
+        ctx.drawString(textRenderer, "×", layout.closeX() + 3, layout.closeY() + 2,
                 closeHovered ? 0xFFFFFFFF : 0xFF8C92A3, false);
 
         // Divider line.
@@ -392,14 +404,14 @@ public final class ChatUiRenderer {
             }
 
             drawIcon(ctx, rx + 8, ry + 5, opt.icon(), opt.accentColor());
-            ctx.text(textRenderer, opt.label(), rx + 21, ry + 5,
+            ctx.drawString(textRenderer, opt.label(), rx + 21, ry + 5,
                     hovered ? 0xFFFFFFFF : opt.textColor());
         }
 
-        ctx.pose().popMatrix();
+        ctx.pose().popPose();
     }
 
-    private static void drawIcon(GuiGraphicsExtractor ctx, int x, int y, IconKind kind, int color) {
+    private static void drawIcon(GuiGraphics ctx, int x, int y, IconKind kind, int color) {
         switch (kind) {
             case TWITCH -> {
                 int left = x - 3, top = y - 3;
@@ -474,14 +486,14 @@ public final class ChatUiRenderer {
         }
     }
 
-    public static void drawDropShadow(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int layers) {
+    public static void drawDropShadow(GuiGraphics ctx, int x, int y, int w, int h, int layers) {
         for (int i = 1; i <= layers; i++) {
             int alpha = Math.max(0x0C, 0x3C - i * 0x0C);
             fillRoundedRect(ctx, x - i + 1, y - i + 2, w + (i - 1) * 2, h + (i - 1) * 2, alpha << 24);
         }
     }
 
-    public static void fillRoundedRect(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
+    public static void fillRoundedRect(GuiGraphics ctx, int x, int y, int w, int h, int color) {
         if (w < 4 || h < 4) {
             ctx.fill(x, y, x + w, y + h, color);
             return;
@@ -493,7 +505,7 @@ public final class ChatUiRenderer {
         ctx.fill(x + 2, y + h - 1, x + w - 2, y + h, color);
     }
 
-    public static void fillRoundedGradient(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int topColor, int bottomColor) {
+    public static void fillRoundedGradient(GuiGraphics ctx, int x, int y, int w, int h, int topColor, int bottomColor) {
         if (w < 4 || h < 4) {
             ctx.fillGradient(x, y, x + w, y + h, topColor, bottomColor);
             return;
@@ -505,9 +517,9 @@ public final class ChatUiRenderer {
         ctx.fill(x + 2, y + h - 1, x + w - 2, y + h, bottomColor);
     }
 
-    public static void drawRoundedBorder(GuiGraphicsExtractor ctx, int x, int y, int w, int h, int color) {
+    public static void drawRoundedBorder(GuiGraphics ctx, int x, int y, int w, int h, int color) {
         if (w < 4 || h < 4) {
-            ctx.outline(x, y, w, h, color);
+            ctx.renderOutline(x, y, w, h, color);
             return;
         }
         ctx.fill(x + 2, y, x + w - 2, y + 1, color);
@@ -520,7 +532,7 @@ public final class ChatUiRenderer {
         ctx.fill(x + w - 2, y + h - 2, x + w - 1, y + h - 1, color);
     }
 
-    public static void drawCircle(GuiGraphicsExtractor ctx, int cx, int cy, int r, int color) {
+    public static void drawCircle(GuiGraphics ctx, int cx, int cy, int r, int color) {
         for (int dy = -r; dy <= r; dy++) {
             int dxLimit = (int) Math.floor(Math.sqrt(r * r - dy * dy + 0.25));
             ctx.fill(cx - dxLimit, cy + dy, cx + dxLimit + 1, cy + dy + 1, color);

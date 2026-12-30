@@ -4,10 +4,10 @@ import dmmessenger.DMMessenger;
 import dmmessenger.protocol.Messages;
 import dmmessenger.protocol.V4Codecs;
 import java.util.List;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * S2C payload sending full details and member list for a specific group.
@@ -27,9 +27,9 @@ public record GroupDetailsPayload(
                                boolean voiceEnabled, int chatColor, List<MemberEntry> members) {
         this(groupId, name, ownerUuid, ownerName, hasPassword, voiceEnabled, chatColor, members, 2);
     }
-    public static final Type<GroupDetailsPayload> ID = new Type<>(Identifier.fromNamespaceAndPath(DMMessenger.MOD_ID, "group_details"));
+    public static final Type<GroupDetailsPayload> ID = new Type<>(new ResourceLocation(DMMessenger.MOD_ID, "group_details"));
 
-    public static final StreamCodec<RegistryFriendlyByteBuf, GroupDetailsPayload> CODEC = FabricPayloadCodec.bind(
+    public static final StreamCodec<FriendlyByteBuf, GroupDetailsPayload> CODEC = FabricPayloadCodec.bind(
             V4Codecs.GROUP_DETAILS, GroupDetailsPayload::toProtocol, GroupDetailsPayload::fromProtocol
     );
 
@@ -38,7 +38,7 @@ public record GroupDetailsPayload(
             this(uuid, name, false);
         }
 
-        public static final StreamCodec<RegistryFriendlyByteBuf, MemberEntry> CODEC = FabricPayloadCodec.bind(
+        public static final StreamCodec<FriendlyByteBuf, MemberEntry> CODEC = FabricPayloadCodec.bind(
                 V4Codecs.MEMBER_ENTRY, MemberEntry::toProtocol, MemberEntry::fromProtocol
         );
 
@@ -51,7 +51,7 @@ public record GroupDetailsPayload(
         }
     }
 
-    private Messages.GroupDetails toProtocol() {
+    public Messages.GroupDetails toProtocol() {
         return new Messages.GroupDetails(groupId, name, ownerUuid, ownerName, hasPassword, voiceEnabled, chatColor,
                 members.stream().map(MemberEntry::toProtocol).toList(), groupMode);
     }

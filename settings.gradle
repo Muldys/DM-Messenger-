@@ -1,6 +1,16 @@
 pluginManagement {
+    resolutionStrategy {
+        eachPlugin {
+            if (requested.id.id == 'org.spongepowered.mixin')
+                useModule("org.spongepowered:mixingradle:${requested.version}")
+        }
+    }
     repositories {
         maven { url = 'https://maven.fabricmc.net/' }
+        maven {
+            url = 'https://repo.spongepowered.org/repository/maven-public/'
+            content { includeGroupByRegex 'org\\.spongepowered.*' }
+        }
         maven {
             url = 'https://maven.architectury.dev/'
             content { includeGroupByRegex 'dev\\.architectury.*' }
@@ -23,6 +33,6 @@ pluginManagement {
 rootProject.name = 'DM-Messenger'
 include 'dm-core', 'dm-storage-sqlite', 'dm-protocol', 'dm-audio'
 include 'dm-server-paper'
-include 'dm-forge'
+if (!providers.gradleProperty('dm.skipForge').map { it.toBoolean() }.getOrElse(false)) include 'dm-forge'
 include 'dm-voice-plasmo'
 include 'dm-voice-simple'

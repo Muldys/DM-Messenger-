@@ -2,14 +2,14 @@ package dmmessenger.client.network;
 
 import dmmessenger.protocol.V5Frames;
 import dmmessenger.protocol.V5Protocol;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.codec.StreamCodec;
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.Identifier;
+import net.minecraft.network.FriendlyByteBuf;
+import dmmessenger.network.StreamCodec;
+import dmmessenger.network.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 
 record PaperFramePayload(byte[] bytes) implements CustomPacketPayload {
-    static final Type<PaperFramePayload> ID = new Type<>(Identifier.parse(V5Protocol.CHANNEL));
-    static final StreamCodec<RegistryFriendlyByteBuf, PaperFramePayload> CODEC = StreamCodec.of(
+    static final Type<PaperFramePayload> ID = new Type<>(new ResourceLocation(V5Protocol.CHANNEL));
+    static final StreamCodec<FriendlyByteBuf, PaperFramePayload> CODEC = StreamCodec.of(
             (buffer, payload) -> buffer.writeBytes(payload.bytes),
             buffer -> {
                 int size = buffer.readableBytes();

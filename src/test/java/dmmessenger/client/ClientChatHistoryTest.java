@@ -1,8 +1,8 @@
 package dmmessenger.client;
 
 import net.minecraft.SharedConstants;
-import net.minecraft.client.multiplayer.chat.GuiMessage;
-import net.minecraft.client.multiplayer.chat.GuiMessageTag;
+import net.minecraft.client.GuiMessage;
+import net.minecraft.client.GuiMessageTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -46,21 +46,21 @@ class ClientChatHistoryTest {
     @Test
     void preservesNativeClickHoverAndInsertionAcrossTabRefreshes() {
         history.setTabs(Set.of("general", "admin"));
-        var link = new ClickEvent.OpenUrl(java.net.URI.create("https://example.test/editor"));
-        var hover = new HoverEvent.ShowText(Component.literal("Open editor"));
+        var link = new ClickEvent(ClickEvent.Action.OPEN_URL, "https://example.test/editor");
+        var hover = new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Open editor"));
         var notice = new GuiMessage(17, Component.literal("Editor: ").append(Component.literal("open").withStyle(style -> style
                 .withClickEvent(link).withHoverEvent(hover).withInsertion("editor").withUnderlined(true))),
-                null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.system());
+                null, GuiMessageTag.system());
         history.addNativeMessage(notice);
         history.addTabMessage("general", line("tab message"));
 
         for (String tab : List.of("general", "admin", "general")) {
             var displayed = history.visibleLines(tab, text -> Component.empty().append("Translated: ").append(text));
-            assertSame(notice, displayed.getLast());
+            assertSame(notice, displayed.get(displayed.size() - 1));
             if (tab.equals("general")) {
-                assertEquals("Translated: tab message", displayed.getFirst().content().getString());
+                assertEquals("Translated: tab message", displayed.get(0).content().getString());
             }
-            var style = displayed.getLast().content().getSiblings().getFirst().getStyle();
+            var style = displayed.get(displayed.size() - 1).content().getSiblings().get(0).getStyle();
             assertEquals(link, style.getClickEvent());
             assertEquals(hover, style.getHoverEvent());
             assertEquals("editor", style.getInsertion());
@@ -78,16 +78,16 @@ class ClientChatHistoryTest {
 
         var general = contents("general");
         assertEquals(100, general.size());
-        assertEquals("general 100", general.getFirst());
+        assertEquals("general 100", general.get(0));
         assertEquals("notice 100", general.get(1));
-        assertEquals("notice 51", general.getLast());
+        assertEquals("notice 51", general.get(general.size() - 1));
         var admin = contents("admin");
         assertEquals(100, admin.size());
-        assertEquals("notice 100", admin.getFirst());
-        assertEquals("notice 1", admin.getLast());
+        assertEquals("notice 100", admin.get(0));
+        assertEquals("notice 1", admin.get(admin.size() - 1));
 
         for (int i = 101; i <= 200; i++) history.addTabMessage("general", line("general " + i));
-        assertEquals("general 101", contents("general").getLast());
+        assertEquals("general 101", contents("general").get(contents("general").size() - 1));
         assertEquals(admin, contents("admin"));
     }
 
@@ -117,6 +117,6 @@ class ClientChatHistoryTest {
     }
 
     private static GuiMessage line(String message) {
-        return new GuiMessage(42, Component.literal(message), null, net.minecraft.client.multiplayer.chat.GuiMessageSource.SYSTEM_SERVER, GuiMessageTag.system());
+        return new GuiMessage(42, Component.literal(message), null, GuiMessageTag.system());
     }
 }

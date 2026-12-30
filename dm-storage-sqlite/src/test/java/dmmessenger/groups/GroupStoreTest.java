@@ -42,7 +42,7 @@ class GroupStoreTest {
             assertTrue(result.details().hasPassword());
             assertFalse(groups.joinGroup(id, second, "SVCPlayer", "first password").join().ok());
             assertTrue(groups.joinGroup(id, second, "SVCPlayer", "second password").join().ok());
-            assertEquals(id, groups.listPlayerGroups(first).join().getFirst().id());
+            assertEquals(id, groups.listPlayerGroups(first).join().get(0).id());
         }
         try (var db = open(); var groups = new GroupStore(db)) {
             assertEquals("Shared voice", groups.getGroupDetails(id).join().name());
@@ -318,7 +318,7 @@ class GroupStoreTest {
             assertFalse(groups.setChatColor(id, member, "#680CC3").join().ok());
             assertFalse(groups.setChatColor(id, owner, "#XYZ123").join().ok());
             assertTrue(groups.setChatColor(id, owner, "#680CC3").join().ok());
-            assertEquals(0x680CC3, groups.listPlayerGroups(member).join().getFirst().chatColor());
+            assertEquals(0x680CC3, groups.listPlayerGroups(member).join().get(0).chatColor());
         }
         try (var reopened = open(); var groups = new GroupStore(reopened)) {
             assertEquals(0x680CC3, groups.getGroupDetails(id).join().chatColor());

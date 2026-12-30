@@ -47,8 +47,8 @@ class GroupNameMigrationTest {
             var old = groups.getGroupDetails(7).join();
             assertEquals("<bold>Old</bold>", old.name());
             assertFalse(old.voiceEnabled()); assertEquals(123, old.chatColor());
-            assertEquals(member, old.members().getFirst().playerUuid());
-            assertTrue(old.members().getFirst().moderator());
+            assertEquals(member, old.members().get(0).playerUuid());
+            assertTrue(old.members().get(0).moderator());
             var created = groups.createGroup(UUID.randomUUID(), "New", "x".repeat(24), "").join();
             assertTrue(created.ok()); assertEquals(78, created.details().id());
             assertTrue(store.submit(c -> { try (var s = c.createStatement(); var r = s.executeQuery("PRAGMA foreign_keys")) { return r.next() && r.getInt(1) == 1; } }).join());
